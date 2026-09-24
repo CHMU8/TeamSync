@@ -1,6 +1,13 @@
 package com.teamsync;
 
 import com.teamsync.identity.application.IdentityService;
+import com.teamsync.identity.persistence.UserAccountMapper;
+import com.teamsync.project.persistence.ProjectMapper;
+import com.teamsync.development.DevelopmentAccounts;
+import com.teamsync.development.DevelopmentDataMapper;
+import org.springframework.context.ApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -43,6 +50,11 @@ class FoundationIT {
     @Autowired PasswordEncoder passwords;
     @Autowired IdentityService identities;
     @Autowired Flyway flyway;
+    @Autowired UserAccountMapper accounts;
+    @Autowired ProjectMapper projects;
+    @Autowired DevelopmentDataMapper development;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired ApplicationContext context;
     @Value("${local.server.port}") int port;
     String adminId;
     String memberId;
@@ -99,10 +111,11 @@ class FoundationIT {
         assertThat(response.statusCode()).isEqualTo(200);
         return data(response);
     }
-    HttpClient login(String username) throws Exception {
+    HttpClient login(String username) throws Exception { return login(username, PASSWORD); }
+    HttpClient login(String username, String password) throws Exception {
         HttpClient client = client();
         var response = request(client, "POST", "/api/v1/auth/login",
-                "username=" + username + "&password=" + URLEncoder.encode(PASSWORD, StandardCharsets.UTF_8),
+                "username=" + username + "&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8),
                 "application/x-www-form-urlencoded", csrf(client));
         assertThat(response.statusCode()).isEqualTo(204);
         return client;
@@ -186,6 +199,66 @@ class FoundationIT {
         var unsupported = request(client, "POST", "/api/v1/projects/unknown", "{}", "application/json", csrf(client));
         assertThat(unsupported.statusCode()).isEqualTo(405);
         assertThat(unsupported.headers().firstValue("Allow").orElse("")).contains("GET");
+    }
+    @Test void normalStartupDoesNotEnableDevelopmentAccounts() {
+        assertThat(context.getBeansOfType(DevelopmentAccounts.class)).isEmpty();
+        assertThat(context.containsBean("developmentAccountsRunner")).isFalse();
+        assertThatThrownBy(() -> identities.bootstrap("admin", "123456", "管理员"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+    @Test void developmentAccountsInitializeAtomicallyAndPreserveLaterChanges() throws Exception {
+        var seeder = new DevelopmentAccounts(accounts, projects, development, passwords);
+        var transaction = new TransactionTemplate(transactions);
+        String existingAdmin = account("admin", true);
+        String oldHash = accounts.findByUsername("admin").getPasswordHash();
+        String unrelatedHash = accounts.findByUsername("member").getPasswordHash();
+        long usersBefore = accounts.countAccounts();
+        String collision = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO ts_project(id,project_key,name,description,priority,status,owner_id,created_at,revision) VALUES (?,?,?,?,?,?,?,?,?)",
+                collision, "TSDEV", "保留的既有项目", "", 2, "PLANNING", adminId, Timestamp.from(Instant.now()), 0);
+        assertThatThrownBy(() -> transaction.execute(status -> seeder.initialize(false))).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(accounts.countAccounts()).isEqualTo(usersBefore);
+        assertThat(accounts.findByUsername("admin").getPasswordHash()).isEqualTo(oldHash);
+        jdbc.update("DELETE FROM ts_project WHERE id=?", collision);
+        assertThat(transaction.<Boolean>execute(status -> seeder.initialize(false))).isTrue();
+        assertThat(accounts.findByUsername("admin").getId()).isEqualTo(existingAdmin);
+        var expectedRoles = Map.of("admin", "MANAGER", "kaifa", "DEVELOPMENT", "ceshi", "TEST", "chanpin", "PRODUCT", "ui", "DESIGN", "xiangmu", "MANAGER");
+        for (var entry : expectedRoles.entrySet()) {
+            var account = accounts.findByUsername(entry.getKey());
+            assertThat(account.getPasswordHash()).isNotEqualTo("123456");
+            assertThat(passwords.matches("123456", account.getPasswordHash())).isTrue();
+            var client = login(entry.getKey(), "123456");
+            var me = data(request(client, "GET", "/api/v1/auth/me", null, null, null));
+            assertThat(me.get("platformAdmin").asBoolean()).isEqualTo(entry.getKey().equals("admin"));
+            var detail = request(client, "GET", "/api/v1/projects/" + DevelopmentAccounts.PROJECT_ID, null, null, null);
+            assertThat(detail.statusCode()).isEqualTo(200);
+            assertThat(data(detail).get("roles").get(0).asText()).isEqualTo(entry.getValue());
+            if (!entry.getKey().equals("admin")) {
+                var denied = request(client, "POST", "/api/v1/projects", "{\"key\":\"DENIED\",\"name\":\"无权创建\",\"priority\":2}", "application/json", csrf(client));
+                assertThat(denied.statusCode()).isEqualTo(403);
+            }
+        }
+        assertThat(request(login("otheradmin"), "GET", "/api/v1/projects/" + DevelopmentAccounts.PROJECT_ID, null, null, null).statusCode()).isEqualTo(404);
+        String privateProject = createProject(login("admin", "123456")).get("id").asText();
+        assertThat(request(login("kaifa", "123456"), "GET", "/api/v1/projects/" + privateProject, null, null, null).statusCode()).isEqualTo(404);
+        String changedHash = passwords.encode("changed-development-password");
+        jdbc.update("UPDATE ts_user SET password_hash=? WHERE username='kaifa'", changedHash);
+        jdbc.update("UPDATE ts_user SET enabled=? WHERE username='ceshi'", false);
+        String uiId = accounts.findByUsername("ui").getId();
+        jdbc.update("DELETE FROM ts_project_role WHERE project_id=? AND user_id=?", DevelopmentAccounts.PROJECT_ID, uiId);
+        jdbc.update("DELETE FROM ts_project_member WHERE project_id=? AND user_id=?", DevelopmentAccounts.PROJECT_ID, uiId);
+        long usersAfter = accounts.countAccounts();
+        assertThat(transaction.<Boolean>execute(status -> seeder.initialize(false))).isFalse();
+        assertThat(accounts.countAccounts()).isEqualTo(usersAfter);
+        assertThat(accounts.findByUsername("kaifa").getPasswordHash()).isEqualTo(changedHash);
+        assertThat(accounts.findByUsername("ceshi").isEnabled()).isFalse();
+        assertThat(transaction.<Boolean>execute(status -> seeder.initialize(true))).isTrue();
+        login("kaifa", "123456");
+        assertThat(accounts.findByUsername("admin").getId()).isEqualTo(existingAdmin);
+        assertThat(accounts.findByUsername("ceshi").isEnabled()).isFalse();
+        assertThat(projects.findVisible(DevelopmentAccounts.PROJECT_ID, uiId)).isNull();
+        assertThat(accounts.findByUsername("member").getPasswordHash()).isEqualTo(unrelatedHash);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_audit_event WHERE project_id=?", Long.class, DevelopmentAccounts.PROJECT_ID)).isEqualTo(1);
     }
     @Test void migrationsAreRepeatableWithoutReapplyingVersions() {
         assertThat(flyway.migrate().migrationsExecuted).isZero();

@@ -9,6 +9,9 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:accounts": "node scripts/dev.mjs --accounts-only",
+    "dev:reset-accounts": "node scripts/dev.mjs --accounts-only --reset-accounts",
     "dev:web": "npm run dev -w frontend",
     "build:web": "npm run build -w frontend",
     "test:web": "npm run test -w frontend",

@@ -4,7 +4,13 @@ import { parseEnv } from 'node:util'
 import { mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildDevelopmentEnv, serializeEnv, writePrivateEnv, tunnelArgs } from './dev-config.mjs'
+import {
+  buildDevelopmentEnv,
+  serializeEnv,
+  writePrivateEnv,
+  tunnelArgs,
+  developmentSettings,
+} from './dev-config.mjs'
 
 const source = {
   TEAMSYNC_DB_HOST: '127.0.0.1',
@@ -18,15 +24,17 @@ const source = {
   TEAMSYNC_DB_MIGRATION_INIT_SQL: 'SET ROLE teamsync_owner',
 }
 test('maps server credentials without enabling migrations or automatic bootstrap', () => {
-  const result = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433', 'test-only-bootstrap')
+  const result = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433')
   assert.equal(result.TEAMSYNC_DB_USERNAME, 'teamsync_app')
   assert.equal(result.TEAMSYNC_MIGRATION_PASSWORD, source.TEAMSYNC_DB_MIGRATION_PASSWORD)
   assert.equal(result.TEAMSYNC_ALLOW_MIGRATIONS, 'no')
   assert.equal(result.TEAMSYNC_BOOTSTRAP_ENABLED, 'false')
+  assert.equal(result.TEAMSYNC_ENVIRONMENT, 'development')
+  assert.equal(result.TEAMSYNC_BOOTSTRAP_PASSWORD, '')
   assert.match(result.TEAMSYNC_DB_URL, /^jdbc:postgresql:\/\/127\.0\.0\.1:15433\/teamsync\?/)
 })
 test('dotenv roundtrip preserves special password characters', () => {
-  const values = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433', 'test-only-bootstrap')
+  const values = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433')
   assert.deepEqual({ ...parseEnv(serializeEnv(values)) }, values)
   assert.throws(() => serializeEnv({ SECRET: 'line1\nline2' }))
 })
@@ -57,7 +65,7 @@ test('private config refuses to overwrite an existing file', () => {
   }
 })
 test('tunnel binds only loopback and rejects option injection', () => {
-  const env = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433', 'test-only-bootstrap')
+  const env = buildDevelopmentEnv(source, 'root@dev.example.invalid', '15433')
   const args = tunnelArgs(env)
   assert(args.includes('127.0.0.1:15433:127.0.0.1:5433'))
   assert(!args.some((arg) => arg.includes('StrictHostKeyChecking=no')))
@@ -80,4 +88,44 @@ test('an explicit command environment keeps precedence over the disabled migrati
     else process.env[key] = before
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+test('development startup validates environment, database type, and tunnel destination', () => {
+  const env = buildDevelopmentEnv(source, 'root@dev.example.invalid')
+  assert.deepEqual(developmentSettings(env), {
+    vendor: 'postgresql',
+    dbPort: 15433,
+    apiPort: 8080,
+    webPort: 5173,
+    tunnel: true,
+  })
+  assert.equal(developmentSettings(env, { tunnel: false }).tunnel, false)
+  for (const overrides of [
+    { TEAMSYNC_ENVIRONMENT: 'production' },
+    { TEAMSYNC_ENVIRONMENT: '' },
+    { SPRING_PROFILES_ACTIVE: 'postgresql,production' },
+    { TEAMSYNC_DB_URL: 'jdbc:mysql://127.0.0.1:15433/teamsync' },
+    { TEAMSYNC_DB_URL: 'jdbc:postgresql://192.0.2.1:15433/teamsync' },
+    { TEAMSYNC_DB_URL: 'jdbc:postgresql://user:secret@127.0.0.1:15433/teamsync' },
+    { TEAMSYNC_TUNNEL_LOCAL_PORT: '15434' },
+    { TEAMSYNC_PORT: '5173' },
+  ])
+    assert.throws(() => developmentSettings({ ...env, ...overrides }))
+})
+test('direct local MySQL and custom application ports are supported', () => {
+  const env = {
+    ...buildDevelopmentEnv(source, 'root@dev.example.invalid'),
+    SPRING_PROFILES_ACTIVE: 'mysql',
+    TEAMSYNC_DB_URL: 'jdbc:mysql://localhost:13306/teamsync',
+    TEAMSYNC_DEV_SSH: '',
+    TEAMSYNC_PORT: '18080',
+    TEAMSYNC_WEB_PORT: '15173',
+  }
+  assert.deepEqual(developmentSettings(env), {
+    vendor: 'mysql',
+    dbPort: 13306,
+    apiPort: 18080,
+    webPort: 15173,
+    tunnel: false,
+  })
 })

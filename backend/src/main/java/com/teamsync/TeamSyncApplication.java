@@ -12,7 +12,8 @@ public class TeamSyncApplication {
     public static void main(String[] args) {
         boolean migrationOnly = Arrays.asList(args).contains("--teamsync.migration-only=true");
         boolean bootstrapOnly = Arrays.asList(args).contains("--teamsync.bootstrap-only=true");
-        if (migrationOnly || bootstrapOnly) {
+        boolean developmentOnly = Arrays.asList(args).contains("--teamsync.dev-accounts-only=true");
+        if (migrationOnly || bootstrapOnly || developmentOnly) {
             SpringApplication app = new SpringApplication(TeamSyncApplication.class);
             if (migrationOnly) app.setAdditionalProfiles("migrate");
             app.setWebApplicationType(WebApplicationType.NONE);

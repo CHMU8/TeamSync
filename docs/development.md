@@ -8,7 +8,7 @@
 
 ## 安装与运行
 
-现有开发库的推荐启动流程见 [启动页面与服务](./running.md)，可自动导入本地配置并建立 SSH 隧道。下面保留通用的手动配置方式。
+日常开发推荐 `npm run dev`，自动处理隧道、增量迁移、六个开发账号与前后端启动，详见 [启动页面与服务](./running.md)。开发账号的初始密码均为 `123456`。下面保留不使用开发账号的通用手动配置方式。
 
 ```bash
 npm ci
@@ -17,7 +17,7 @@ cp .env.example .env
 
 填写 `.env` 后，按 `database.md` 显式执行迁移。配置是数据文件，由 Node 自带的 env 文件加载器读取，不作为 shell 脚本执行。
 
-首次初始化账号：填写 TEAMSYNC_BOOTSTRAP_USERNAME、TEAMSYNC_BOOTSTRAP_PASSWORD、TEAMSYNC_BOOTSTRAP_DISPLAY_NAME 后执行：
+通用管理员初始化（独立于六个开发账号）：填写 TEAMSYNC_BOOTSTRAP_USERNAME、TEAMSYNC_BOOTSTRAP_PASSWORD、TEAMSYNC_BOOTSTRAP_DISPLAY_NAME 后执行：
 
 ```bash
 npm run account:bootstrap
@@ -37,6 +37,7 @@ npm run dev:web
 ## 验证命令
 
 ```bash
+npm run test:scripts
 npm run verify:web
 ./scripts/maven.sh -B verify
 ```

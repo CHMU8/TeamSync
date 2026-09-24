@@ -41,8 +41,8 @@ try {
   }
   writePrivateEnv(envFile, buildDevelopmentEnv(source, destination, localPort))
   console.log('本地 .env 已创建，权限为 600；数据库密码没有输出。')
-  console.log('下一步：npm run dev:tunnel。首次初始化与启动步骤见 docs/running.md。')
-  console.log('首次登录用户名：admin；初始登录密码保存在本机 .env 的 TEAMSYNC_BOOTSTRAP_PASSWORD 项。')
+  console.log('下一步：npm run dev，一次启动数据库隧道、后端和前端。')
+  console.log('首次开发账号：admin / 123456；完整账号清单见 README。')
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1
