@@ -1,0 +1,52 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import type { Pinia } from 'pinia'
+import { useAuthStore } from '../features/auth/store'
+
+export function createAppRouter(pinia: Pinia) {
+  const router = createRouter({
+    history: createWebHistory(),
+    routes: [
+      {
+        path: '/login',
+        name: 'login',
+        component: () => import('../features/auth/LoginPage.vue'),
+        meta: { public: true, title: '登录' },
+      },
+      {
+        path: '/',
+        component: () => import('../layouts/AppShell.vue'),
+        children: [
+          { path: '', redirect: '/projects' },
+          {
+            path: 'projects',
+            name: 'projects',
+            component: () => import('../features/projects/ProjectsPage.vue'),
+            meta: { title: '项目空间' },
+          },
+          {
+            path: 'projects/:id',
+            name: 'project-detail',
+            component: () => import('../features/projects/ProjectDetailPage.vue'),
+            meta: { title: '项目概览' },
+          },
+        ],
+      },
+      { path: '/:pathMatch(.*)*', redirect: '/projects' },
+    ],
+  })
+  router.beforeEach(async (to) => {
+    const auth = useAuthStore(pinia)
+    if (to.meta.public) return true
+    try {
+      await auth.ensure()
+    } catch {
+      return { name: 'login', query: { unavailable: '1' } }
+    }
+    if (!auth.user) return { name: 'login' }
+    return true
+  })
+  router.afterEach((to) => {
+    document.title = `${String(to.meta.title || '项目协作')} · 合拍 TeamSync`
+  })
+  return router
+}

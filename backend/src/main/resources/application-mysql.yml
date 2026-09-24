@@ -1,0 +1,6 @@
+spring:
+  datasource:
+    url: ${TEAMSYNC_DB_URL:jdbc:mysql://127.0.0.1:13306/teamsync?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+teamsync:
+  database-vendor: mysql

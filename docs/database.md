@@ -1,0 +1,43 @@
+# 数据库初始化与权限
+
+## 部署选择
+
+`SPRING_PROFILES_ACTIVE` 选择 `postgresql` 或 `mysql`，显式提供运行账号和迁移账号。这里的版本与地址均为示例，不绑定任何团队的服务器，也不代表所有历史版本已通过测试。
+
+运行账号只应具有业务表读写及会话表权限；迁移账号用于结构变更。应用的项目权限由服务端按成员范围检查，与数据库账号权限是两层不同的控制。
+
+## PostgreSQL
+
+约定业务数据库为 `teamsync`（名称可在 JDBC URL 调整），业务 schema 为 `teamsync`，迁移元数据 schema 为 `teamsync_meta`。迁移脚本中的 schema 目前固定为这两个名字。
+
+参考角色分工：
+
+- `teamsync_owner`：不可登录，拥有该数据库及两个 schema。
+- `teamsync_migrator`：可以登录并 `SET ROLE teamsync_owner`，不能建其他库或管理其他角色。
+- `teamsync_app`：只有 `teamsync` 的 USAGE 和业务表读写/序列权限，不授予 `teamsync_meta` 权限。
+
+`TEAMSYNC_MIGRATION_INIT_SQL='SET ROLE teamsync_owner'` 使迁移创建的对象属于一致的所有者。运行连接的 JDBC URL 设置 `currentSchema=teamsync`。管理员需预先给所有者配置在业务 schema 内创建对象的默认权限；元数据 schema 不应对运行账号开放。
+
+## MySQL
+
+运行和迁移连接使用同一个 database，字符集使用 utf8mb4。迁移账号可管理该 database 内的表结构；运行账号按业务表授权。不要给运行账号整个 database 的写权限，否则它也能改写 Flyway 历史表。
+
+V1 的运行表白名单：ts_bootstrap_lock、ts_user、ts_project、ts_project_member、ts_project_role、ts_subsystem、ts_subsystem_member、ts_audit_event、TS_SESSION、TS_SESSION_ATTRIBUTES。新业务表随新迁移版本补充授权；不向运行账号授予 flyway_schema_history 的写权限。
+
+MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Spring Session 表名必须与脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 一致。
+
+## 显式执行迁移
+
+1. 从 `.env.example` 复制本地 `.env` 并填写真实连接信息，确认是获准操作的目标。
+2. 设置 `TEAMSYNC_ALLOW_MIGRATIONS=yes`。
+3. 执行 `npm run db:migrate`。该命令不启动 Web 服务器，失败返回非零退出码。
+4. 完成后将允许迁移开关恢复为 no；普通启动不会迁移。
+5. 首次迁移完成并核对运行账号权限后，再显式初始化首个管理员。
+
+不要对已经有不明数据的数据库设置 baseline-on-migrate 或执行 clean；当前工程默认禁止这两类自动处理。数据库切换需要数据迁移，不能只改连接地址。
+
+## 本地验证
+
+`FoundationIT` 只接受 localhost/127.0.0.1 上名字以 teamsync_test_ 开头的数据库。它测试真实迁移、登录会话、访问隔离和状态变化。临时库初始化使用其独立所有者账号，因此这组测试验证应用业务隔离，不替代部署时对实际运行账号数据库权限的验证。
+
+MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游标注的最高验证版本 9.4。保留该提示，在 CI 中以 MySQL 8.4 再验证；不把本次通过解释为对全部 MySQL 版本的保证。

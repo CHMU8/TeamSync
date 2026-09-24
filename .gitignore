@@ -1,0 +1,32 @@
+# Tooling and build outputs
+.tools/
+.runtime/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+backend/target/
+**/target/
+coverage/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!**/.env.example
+**/*.local.yml
+**/*.local.yaml
+docs/local/
+*.pem
+*.key
+
+**/*.tsbuildinfo
+
+# Keep the lockfile even if a developer globally ignores it.
+!/package-lock.json

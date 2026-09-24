@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: ${TEAMSYNC_DB_URL:jdbc:postgresql://127.0.0.1:15433/teamsync?currentSchema=teamsync&options=-c%20TimeZone%3DUTC}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    default-schema: teamsync_meta
+    schemas: teamsync_meta,teamsync
+    init-sqls: ${TEAMSYNC_MIGRATION_INIT_SQL:SET ROLE teamsync_owner}
+teamsync:
+  database-vendor: postgresql

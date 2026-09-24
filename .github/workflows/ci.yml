@@ -1,0 +1,75 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:scripts
+      - run: npm run verify:web
+      - run: npm run format:check
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vendor: postgresql
+            image: postgres:15.13
+            username: postgres
+            url: jdbc:postgresql://127.0.0.1:65432/teamsync_test_ci?currentSchema=teamsync
+            health: pg_isready -U postgres -d teamsync_test_ci
+          - vendor: postgresql
+            image: postgres:16.15
+            username: postgres
+            url: jdbc:postgresql://127.0.0.1:65432/teamsync_test_ci?currentSchema=teamsync
+            health: pg_isready -U postgres -d teamsync_test_ci
+          - vendor: mysql
+            image: mysql:8.4
+            username: root
+            url: jdbc:mysql://127.0.0.1:63306/teamsync_test_ci?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true
+            health: mysqladmin ping -h 127.0.0.1 -pCI-ephemeral-tests-only
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: CI-ephemeral-tests-only
+          POSTGRES_DB: teamsync_test_ci
+          MYSQL_ROOT_PASSWORD: CI-ephemeral-tests-only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: teamsync_test_ci
+        ports:
+          - '127.0.0.1:65432:5432'
+          - '127.0.0.1:63306:3306'
+        options: >-
+          --health-cmd="${{ matrix.health }}"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Unit and real-database integration tests
+        run: ./scripts/maven.sh -B -Pintegration verify
+        env:
+          TEAMSYNC_TEST_DATABASE: ${{ matrix.vendor }}
+          TEAMSYNC_TEST_DB_URL: ${{ matrix.url }}
+          TEAMSYNC_TEST_DB_USERNAME: ${{ matrix.username }}
+          TEAMSYNC_TEST_DB_PASSWORD: CI-ephemeral-tests-only

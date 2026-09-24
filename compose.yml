@@ -1,0 +1,24 @@
+# Application-only recipe. External database credentials must be explicitly configured.
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgresql}
+      TEAMSYNC_DB_URL: ${TEAMSYNC_DB_URL:?Set the database URL explicitly}
+      TEAMSYNC_DB_USERNAME: ${TEAMSYNC_DB_USERNAME:?Set the runtime database user}
+      TEAMSYNC_DB_PASSWORD: ${TEAMSYNC_DB_PASSWORD:?Set the runtime database password}
+      TEAMSYNC_MIGRATE: "false"
+      TEAMSYNC_BOOTSTRAP_ENABLED: "false"
+      TEAMSYNC_SECURE_COOKIE: ${TEAMSYNC_SECURE_COOKIE:-true}
+    expose:
+      - "8080"
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${TEAMSYNC_WEB_PORT:-8088}:8080"
+    depends_on:
+      - backend
