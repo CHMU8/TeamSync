@@ -28,7 +28,9 @@ try {
   })
   const envFile = path.resolve(root, values['env-file'])
   if (!existsSync(envFile))
-    throw new Error('请先执行 npm run dev:configure -- 用户名@开发服务器，或按 .env.example 配置 .env。')
+    throw new Error(
+      '请先执行 npm run dev:configure -- SSH别名或用户名@开发服务器，或按 .env.example 配置 .env。',
+    )
   process.loadEnvFile(envFile)
   const settings = developmentSettings(process.env, { tunnel: !values['no-tunnel'] })
   const env = {
@@ -52,7 +54,7 @@ try {
   }
   if (settings.tunnel) {
     await ensurePortFree(settings.dbPort, '数据库隧道')
-    console.log('正在连接开发数据库；如有 SSH 密码提示，请在当前终端输入。')
+    console.log('正在使用本机 SSH 配置与密钥连接开发数据库；如需认证，请在当前终端完成。')
     processes.start('数据库隧道', 'ssh', tunnelArgs(env), { ...options, persistent: true, interactive: true })
   }
   await processes.ready(() => tcpReady(settings.dbPort), '数据库连接', settings.tunnel ? 300000 : 10000)

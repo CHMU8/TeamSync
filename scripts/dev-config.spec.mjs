@@ -10,6 +10,7 @@ import {
   writePrivateEnv,
   tunnelArgs,
   developmentSettings,
+  sshDestination,
 } from './dev-config.mjs'
 
 const source = {
@@ -128,4 +129,32 @@ test('direct local MySQL and custom application ports are supported', () => {
     webPort: 15173,
     tunnel: false,
   })
+})
+
+test('SSH aliases are preserved for both configuration import and port forwarding', () => {
+  for (const destination of ['dev-server', 'txy', 'dev_server.internal', 'root@dev-server']) {
+    const env = buildDevelopmentEnv(source, destination)
+    assert.equal(env.TEAMSYNC_DEV_SSH, destination)
+    assert.equal(tunnelArgs(env).at(-1), destination)
+    assert.equal(developmentSettings(env).tunnel, true)
+    assert.equal(parseEnv(serializeEnv(env)).TEAMSYNC_DEV_SSH, destination)
+  }
+})
+test('SSH aliases cannot inject options, shell syntax, paths, or SCP destinations', () => {
+  for (const destination of [
+    '',
+    '-oProxyCommand=anything',
+    'dev host',
+    'dev;id',
+    'dev$(id)',
+    'dev`id`',
+    'dev\nother',
+    'dev:/tmp/file',
+    '../dev',
+    'ssh://dev',
+    'root@-dev',
+    'root@@dev',
+  ]) {
+    assert.throws(() => sshDestination(destination))
+  }
 })

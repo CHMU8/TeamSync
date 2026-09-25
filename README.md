@@ -20,7 +20,7 @@ npm run dev:configure -- root@你的开发服务器
 npm run dev
 ```
 
-把主机替换为实际开发服务器。如提示 SSH 密码，在自己的终端输入即可。配置工具读取此前建立的开发库配置；已有 `.env` 无需再次导入。手动使用 PostgreSQL / MySQL 的方法、端口调整与故障处理见 [详细启动指南](docs/running.md)。一键脚本支持 macOS / Linux，Windows 可使用 WSL。
+把主机替换为实际开发服务器，也可使用本机 SSH 别名，例如 `npm run dev:configure -- dev-server`。已配置密钥时会直接使用，无需输入服务器密码；如需认证，在自己的终端完成即可。配置工具读取此前建立的开发库配置；已有 `.env` 无需再次导入，只需将 `TEAMSYNC_DEV_SSH` 改为相应别名。手动使用 PostgreSQL / MySQL 的方法、端口调整与故障处理见 [详细启动指南](docs/running.md)。一键脚本支持 macOS / Linux，Windows 可使用 WSL。
 
 ## 开发账号
 

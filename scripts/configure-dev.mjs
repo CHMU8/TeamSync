@@ -13,7 +13,7 @@ try {
     options: { 'local-port': { type: 'string', default: '15433' } },
   })
   if (positionals.length !== 1)
-    throw new Error('用法：npm run dev:configure -- 用户名@开发服务器 [--local-port 15433]')
+    throw new Error('用法：npm run dev:configure -- SSH别名或用户名@开发服务器 [--local-port 15433]')
   if (process.platform === 'win32')
     throw new Error('自动导入当前面向 macOS/Linux；Windows 请按 .env.example 手动配置')
   const destination = sshDestination(positionals[0])
@@ -25,7 +25,7 @@ try {
   temporary = mkdtempSync(path.join(runtime, 'configure-'))
   chmodSync(temporary, 0o700)
   const downloaded = path.join(temporary, 'database.env')
-  console.log('请在本终端完成 SSH 认证；密码无需发送到聊天。')
+  console.log('正在使用本机 SSH 配置与密钥；如需认证，请在当前终端完成。')
   const result = spawnSync(
     'scp',
     ['-q', `${destination}:/root/.config/teamsync/dev-database.env`, downloaded],

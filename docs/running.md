@@ -18,7 +18,15 @@ npm run dev:configure -- root@你的开发服务器
 
 工具通过 SCP 读取开发服务器 `/root/.config/teamsync/dev-database.env`，生成权限为 600 的本机 `.env`，并标记 `TEAMSYNC_ENVIRONMENT=development`。数据库密码不会打印，也不会进入 Git；临时下载文件会自动删除。
 
-SSH 密码提示中输入服务器登录密码。已有 `.env` 时无需再运行配置命令；工具会保留已有文件。如果使用旧版生成的开发配置，只需补充一行 `TEAMSYNC_ENVIRONMENT=development`。
+支持复用 `~/.ssh/config` 中的 Host 别名、用户名、端口和密钥，例如 `npm run dev:configure -- dev-server`。已配置密钥时直接登录；需要交互认证时在当前终端完成。已有 `.env` 时无需再运行配置命令；工具会保留已有文件。如果使用旧版生成的开发配置，只需补充一行 `TEAMSYNC_ENVIRONMENT=development`。
+
+例如，本机已有 `ssh txy` 可直接登录开发服务器时，将 `.env` 中的连接目标设置为：
+
+```dotenv
+TEAMSYNC_DEV_SSH=txy
+```
+
+随后直接运行 `npm run dev`，配置导入和数据库隧道都会交给 OpenSSH 读取现有密钥配置，无需把私钥复制进项目，也不用重新填写数据库密码。换用其他电脑时，使用该电脑已配置的 SSH 别名即可。
 
 ### 使用其他本地或开发数据库
 
@@ -91,7 +99,7 @@ npm run dev:web
 
 - `.env 已存在`：已有配置直接使用，无需反复导入。
 - 环境标记缺失：确认文件指向开发库后，在 `.env` 中补上 `TEAMSYNC_ENVIRONMENT=development`。
-- SSH 认证失败：检查 SSH 用户名、主机和登录方式；首次认证在当前终端完成。
+- SSH 认证失败：先在自己的终端执行 `ssh 别名` 验证连接；脚本复用相同的 SSH 配置和密钥，检查别名、用户名及密钥是否可用。
 - 端口占用：先关闭自己此前启动的服务，或者修改端口；脚本不会替你结束不明进程。
 - 迁移失败：检查开发库连接、迁移账号和 schema 权限；失败时不会继续启动页面。
 - 开发账号密码不符：后续启动会保留已有修改；按上文运行 `dev:reset-accounts`。

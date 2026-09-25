@@ -2,8 +2,8 @@ import { parseEnv } from 'node:util'
 import { writeFileSync } from 'node:fs'
 
 export function sshDestination(value) {
-  if (!/^[A-Za-z_][A-Za-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$/.test(value || '')) {
-    throw new Error('SSH 地址应为 用户名@主机，例如 root@dev.example.com')
+  if (!/^(?:[A-Za-z_][A-Za-z0-9_-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value || '')) {
+    throw new Error('SSH 地址应为已配置的主机别名（如 dev-server）或 用户名@主机')
   }
   return value
 }
