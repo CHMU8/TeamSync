@@ -30,6 +30,9 @@ async function logout() {
       <p class="sidebar-label">协作空间</p>
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><span aria-hidden="true">◫</span> 项目空间</RouterLink>
+        <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
+          ><span aria-hidden="true">♧</span> 成员账号</RouterLink
+        >
       </nav>
       <div class="sidebar-foot">信息同步 · 责任清晰 · 交付有序</div>
     </aside>
@@ -39,6 +42,7 @@ async function logout() {
         <div class="account-bar">
           <ElAvatar :size="30">{{ Array.from(auth.user?.displayName || '合')[0] }}</ElAvatar
           ><span>{{ auth.user?.displayName }}</span
+          ><RouterLink to="/settings/password" class="account-link">修改密码</RouterLink
           ><ElButton text :loading="busy" @click="logout">退出登录</ElButton>
         </div>
       </header>

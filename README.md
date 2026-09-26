@@ -50,7 +50,7 @@ npm run dev
 
 前后端单仓：Vue 3 + TypeScript + Vite + Element Plus；Java 21 + Spring Boot 4.1 + MyBatis-Plus；PostgreSQL / MySQL 双数据库与 Flyway 迁移；Spring Security + JDBC Session。
 
-已建立登录会话、项目创建和成员范围读取这条最小链路。资料、工作项、通知与排期模块已划分边界，完整业务将在后续迭代开发。页面读取后端真实数据。
+第一阶段的账号、项目与权限功能已在本地实现：管理员创建/停用账号及重置密码，成员自行改密；项目经理编辑、归档和恢复项目，维护成员角色、子系统及受限授权。页面读取后端真实数据。资料、工作项、通知与排期仍属后续阶段；本次代码尚未部署到开发或生产服务器。
 
 ## 验证
 

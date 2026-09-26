@@ -29,6 +29,18 @@ export function createAppRouter(pinia: Pinia) {
             component: () => import('../features/projects/ProjectDetailPage.vue'),
             meta: { title: '项目概览' },
           },
+          {
+            path: 'users',
+            name: 'users',
+            component: () => import('../features/accounts/UsersPage.vue'),
+            meta: { title: '成员账号', platformAdmin: true },
+          },
+          {
+            path: 'settings/password',
+            name: 'change-password',
+            component: () => import('../features/accounts/PasswordPage.vue'),
+            meta: { title: '修改密码' },
+          },
         ],
       },
       { path: '/:pathMatch(.*)*', redirect: '/projects' },
@@ -38,11 +50,12 @@ export function createAppRouter(pinia: Pinia) {
     const auth = useAuthStore(pinia)
     if (to.meta.public) return true
     try {
-      await auth.ensure()
+      await auth.refresh()
     } catch {
       return { name: 'login', query: { unavailable: '1' } }
     }
     if (!auth.user) return { name: 'login' }
+    if (to.meta.platformAdmin && !auth.user.platformAdmin) return { name: 'projects' }
     return true
   })
   router.afterEach((to) => {

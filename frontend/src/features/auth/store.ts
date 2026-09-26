@@ -45,5 +45,10 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     initialized.value = true
   }
-  return { user, initialized, ensure, refresh, login, logout }
+  function invalidate(): void {
+    clearCsrf()
+    user.value = null
+    initialized.value = true
+  }
+  return { user, initialized, ensure, refresh, login, logout, invalidate }
 })

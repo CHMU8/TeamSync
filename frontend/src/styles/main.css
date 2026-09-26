@@ -239,6 +239,13 @@ h2 {
   background: #e9eefb;
   color: #425fd0;
 }
+.account-link {
+  color: #425fd0;
+  font-size: 13px;
+}
+.account-link:hover {
+  text-decoration: underline;
+}
 .page-content {
   padding: 42px;
   max-width: 1500px;
@@ -387,6 +394,127 @@ h2 {
   flex-wrap: wrap;
   gap: 8px;
 }
+.heading-actions,
+.section-title,
+.subsystem-head,
+.subsystem-foot,
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.heading-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.section-panel {
+  margin-bottom: 22px;
+}
+.section-title {
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 22px;
+}
+.section-title h2 {
+  margin-bottom: 5px;
+}
+.section-title .muted {
+  margin-bottom: 0;
+  font-size: 13px;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+.data-table th {
+  color: #8992a5;
+  font-weight: 600;
+  border-bottom: 1px solid #e9edf5;
+  padding: 12px 14px;
+  white-space: nowrap;
+}
+.data-table td {
+  border-bottom: 1px solid #f0f2f7;
+  padding: 17px 14px;
+  vertical-align: middle;
+  min-width: 110px;
+}
+.data-table td strong {
+  display: block;
+  color: #34405a;
+}
+.data-table td small {
+  display: block;
+  margin-top: 5px;
+  color: #929bae;
+}
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.data-table .row-actions {
+  white-space: nowrap;
+  min-width: 260px;
+}
+.row-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.inline-tag {
+  margin: 2px 5px 2px 0;
+}
+.narrow-panel {
+  max-width: 570px;
+}
+.field-help {
+  color: #929bae;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 7px 0 0;
+}
+.search-row {
+  width: 100%;
+}
+.search-row .el-input {
+  flex: 1;
+}
+.subsystem-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.subsystem-card {
+  border: 1px solid #e8ecf5;
+  border-radius: 11px;
+  padding: 20px;
+  min-width: 0;
+}
+.subsystem-head {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.subsystem-head h3 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.subsystem-card > p {
+  min-height: 35px;
+  margin: 15px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.subsystem-foot {
+  border-top: 1px solid #f0f2f7;
+  padding-top: 13px;
+  color: #8790a2;
+  font-size: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
 @media (max-width: 1150px) {
   .project-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -460,5 +588,17 @@ h2 {
   .project-facts > div {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+  .subsystem-grid {
+    grid-template-columns: 1fr;
+  }
+  .section-title {
+    flex-wrap: wrap;
+  }
+  .account-bar {
+    gap: 7px;
+  }
+  .account-bar > span {
+    display: none;
   }
 }

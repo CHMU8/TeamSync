@@ -14,6 +14,7 @@ public class UserAccount {
     private boolean enabled;
     private boolean platformAdmin;
     private Instant createdAt;
+    private long credentialRevision;
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getUsername() { return username; }
@@ -28,4 +29,6 @@ public class UserAccount {
     public void setPlatformAdmin(boolean platformAdmin) { this.platformAdmin = platformAdmin; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+    public long getCredentialRevision() { return credentialRevision; }
+    public void setCredentialRevision(long credentialRevision) { this.credentialRevision = credentialRevision; }
 }

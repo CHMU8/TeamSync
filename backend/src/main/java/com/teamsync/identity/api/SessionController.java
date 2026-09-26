@@ -8,6 +8,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -24,5 +28,12 @@ public class SessionController {
     public ResponseEntity<ApiResponse<IdentityService.AccountView>> me(@AuthenticationPrincipal AccountPrincipal principal) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.of(identities.view(principal.id())));
     }
+    @PostMapping("/change-password")
+    public ResponseEntity<Void> changePassword(@AuthenticationPrincipal AccountPrincipal principal,
+            @Valid @RequestBody PasswordChange request) {
+        identities.changePassword(principal.id(), request.currentPassword(), request.newPassword());
+        return ResponseEntity.noContent().build();
+    }
     public record CsrfView(String headerName, String token) {}
+    public record PasswordChange(@NotBlank String currentPassword, @NotBlank String newPassword) {}
 }

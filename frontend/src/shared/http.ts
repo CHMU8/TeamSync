@@ -74,17 +74,26 @@ export function get<T>(path: string): Promise<T> {
   return send<T>(path)
 }
 
-export async function post<T>(path: string, body?: unknown): Promise<T> {
+async function write<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const token = await csrf()
   const form = body instanceof URLSearchParams
   return send<T>(path, {
-    method: 'POST',
+    method,
     headers: {
       [token.headerName]: token.token,
       'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
     },
     body: form ? body.toString() : body === undefined ? undefined : JSON.stringify(body),
   })
+}
+export function post<T>(path: string, body?: unknown): Promise<T> {
+  return write<T>('POST', path, body)
+}
+export function put<T>(path: string, body?: unknown): Promise<T> {
+  return write<T>('PUT', path, body)
+}
+export function remove(path: string): Promise<void> {
+  return write<void>('DELETE', path)
 }
 
 export function errorMessage(error: unknown): string {

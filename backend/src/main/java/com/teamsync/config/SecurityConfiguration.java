@@ -54,11 +54,11 @@ public class SecurityConfiguration {
                 @Override
                 protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws ServletException, IOException {
                     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-                    if (auth != null && auth.getPrincipal() instanceof AccountPrincipal principal && !identities.isActive(principal.id())) {
+                    if (auth != null && auth.getPrincipal() instanceof AccountPrincipal principal && !identities.isCurrentPrincipal(principal)) {
                         SecurityContextHolder.clearContext();
                         var session = request.getSession(false);
                         if (session != null) session.invalidate();
-                        SecurityErrors.write(response, 401, "ACCOUNT_DISABLED", "账号已停用，请联系管理员");
+                        SecurityErrors.write(response, 401, "SESSION_REVOKED", "账号状态或密码已变更，请重新登录");
                         return;
                     }
                     chain.doFilter(request, response);

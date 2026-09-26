@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, clearCsrf, get, post } from './http'
+import { ApiError, clearCsrf, get, post, put, remove } from './http'
 
 const fetchMock = vi.fn<typeof fetch>()
 const json = (data: unknown, status = 200) =>
@@ -44,6 +44,16 @@ describe('API transport', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await post('/auth/login', new URLSearchParams({ username: 'alice', password: 'a&b=c' }))
     expect(fetchMock.mock.calls[1]?.[1]?.body).toBe('username=alice&password=a%26b%3Dc')
+  })
+  it('uses CSRF for member updates and removal', async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: { headerName: 'X-CSRF-TOKEN', token: 't' } }))
+    fetchMock.mockResolvedValueOnce(json({ data: { roles: ['MANAGER'] } }))
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await put('/projects/p1/members/u1/roles', { roles: ['MANAGER'] })
+    await remove('/projects/p1/members/u1')
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT')
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe('DELETE')
+    expect(fetchMock.mock.calls[2]?.[1]?.headers).toMatchObject({ 'X-CSRF-TOKEN': 't' })
   })
   it('rejects malformed success payloads instead of falling back to demo data', async () => {
     fetchMock.mockResolvedValueOnce(json({ unexpected: [] }))

@@ -1,70 +1,351 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElAlert, ElButton, ElSkeleton, ElTag } from 'element-plus'
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ElAlert,
+  ElButton,
+  ElCheckbox,
+  ElCheckboxGroup,
+  ElDialog,
+  ElEmpty,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElMessage,
+  ElMessageBox,
+  ElOption,
+  ElSelect,
+  ElSkeleton,
+  ElTag,
+} from 'element-plus'
+import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
-import { getProject, priorityLabel } from './api'
-import type { ProjectDetail } from './api'
+import {
+  addMember,
+  archiveProject,
+  createSubsystem,
+  getProject,
+  listManagedSubsystems,
+  listMembers,
+  listSubsystems,
+  priorityLabel,
+  projectStatusLabel,
+  removeMember,
+  restoreProject,
+  searchCandidates,
+  setMemberRoles,
+  updateProject,
+  updateSubsystem,
+} from './api'
+import type { ProjectDetail, ProjectMember, Subsystem, SubsystemChange, SubsystemSettings } from './api'
+import type { AccountOption } from '../accounts/api'
+
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 const detail = ref<ProjectDetail | null>(null)
+const members = ref<ProjectMember[]>([])
+const visibleSubsystems = ref<Subsystem[]>([])
+const managedSubsystems = ref<SubsystemSettings[]>([])
 const error = ref('')
+const saveError = ref('')
 const busy = ref(true)
-const labels: Record<string, string> = {
-  PRODUCT: '产品',
-  DESIGN: 'UI 设计',
-  DEVELOPMENT: '研发',
-  TEST: '测试',
-  MANAGER: '研发经理',
-}
+const saving = ref(false)
+const projectDialog = ref(false)
+const memberDialog = ref(false)
+const subsystemDialog = ref(false)
+const editingMember = ref<ProjectMember | null>(null)
+const editingSubsystem = ref<SubsystemSettings | null>(null)
+const candidates = ref<AccountOption[]>([])
+const candidateQuery = ref('')
+const projectForm = reactive({
+  name: '',
+  description: '',
+  priority: 2,
+  status: 'PLANNING',
+  ownerId: '',
+  revision: 0,
+})
+const memberForm = reactive({ userId: '', roles: [] as string[] })
+const subsystemForm = reactive({
+  name: '',
+  description: '',
+  ownerId: '',
+  restricted: false,
+  memberIds: [] as string[],
+})
+const roleOptions = [
+  { code: 'PRODUCT', label: '产品' },
+  { code: 'DESIGN', label: 'UI 设计' },
+  { code: 'DEVELOPMENT', label: '研发' },
+  { code: 'TEST', label: '测试' },
+  { code: 'MANAGER', label: '研发经理' },
+]
+const roleLabel = (code: string) => roleOptions.find((role) => role.code === code)?.label || code
+const isManager = computed(() => detail.value?.roles.includes('MANAGER') ?? false)
+const archived = computed(() => detail.value?.project.status === 'ARCHIVED')
+const canManage = computed(() => isManager.value && !archived.value)
+const visibleIds = computed(() => new Set(visibleSubsystems.value.map((sub) => sub.id)))
+const shownSubsystems = computed(() =>
+  isManager.value
+    ? managedSubsystems.value.map((item) => ({
+        ...item.subsystem,
+        memberIds: item.memberIds,
+        accessible: visibleIds.value.has(item.subsystem.id),
+      }))
+    : visibleSubsystems.value.map((sub) => ({ ...sub, memberIds: [] as string[], accessible: true })),
+)
+const projectId = () => String(route.params.id)
+const memberName = (id: string | null) =>
+  members.value.find((member) => member.id === id)?.displayName || '未指定'
 let requestId = 0
+
 async function load() {
   const current = ++requestId
   busy.value = true
   error.value = ''
-  detail.value = null
   try {
-    const result = await getProject(String(route.params.id))
-    if (current === requestId) detail.value = result
+    const currentDetail = await getProject(projectId())
+    const manager = currentDetail.roles.includes('MANAGER')
+    const [currentMembers, currentSubs, managed] = await Promise.all([
+      listMembers(projectId()),
+      listSubsystems(projectId()),
+      manager ? listManagedSubsystems(projectId()) : Promise.resolve([] as SubsystemSettings[]),
+    ])
+    if (current === requestId) {
+      detail.value = currentDetail
+      members.value = currentMembers
+      visibleSubsystems.value = currentSubs
+      managedSubsystems.value = managed
+    }
   } catch (cause) {
-    if (current === requestId) error.value = errorMessage(cause)
+    if (current === requestId) {
+      detail.value = null
+      error.value = errorMessage(cause)
+    }
   } finally {
     if (current === requestId) busy.value = false
   }
 }
+function editProject() {
+  if (!detail.value) return
+  Object.assign(projectForm, {
+    name: detail.value.project.name,
+    description: detail.value.project.description,
+    priority: detail.value.project.priority,
+    status: detail.value.project.status,
+    ownerId: detail.value.project.ownerId,
+    revision: detail.value.project.revision,
+  })
+  saveError.value = ''
+  projectDialog.value = true
+}
+async function saveProject() {
+  if (!detail.value || saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    await updateProject(projectId(), projectForm)
+    projectDialog.value = false
+    ElMessage.success('项目信息已更新')
+    await load()
+  } catch (cause) {
+    saveError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+async function changeArchive() {
+  if (!detail.value || saving.value) return
+  const isArchived = archived.value
+  try {
+    await ElMessageBox.confirm(
+      isArchived ? '恢复后可继续编辑项目。' : '归档后项目将只读，成员和子系统也不能修改。',
+      isArchived ? '恢复项目' : '归档项目',
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  saving.value = true
+  error.value = ''
+  try {
+    if (isArchived) await restoreProject(projectId(), detail.value.project.revision)
+    else await archiveProject(projectId(), detail.value.project.revision)
+    ElMessage.success(isArchived ? '项目已恢复' : '项目已归档')
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+function editMember(member: ProjectMember | null = null) {
+  editingMember.value = member
+  Object.assign(memberForm, { userId: member?.id || '', roles: member ? [...member.roles] : [] })
+  candidateQuery.value = ''
+  candidates.value = []
+  saveError.value = ''
+  memberDialog.value = true
+}
+async function findCandidates() {
+  if (candidateQuery.value.trim().length < 2) {
+    saveError.value = '请至少输入 2 个字符搜索成员'
+    return
+  }
+  saveError.value = ''
+  try {
+    candidates.value = await searchCandidates(projectId(), candidateQuery.value.trim())
+  } catch (cause) {
+    saveError.value = errorMessage(cause)
+  }
+}
+async function saveMember() {
+  if (saving.value) return
+  if (!memberForm.roles.length || (!editingMember.value && !memberForm.userId)) {
+    saveError.value = '请选择成员和至少一个项目角色'
+    return
+  }
+  saving.value = true
+  saveError.value = ''
+  try {
+    if (editingMember.value) await setMemberRoles(projectId(), editingMember.value.id, memberForm.roles)
+    else await addMember(projectId(), memberForm.userId, memberForm.roles)
+    memberDialog.value = false
+    ElMessage.success('项目成员已更新')
+    await load()
+  } catch (cause) {
+    saveError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+async function deleteMember(member: ProjectMember) {
+  try {
+    await ElMessageBox.confirm(
+      `移出 ${member.displayName} 后，其项目和受限子系统访问权会立即失效。`,
+      '移出项目成员',
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  error.value = ''
+  try {
+    await removeMember(projectId(), member.id)
+    if (member.id === auth.user?.id) await router.replace('/projects')
+    else await load()
+    ElMessage.success('成员已移出项目')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
+function editSubsystem(item: SubsystemSettings | null = null) {
+  editingSubsystem.value = item
+  Object.assign(subsystemForm, {
+    name: item?.subsystem.name || '',
+    description: item?.subsystem.description || '',
+    ownerId: item?.subsystem.ownerId || '',
+    restricted: item?.subsystem.restricted || false,
+    memberIds: item ? [...item.memberIds] : [],
+  })
+  saveError.value = ''
+  subsystemDialog.value = true
+}
+async function saveSubsystem() {
+  if (saving.value) return
+  if (!subsystemForm.name.trim()) {
+    saveError.value = '请填写子系统名称'
+    return
+  }
+  if (subsystemForm.restricted && !subsystemForm.memberIds.length) {
+    saveError.value = '受限子系统至少授权一名成员'
+    return
+  }
+  if (
+    subsystemForm.restricted &&
+    subsystemForm.ownerId &&
+    !subsystemForm.memberIds.includes(subsystemForm.ownerId)
+  ) {
+    saveError.value = '请将子系统负责人加入授权成员'
+    return
+  }
+  if (editingSubsystem.value && editingSubsystem.value.subsystem.restricted !== subsystemForm.restricted) {
+    try {
+      await ElMessageBox.confirm('切换权限模式会立即改变成员可见范围，请确认。', '确认权限变更', {
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  const body: SubsystemChange = {
+    name: subsystemForm.name,
+    description: subsystemForm.description,
+    ownerId: subsystemForm.ownerId || null,
+    restricted: subsystemForm.restricted,
+    memberIds: subsystemForm.restricted ? subsystemForm.memberIds : [],
+  }
+  saving.value = true
+  saveError.value = ''
+  try {
+    if (editingSubsystem.value) await updateSubsystem(projectId(), editingSubsystem.value.subsystem.id, body)
+    else await createSubsystem(projectId(), body)
+    subsystemDialog.value = false
+    ElMessage.success('子系统已保存')
+    await load()
+  } catch (cause) {
+    saveError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
 watch(() => route.params.id, load, { immediate: true })
 </script>
+
 <template>
   <section>
-    <RouterLink to="/projects" class="back-link">← 返回项目空间</RouterLink
-    ><ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
-    <div v-else-if="error" class="state-card">
+    <RouterLink to="/projects" class="back-link">← 返回项目空间</RouterLink>
+    <ElSkeleton v-if="busy" :rows="8" animated class="state-card" />
+    <div v-else-if="error && !detail" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
         >重试</ElButton
       >
     </div>
-    <template v-else-if="detail"
-      ><div class="page-heading">
+    <template v-else-if="detail">
+      <div class="page-heading">
         <div>
           <span class="eyebrow">{{ detail.project.projectKey }}</span>
           <h1>{{ detail.project.name }}</h1>
-          <p class="muted">项目概览</p>
+          <p class="muted">项目设置与可访问范围</p>
         </div>
-        <ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+        <div class="heading-actions">
+          <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
+            >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
+          ><ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+          <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton
+          ><ElButton
+            v-if="isManager"
+            :type="archived ? 'primary' : 'warning'"
+            :loading="saving"
+            @click="changeArchive"
+            >{{ archived ? '恢复项目' : '归档项目' }}</ElButton
+          >
+        </div>
       </div>
-      <article class="detail-panel">
+      <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+      <article class="detail-panel section-panel">
         <h2>项目说明</h2>
         <p class="project-description">{{ detail.project.description || '项目负责人尚未填写说明。' }}</p>
         <dl class="project-facts">
           <div>
-            <dt>当前状态</dt>
-            <dd>{{ detail.project.status === 'PLANNING' ? '筹备中' : detail.project.status }}</dd>
+            <dt>项目负责人</dt>
+            <dd>{{ memberName(detail.project.ownerId) }}</dd>
           </div>
           <div>
             <dt>我在项目中的角色</dt>
             <dd>
-              <ElTag v-for="role in detail.roles" :key="role" effect="plain">{{
-                labels[role] || role
-              }}</ElTag>
+              <ElTag v-for="role in detail.roles" :key="role" effect="plain">{{ roleLabel(role) }}</ElTag>
             </dd>
           </div>
           <div>
@@ -72,7 +353,231 @@ watch(() => route.params.id, load, { immediate: true })
             <dd>{{ new Date(detail.project.createdAt).toLocaleString('zh-CN') }}</dd>
           </div>
         </dl>
-      </article></template
+      </article>
+      <article class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>项目成员</h2>
+            <p class="muted">角色只在本项目生效；移出后访问权立即撤销。</p>
+          </div>
+          <ElButton v-if="canManage" type="primary" @click="editMember()">加入成员</ElButton>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>成员</th>
+                <th>项目角色</th>
+                <th>状态</th>
+                <th v-if="canManage">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="member in members" :key="member.id">
+                <td>
+                  <strong>{{ member.displayName }}</strong
+                  ><small>{{ member.username }}</small>
+                </td>
+                <td>
+                  <ElTag v-for="role in member.roles" :key="role" effect="plain" class="inline-tag">{{
+                    roleLabel(role)
+                  }}</ElTag>
+                </td>
+                <td>{{ member.enabled ? '可登录' : '已停用' }}</td>
+                <td v-if="canManage" class="row-actions">
+                  <ElButton text type="primary" @click="editMember(member)">设置角色</ElButton
+                  ><ElButton text type="danger" @click="deleteMember(member)">移出项目</ElButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+      <article class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>子系统</h2>
+            <p class="muted">普通子系统继承项目权限；受限子系统仅授权成员可读取。</p>
+          </div>
+          <ElButton v-if="canManage" type="primary" @click="editSubsystem()">新建子系统</ElButton>
+        </div>
+        <ElEmpty v-if="!shownSubsystems.length" description="暂无可查看的子系统" />
+        <div v-else class="subsystem-grid">
+          <div v-for="sub in shownSubsystems" :key="sub.id" class="subsystem-card">
+            <div class="subsystem-head">
+              <h3>{{ sub.name }}</h3>
+              <ElTag :type="sub.restricted ? 'warning' : 'success'" effect="plain">{{
+                sub.restricted ? '受限' : '项目成员可见'
+              }}</ElTag>
+            </div>
+            <p class="muted">
+              {{ sub.accessible ? sub.description || '暂无说明' : '当前账号未获此子系统访问授权' }}
+            </p>
+            <div class="subsystem-foot">
+              <span>负责人：{{ memberName(sub.ownerId) }}</span
+              ><span v-if="sub.restricted && isManager">已授权 {{ sub.memberIds.length }} 人</span
+              ><ElButton
+                v-if="canManage"
+                text
+                type="primary"
+                @click="editSubsystem(managedSubsystems.find((item) => item.subsystem.id === sub.id) || null)"
+                >管理</ElButton
+              >
+            </div>
+          </div>
+        </div>
+      </article>
+    </template>
+    <ElDialog
+      v-model="projectDialog"
+      title="编辑项目"
+      width="min(560px, 92vw)"
+      :close-on-click-modal="!saving"
+      :show-close="!saving"
+      ><ElAlert
+        v-if="saveError"
+        :title="saveError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <ElForm label-position="top" @submit.prevent="saveProject"
+        ><ElFormItem label="项目名称"
+          ><ElInput v-model="projectForm.name" maxlength="100" :disabled="saving" /></ElFormItem
+        ><ElFormItem label="项目说明"
+          ><ElInput
+            v-model="projectForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="2000"
+            :disabled="saving" /></ElFormItem
+        ><ElFormItem label="项目优先级"
+          ><ElSelect v-model="projectForm.priority" :disabled="saving"
+            ><ElOption
+              v-for="priority in [0, 1, 2, 3]"
+              :key="priority"
+              :value="priority"
+              :label="priorityLabel(priority)" /></ElSelect></ElFormItem
+        ><ElFormItem label="项目状态"
+          ><ElSelect v-model="projectForm.status" :disabled="saving"
+            ><ElOption
+              v-for="status in ['PLANNING', 'ACTIVE', 'PAUSED', 'COMPLETED']"
+              :key="status"
+              :value="status"
+              :label="projectStatusLabel(status)" /></ElSelect></ElFormItem
+        ><ElFormItem label="项目负责人"
+          ><ElSelect v-model="projectForm.ownerId" :disabled="saving"
+            ><ElOption
+              v-for="member in members.filter((item) => item.enabled)"
+              :key="member.id"
+              :value="member.id"
+              :label="member.displayName" /></ElSelect></ElFormItem
+      ></ElForm>
+      <template #footer
+        ><ElButton :disabled="saving" @click="projectDialog = false">取消</ElButton
+        ><ElButton type="primary" :loading="saving" @click="saveProject">保存</ElButton></template
+      ></ElDialog
+    >
+    <ElDialog
+      v-model="memberDialog"
+      :title="editingMember ? '设置项目角色' : '加入项目成员'"
+      width="min(560px, 92vw)"
+      :close-on-click-modal="!saving"
+      :show-close="!saving"
+      ><ElAlert
+        v-if="saveError"
+        :title="saveError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <ElForm label-position="top" @submit.prevent="saveMember"
+        ><template v-if="!editingMember"
+          ><ElFormItem label="搜索已创建的账号"
+            ><div class="search-row">
+              <ElInput
+                v-model="candidateQuery"
+                placeholder="输入用户名或姓名，至少 2 个字符"
+                @keyup.enter="findCandidates"
+              /><ElButton @click="findCandidates">搜索</ElButton>
+            </div></ElFormItem
+          ><ElFormItem label="选择成员"
+            ><ElSelect v-model="memberForm.userId" placeholder="请先搜索"
+              ><ElOption
+                v-for="candidate in candidates"
+                :key="candidate.id"
+                :value="candidate.id"
+                :label="`${candidate.displayName} (${candidate.username})`" /></ElSelect></ElFormItem
+        ></template>
+        <p v-else class="muted">{{ editingMember.displayName }} · {{ editingMember.username }}</p>
+        <ElFormItem label="项目角色"
+          ><ElCheckboxGroup v-model="memberForm.roles"
+            ><ElCheckbox v-for="role in roleOptions" :key="role.code" :value="role.code">{{
+              role.label
+            }}</ElCheckbox></ElCheckboxGroup
+          ></ElFormItem
+        ></ElForm
+      >
+      <template #footer
+        ><ElButton :disabled="saving" @click="memberDialog = false">取消</ElButton
+        ><ElButton type="primary" :loading="saving" @click="saveMember">保存</ElButton></template
+      ></ElDialog
+    >
+    <ElDialog
+      v-model="subsystemDialog"
+      :title="editingSubsystem ? '管理子系统' : '新建子系统'"
+      width="min(620px, 94vw)"
+      :close-on-click-modal="!saving"
+      :show-close="!saving"
+      ><ElAlert
+        v-if="saveError"
+        :title="saveError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <ElForm label-position="top" @submit.prevent="saveSubsystem"
+        ><ElFormItem label="子系统名称"
+          ><ElInput v-model="subsystemForm.name" maxlength="100" :disabled="saving" /></ElFormItem
+        ><ElFormItem label="说明"
+          ><ElInput
+            v-model="subsystemForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="2000"
+            :disabled="saving" /></ElFormItem
+        ><ElFormItem label="负责人"
+          ><ElSelect v-model="subsystemForm.ownerId" clearable placeholder="暂不指定"
+            ><ElOption
+              v-for="member in members.filter((item) => item.enabled)"
+              :key="member.id"
+              :value="member.id"
+              :label="member.displayName" /></ElSelect
+        ></ElFormItem>
+        <ElFormItem label="访问范围"
+          ><ElSelect v-model="subsystemForm.restricted"
+            ><ElOption :value="false" label="项目所有成员可见" /><ElOption
+              :value="true"
+              label="仅授权成员可见" /></ElSelect></ElFormItem
+        ><ElFormItem v-if="subsystemForm.restricted" label="授权成员"
+          ><ElCheckboxGroup v-model="subsystemForm.memberIds"
+            ><ElCheckbox
+              v-for="member in members.filter((item) => item.enabled)"
+              :key="member.id"
+              :value="member.id"
+              >{{ member.displayName }}</ElCheckbox
+            ></ElCheckboxGroup
+          >
+          <p class="field-help">保存后，未勾选成员将无法读取该子系统。</p></ElFormItem
+        ></ElForm
+      >
+      <template #footer
+        ><ElButton :disabled="saving" @click="subsystemDialog = false">取消</ElButton
+        ><ElButton type="primary" :loading="saving" @click="saveSubsystem">保存</ElButton></template
+      ></ElDialog
     >
   </section>
 </template>

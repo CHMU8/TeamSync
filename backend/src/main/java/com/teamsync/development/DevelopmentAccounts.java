@@ -61,6 +61,7 @@ public class DevelopmentAccounts {
                 account.setPlatformAdmin(spec.admin());
             }
             account.setPasswordHash(passwords.encode(PASSWORD));
+            if (!created) account.setCredentialRevision(account.getCredentialRevision() + 1);
             if (created) accounts.insert(account); else accounts.updateById(account);
             members.add(account);
         }

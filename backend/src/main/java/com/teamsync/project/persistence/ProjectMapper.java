@@ -22,6 +22,27 @@ public interface ProjectMapper {
         WHERE p.id = #{projectId} AND m.user_id = #{userId}
         """)
     ProjectRow findVisible(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("SELECT * FROM ts_project WHERE id = #{projectId} FOR UPDATE")
+    ProjectRow lockProject(@Param("projectId") String projectId);
+    @Update("""
+        UPDATE ts_project SET name=#{name}, description=#{description}, priority=#{priority},
+          status=#{status}, owner_id=#{ownerId},
+          revision=revision+1 WHERE id=#{projectId} AND revision=#{revision}
+        """)
+    int updateProject(@Param("projectId") String projectId, @Param("name") String name,
+            @Param("description") String description, @Param("priority") int priority,
+            @Param("status") String status, @Param("ownerId") String ownerId, @Param("revision") long revision);
+    @Update("""
+        UPDATE ts_project SET status_before_archive=status, status='ARCHIVED', revision=revision+1
+        WHERE id=#{projectId} AND revision=#{revision} AND status<>'ARCHIVED'
+        """)
+    int archiveProject(@Param("projectId") String projectId, @Param("revision") long revision);
+    @Update("""
+        UPDATE ts_project SET status=COALESCE(status_before_archive, 'PLANNING'),
+          status_before_archive=NULL, revision=revision+1
+        WHERE id=#{projectId} AND revision=#{revision} AND status='ARCHIVED'
+        """)
+    int restoreProject(@Param("projectId") String projectId, @Param("revision") long revision);
     @Insert("""
         INSERT INTO ts_project (id, project_key, name, description, priority, status, owner_id, created_at, revision)
         VALUES (#{id}, #{projectKey}, #{name}, #{description}, #{priority}, #{status}, #{ownerId}, #{createdAt}, #{revision})
@@ -33,9 +54,72 @@ public interface ProjectMapper {
     void addRole(@Param("projectId") String projectId, @Param("userId") String userId, @Param("role") String role);
     @Select("SELECT role_code FROM ts_project_role WHERE project_id = #{projectId} AND user_id = #{userId} ORDER BY role_code")
     List<String> roles(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("""
+        SELECT u.id, u.username, u.display_name, u.enabled, m.joined_at
+        FROM ts_project_member m JOIN ts_user u ON u.id=m.user_id
+        WHERE m.project_id=#{projectId} ORDER BY m.joined_at ASC, u.username ASC
+        """)
+    List<ProjectMemberRow> members(@Param("projectId") String projectId);
+    @Select("SELECT COUNT(*) FROM ts_project_member WHERE project_id=#{projectId} AND user_id=#{userId}")
+    long countMember(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("""
+        SELECT COUNT(*) FROM ts_project_role r JOIN ts_user u ON u.id=r.user_id
+        WHERE r.project_id=#{projectId} AND r.role_code='MANAGER' AND u.enabled=TRUE
+        """)
+    long countEnabledManagers(@Param("projectId") String projectId);
+    @Delete("DELETE FROM ts_project_role WHERE project_id=#{projectId} AND user_id=#{userId}")
+    int removeRoles(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Delete("DELETE FROM ts_subsystem_member WHERE project_id=#{projectId} AND user_id=#{userId}")
+    int removeSubsystemGrantsForMember(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Update("UPDATE ts_subsystem SET owner_id=NULL WHERE project_id=#{projectId} AND owner_id=#{userId}")
+    int clearSubsystemOwner(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Delete("DELETE FROM ts_project_member WHERE project_id=#{projectId} AND user_id=#{userId}")
+    int removeMember(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("""
+        SELECT s.id,s.project_id,s.name,s.description,s.owner_id,s.restricted FROM ts_subsystem s JOIN ts_project_member m ON m.project_id=s.project_id
+        LEFT JOIN ts_subsystem_member g ON g.project_id=s.project_id AND g.subsystem_id=s.id AND g.user_id=m.user_id
+        WHERE s.project_id=#{projectId} AND m.user_id=#{userId} AND (s.restricted=FALSE OR g.user_id IS NOT NULL)
+        ORDER BY s.name ASC
+        """)
+    List<SubsystemRow> visibleSubsystems(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("""
+        SELECT s.id,s.project_id,s.name,s.description,s.owner_id,s.restricted FROM ts_subsystem s JOIN ts_project_member m ON m.project_id=s.project_id
+        LEFT JOIN ts_subsystem_member g ON g.project_id=s.project_id AND g.subsystem_id=s.id AND g.user_id=m.user_id
+        WHERE s.project_id=#{projectId} AND s.id=#{subsystemId} AND m.user_id=#{userId}
+          AND (s.restricted=FALSE OR g.user_id IS NOT NULL)
+        """)
+    SubsystemRow visibleSubsystem(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId,
+            @Param("userId") String userId);
+    @Select("SELECT id,project_id,name,description,owner_id,restricted FROM ts_subsystem WHERE project_id=#{projectId} ORDER BY name ASC")
+    List<SubsystemRow> allSubsystems(@Param("projectId") String projectId);
+    @Select("SELECT id,project_id,name,description,owner_id,restricted FROM ts_subsystem WHERE project_id=#{projectId} AND id=#{subsystemId}")
+    SubsystemRow findSubsystem(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId);
+    @Insert("""
+        INSERT INTO ts_subsystem(id,project_id,name,description,owner_id,restricted)
+        VALUES(#{id},#{projectId},#{name},#{description},#{ownerId},#{restricted})
+        """)
+    int insertSubsystem(SubsystemRow subsystem);
+    @Update("""
+        UPDATE ts_subsystem SET name=#{name}, description=#{description}, owner_id=#{ownerId}, restricted=#{restricted}
+        WHERE project_id=#{projectId} AND id=#{id}
+        """)
+    int updateSubsystem(SubsystemRow subsystem);
+    @Select("SELECT user_id FROM ts_subsystem_member WHERE project_id=#{projectId} AND subsystem_id=#{subsystemId} ORDER BY user_id")
+    List<String> subsystemGrants(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId);
+    @Delete("DELETE FROM ts_subsystem_member WHERE project_id=#{projectId} AND subsystem_id=#{subsystemId}")
+    int clearSubsystemGrants(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId);
+    @Insert("INSERT INTO ts_subsystem_member(project_id,subsystem_id,user_id) VALUES(#{projectId},#{subsystemId},#{userId})")
+    int addSubsystemGrant(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId,
+            @Param("userId") String userId);
     @Insert("""
         INSERT INTO ts_audit_event (id, project_id, actor_id, action, target_id, created_at)
         VALUES (#{id}, #{projectId}, #{actorId}, 'PROJECT_CREATED', #{projectId}, #{now})
         """)
     void recordCreated(@Param("id") String id, @Param("projectId") String projectId, @Param("actorId") String actorId, @Param("now") Instant now);
+    @Insert("""
+        INSERT INTO ts_audit_event(id,project_id,actor_id,action,target_id,created_at)
+        VALUES(#{id},#{projectId},#{actorId},#{action},#{targetId},#{now})
+        """)
+    int audit(@Param("id") String id, @Param("projectId") String projectId, @Param("actorId") String actorId,
+            @Param("action") String action, @Param("targetId") String targetId, @Param("now") Instant now);
 }

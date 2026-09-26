@@ -11,6 +11,7 @@ const router = useRouter()
 const form = reactive({ username: '', password: '' })
 const busy = ref(false)
 const error = ref(route.query.unavailable ? '暂时无法连接服务，请稍后重试' : '')
+const notice = ref(route.query.passwordChanged ? '密码已更新，请使用新密码登录。' : '')
 async function submit() {
   if (busy.value) return
   if (!form.username.trim() || !form.password) {
@@ -49,6 +50,14 @@ async function submit() {
         <span class="eyebrow">欢迎回来</span>
         <h2>登录你的工作空间</h2>
         <p class="muted">使用团队分配的账号继续协作。</p>
+        <ElAlert
+          v-if="notice"
+          :title="notice"
+          type="success"
+          :closable="false"
+          show-icon
+          class="form-alert"
+        />
         <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
         <ElForm label-position="top" @submit.prevent="submit">
           <ElFormItem label="用户名"

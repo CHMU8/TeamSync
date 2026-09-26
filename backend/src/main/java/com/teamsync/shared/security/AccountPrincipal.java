@@ -14,11 +14,14 @@ public final class AccountPrincipal implements UserDetails, CredentialsContainer
     private final String id;
     private final String username;
     private final boolean enabled;
+    private final long credentialRevision;
     private transient String password;
-    public AccountPrincipal(String id, String username, String password, boolean enabled) {
+    public AccountPrincipal(String id, String username, String password, boolean enabled, long credentialRevision) {
         this.id = id; this.username = username; this.password = password; this.enabled = enabled;
+        this.credentialRevision = credentialRevision;
     }
     public String id() { return id; }
+    public long credentialRevision() { return credentialRevision; }
     @Override public String getUsername() { return username; }
     @Override public String getPassword() { return password; }
     @Override public boolean isEnabled() { return enabled; }

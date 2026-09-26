@@ -264,4 +264,119 @@ class FoundationIT {
         assertThat(flyway.migrate().migrationsExecuted).isZero();
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
     }
+    @Test void realAccountsCanBeManagedAndPasswordChangesRevokeSessions() throws Exception {
+        var admin = login("platform");
+        String username = "user" + UUID.randomUUID().toString().substring(0, 8);
+        var created = request(admin, "POST", "/api/v1/users", JSON.writeValueAsString(Map.of(
+                "username", username, "displayName", "真实成员", "password", "initial-password-123")), "application/json", csrf(admin));
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201);
+        String id = data(created).get("id").asText();
+        assertThat(created.body()).doesNotContain("initial-password-123", "passwordHash");
+        assertThat(request(login("member"), "GET", "/api/v1/users", null, null, null).statusCode()).isEqualTo(403);
+        assertThat(data(request(admin, "GET", "/api/v1/users", null, null, null)).get("total").asLong()).isGreaterThan(0);
+        var user = login(username, "initial-password-123");
+        var wrong = request(user, "POST", "/api/v1/auth/change-password", JSON.writeValueAsString(Map.of(
+                "currentPassword", "wrong-password", "newPassword", "updated-password-456")), "application/json", csrf(user));
+        assertThat(wrong.statusCode()).isEqualTo(400);
+        var changed = request(user, "POST", "/api/v1/auth/change-password", JSON.writeValueAsString(Map.of(
+                "currentPassword", "initial-password-123", "newPassword", "updated-password-456")), "application/json", csrf(user));
+        assertThat(changed.statusCode()).withFailMessage(changed.body()).isEqualTo(204);
+        assertThat(request(user, "GET", "/api/v1/auth/me", null, null, null).statusCode()).isEqualTo(401);
+        user = login(username, "updated-password-456");
+        assertThat(request(admin, "POST", "/api/v1/users/" + id + "/reset-password", "{\"password\":\"reset-password-789\"}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(204);
+        assertThat(request(user, "GET", "/api/v1/auth/me", null, null, null).statusCode()).isEqualTo(401);
+        assertThat(request(admin, "PUT", "/api/v1/users/" + id + "/enabled", "{\"enabled\":false}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        var disabledLogin = client();
+        var denied = request(disabledLogin, "POST", "/api/v1/auth/login", "username=" + username + "&password=reset-password-789",
+                "application/x-www-form-urlencoded", csrf(disabledLogin));
+        assertThat(denied.statusCode()).isEqualTo(401);
+        assertThat(request(admin, "PUT", "/api/v1/users/" + id + "/enabled", "{\"enabled\":true}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        var active = login(username, "reset-password-789");
+        assertThat(request(admin, "PUT", "/api/v1/users/" + id + "/platform-admin", "{\"platformAdmin\":true}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        createProject(active);
+        assertThat(request(admin, "PUT", "/api/v1/users/" + id + "/platform-admin", "{\"platformAdmin\":false}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(request(active, "POST", "/api/v1/projects", "{\"key\":\"DENIED\",\"name\":\"无权创建\",\"priority\":2}",
+                "application/json", csrf(active)).statusCode()).isEqualTo(403);
+        assertThat(request(admin, "PUT", "/api/v1/users/" + id + "/enabled", "{\"enabled\":false}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(400);
+        assertThat(request(admin, "PUT", "/api/v1/users/" + adminId + "/enabled", "{\"enabled\":false}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(400);
+    }
+    @Test void managersCanMaintainMembersAndArchivedProjectsBecomeReadOnly() throws Exception {
+        var admin = login("platform");
+        String id = createProject(admin).get("id").asText();
+        var added = request(admin, "POST", "/api/v1/projects/" + id + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("PRODUCT"))), "application/json", csrf(admin));
+        assertThat(added.statusCode()).withFailMessage(added.body()).isEqualTo(201);
+        var member = login("member");
+        assertThat(request(member, "GET", "/api/v1/projects/" + id, null, null, null).statusCode()).isEqualTo(200);
+        assertThat(request(member, "PUT", "/api/v1/projects/" + id,
+                JSON.writeValueAsString(Map.of("name", "越权", "priority", 2, "status", "PLANNING", "ownerId", adminId, "revision", 0)),
+                "application/json", csrf(member)).statusCode()).isEqualTo(403);
+        var promoted = request(admin, "PUT", "/api/v1/projects/" + id + "/members/" + memberId + "/roles",
+                "{\"roles\":[\"MANAGER\"]}", "application/json", csrf(admin));
+        assertThat(promoted.statusCode()).isEqualTo(200);
+        assertThat(request(member, "DELETE", "/api/v1/projects/" + id + "/members/" + adminId,
+                null, null, csrf(member)).statusCode()).isEqualTo(409);
+        assertThat(request(admin, "PUT", "/api/v1/projects/" + id,
+                JSON.writeValueAsString(Map.of("name", "更名项目", "priority", 1, "status", "ACTIVE", "ownerId", memberId, "revision", 0)),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "PUT", "/api/v1/projects/" + id,
+                JSON.writeValueAsString(Map.of("name", "旧版本", "priority", 1, "status", "ACTIVE", "ownerId", memberId, "revision", 0)),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(409);
+        assertThat(request(member, "DELETE", "/api/v1/projects/" + id + "/members/" + adminId,
+                null, null, csrf(member)).statusCode()).isEqualTo(204);
+        assertThat(request(admin, "GET", "/api/v1/projects/" + id, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(member, "DELETE", "/api/v1/projects/" + id + "/members/" + memberId,
+                null, null, csrf(member)).statusCode()).isEqualTo(409);
+        var archived = request(member, "POST", "/api/v1/projects/" + id + "/archive", "{\"revision\":1}",
+                "application/json", csrf(member));
+        assertThat(archived.statusCode()).withFailMessage(archived.body()).isEqualTo(200);
+        assertThat(data(archived).get("project").get("status").asText()).isEqualTo("ARCHIVED");
+        assertThat(request(member, "PUT", "/api/v1/projects/" + id,
+                JSON.writeValueAsString(Map.of("name", "归档后编辑", "priority", 2, "status", "ACTIVE", "ownerId", memberId, "revision", 2)),
+                "application/json", csrf(member)).statusCode()).isEqualTo(409);
+        var restored = request(member, "POST", "/api/v1/projects/" + id + "/restore", "{\"revision\":2}",
+                "application/json", csrf(member));
+        assertThat(restored.statusCode()).withFailMessage(restored.body()).isEqualTo(200);
+        assertThat(data(restored).get("project").get("status").asText()).isEqualTo("ACTIVE");
+    }
+    @Test void restrictedSubsystemAccessChangesImmediatelyWithGrantsAndMembership() throws Exception {
+        var admin = login("platform");
+        String id = createProject(admin).get("id").asText();
+        String otherId = accounts.findByUsername("otheradmin").getId();
+        for (String userId : java.util.List.of(memberId, otherId)) {
+            var added = request(admin, "POST", "/api/v1/projects/" + id + "/members",
+                    JSON.writeValueAsString(Map.of("userId", userId, "roles", java.util.List.of("TEST"))), "application/json", csrf(admin));
+            assertThat(added.statusCode()).withFailMessage(added.body()).isEqualTo(201);
+        }
+        var created = request(admin, "POST", "/api/v1/projects/" + id + "/subsystems",
+                JSON.writeValueAsString(Map.of("name", "受限研发区", "description", "仅授权成员可见", "ownerId", memberId,
+                        "restricted", true, "memberIds", java.util.List.of(memberId))), "application/json", csrf(admin));
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201);
+        String sub = data(created).get("subsystem").get("id").asText();
+        assertThat(projects.visibleSubsystem(id, sub, memberId)).isNotNull();
+        var member = login("member");
+        var outsider = login("otheradmin");
+        String path = "/api/v1/projects/" + id + "/subsystems/" + sub;
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(200);
+        assertThat(request(outsider, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(data(request(outsider, "GET", "/api/v1/projects/" + id + "/subsystems", null, null, null)).size()).isZero();
+        assertThat(request(admin, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(data(request(admin, "GET", "/api/v1/projects/" + id + "/subsystems/manage", null, null, null)).size()).isEqualTo(1);
+        var updated = request(admin, "PUT", path,
+                JSON.writeValueAsString(Map.of("name", "受限研发区", "description", "访问已调整", "ownerId", otherId,
+                        "restricted", true, "memberIds", java.util.List.of(otherId))), "application/json", csrf(admin));
+        assertThat(updated.statusCode()).withFailMessage(updated.body()).isEqualTo(200);
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(outsider, "GET", path, null, null, null).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "DELETE", "/api/v1/projects/" + id + "/members/" + otherId,
+                null, null, csrf(admin)).statusCode()).isEqualTo(204);
+        assertThat(request(outsider, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+    }
 }

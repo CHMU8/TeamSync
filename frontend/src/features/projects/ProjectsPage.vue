@@ -17,7 +17,7 @@ import {
 } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
-import { createProject, listProjects, priorityLabel } from './api'
+import { createProject, listProjects, priorityLabel, projectStatusLabel } from './api'
 import type { Project } from './api'
 const auth = useAuthStore()
 const router = useRouter()
@@ -115,7 +115,7 @@ onMounted(load)
           <p>{{ project.description || '这个项目还没有填写说明。' }}</p>
           <div class="project-card-foot">
             <span class="status-dot" aria-hidden="true"></span
-            ><span>{{ project.status === 'PLANNING' ? '筹备中' : project.status }}</span
+            ><span>{{ projectStatusLabel(project.status) }}</span
             ><span class="card-arrow" aria-hidden="true">→</span>
           </div></RouterLink
         >
