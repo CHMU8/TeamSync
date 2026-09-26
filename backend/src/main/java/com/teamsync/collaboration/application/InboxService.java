@@ -37,13 +37,25 @@ public class InboxService {
     @Transactional(readOnly = true)
     public Counts counts(String userId) {
         identities.view(userId);
-        return new Counts(inbox.countUnread(userId), inbox.countTodos(userId, "OPEN"));
+        return new Counts(inbox.countUnread(userId), inbox.countTodos(userId, "OPEN"), inbox.countWorkUnread(userId));
+    }
+    @Transactional(readOnly = true)
+    public PageResult<WorkNotificationView> workNotifications(String userId, int page, int size) {
+        identities.view(userId);
+        return new PageResult<>(inbox.workNotifications(userId, size, (page - 1) * size).stream()
+                .map(WorkNotificationView::from).toList(), inbox.countWorkNotifications(userId), page, size);
     }
     @Transactional
     public void markRead(String userId, String notificationId) {
         identities.view(userId);
         if (inbox.notification(userId, notificationId) == null) throw BusinessException.notFound();
         inbox.markRead(userId, notificationId, Instant.now());
+    }
+    @Transactional
+    public void markWorkRead(String userId, String notificationId) {
+        identities.view(userId);
+        if (inbox.workNotification(userId, notificationId) == null) throw BusinessException.notFound();
+        inbox.markWorkRead(userId, notificationId, Instant.now());
     }
     @Transactional
     public void completeTodo(String userId, String todoId) {
@@ -82,7 +94,14 @@ public class InboxService {
                     versionId, commentId, "MENTION", commentId, now);
         }
     }
-    public record Counts(long unreadNotifications, long openTodos) {}
+    public record Counts(long unreadNotifications, long openTodos, long unreadWorkNotifications) {}
+    public record WorkNotificationView(String id, String projectId, String projectKey, String itemId,
+            String itemKey, String itemTitle, String itemType, String eventType, Instant createdAt, Instant readAt) {
+        static WorkNotificationView from(InboxRepository.WorkNotificationRow row) {
+            return new WorkNotificationView(row.id(), row.projectId(), row.projectKey(), row.itemId(),
+                    row.itemKey(), row.itemTitle(), row.itemType(), row.eventType(), row.createdAt(), row.readAt());
+        }
+    }
     public record NotificationView(String id, String projectId, String projectKey, String documentId,
             String documentTitle, String versionId, String versionLabel, String commentId, String eventType,
             Instant createdAt, Instant readAt) {

@@ -401,6 +401,12 @@ class FoundationIT {
                 "application/json", csrf(admin));
         assertThat(add.statusCode()).withFailMessage(add.body()).isEqualTo(201);
         var member = login("member");
+        var memberBefore = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
+        int memberUnreadBefore = memberBefore.get("unreadNotifications").asInt();
+        int memberOpenBefore = memberBefore.get("openTodos").asInt();
+        var adminBefore = data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null));
+        int adminUnreadBefore = adminBefore.get("unreadNotifications").asInt();
+        int adminOpenBefore = adminBefore.get("openTodos").asInt();
         String base = "/api/v1/projects/" + project + "/documents";
         var created = request(admin, "POST", base,
                 JSON.writeValueAsString(Map.of("type", "MARKDOWN", "title", "接口协作说明", "body", "# 初稿", "summary", "首轮说明")),
@@ -416,7 +422,7 @@ class FoundationIT {
             assertThat(draft.statusCode()).withFailMessage(draft.body()).isEqualTo(200);
         }
         assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("unreadNotifications").asInt()).isZero();
+                .get("unreadNotifications").asInt()).isEqualTo(memberUnreadBefore);
         var published = request(admin, "POST", path + "/publish",
                 JSON.writeValueAsString(Map.of("revision", 3, "versionLabel", "v1", "changeSummary", "首次正式发布",
                         "confirmUserIds", java.util.List.of(memberId))), "application/json", csrf(admin));
@@ -424,15 +430,15 @@ class FoundationIT {
         String v1 = data(published).get("id").asText();
         assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(200);
         var memberCounts = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
-        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(1);
-        assertThat(memberCounts.get("openTodos").asInt()).isEqualTo(1);
+        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(memberUnreadBefore + 1);
+        assertThat(memberCounts.get("openTodos").asInt()).isEqualTo(memberOpenBefore + 1);
         String todoId = data(request(member, "GET", "/api/v1/inbox/todos?status=OPEN", null, null, null))
                 .get("items").get(0).get("id").asText();
         assertThat(request(member, "POST", "/api/v1/inbox/todos/" + todoId + "/complete",
                 null, null, csrf(member)).statusCode()).isEqualTo(204);
         memberCounts = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
-        assertThat(memberCounts.get("openTodos").asInt()).isZero();
-        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(1);
+        assertThat(memberCounts.get("openTodos").asInt()).isEqualTo(memberOpenBefore);
+        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(memberUnreadBefore + 1);
         assertThat(request(member, "POST", path + "/follow", null, null, csrf(member)).statusCode()).isEqualTo(204);
         assertThat(request(admin, "POST", path + "/publish",
                 JSON.writeValueAsString(Map.of("revision", 3, "versionLabel", "v1", "changeSummary", "重复发布")),
@@ -469,30 +475,30 @@ class FoundationIT {
         assertThat(resolved.statusCode()).withFailMessage(resolved.body()).isEqualTo(200);
         assertThat(data(resolved).get("resolved").asBoolean()).isTrue();
         var adminCounts = data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null));
-        assertThat(adminCounts.get("unreadNotifications").asInt()).isEqualTo(1);
-        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(1);
+        assertThat(adminCounts.get("unreadNotifications").asInt()).isEqualTo(adminUnreadBefore + 1);
+        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(adminOpenBefore + 1);
         String notificationId = data(request(admin, "GET", "/api/v1/inbox/notifications", null, null, null))
                 .get("items").get(0).get("id").asText();
         assertThat(request(admin, "POST", "/api/v1/inbox/notifications/" + notificationId + "/read",
                 null, null, csrf(admin)).statusCode()).isEqualTo(204);
         adminCounts = data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null));
-        assertThat(adminCounts.get("unreadNotifications").asInt()).isZero();
-        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(1);
+        assertThat(adminCounts.get("unreadNotifications").asInt()).isEqualTo(adminUnreadBefore);
+        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(adminOpenBefore + 1);
         assertThat(request(admin, "DELETE", "/api/v1/projects/" + project + "/members/" + memberId,
                 null, null, csrf(admin)).statusCode()).isEqualTo(204);
         assertThat(request(member, "GET", path + "/versions/" + v1, null, null, null).statusCode()).isEqualTo(404);
         assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("openTodos").asInt()).isZero();
+                .get("openTodos").asInt()).isEqualTo(memberOpenBefore);
         assertThat(request(admin, "POST", "/api/v1/projects/" + project + "/archive", "{\"revision\":0}",
                 "application/json", csrf(admin)).statusCode()).isEqualTo(200);
         assertThat(data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("openTodos").asInt()).isZero();
+                .get("openTodos").asInt()).isEqualTo(adminOpenBefore);
         assertThat(data(request(admin, "GET", "/api/v1/inbox/todos?status=CANCELLED", null, null, null))
                 .get("total").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(request(admin, "POST", "/api/v1/projects/" + project + "/restore", "{\"revision\":1}",
                 "application/json", csrf(admin)).statusCode()).isEqualTo(200);
         assertThat(data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("openTodos").asInt()).isZero();
+                .get("openTodos").asInt()).isEqualTo(adminOpenBefore);
     }
     @Test void attachmentsAndOpenApiRespectDocumentAndSubsystemPermissions() throws Exception {
         var admin = login("platform");
@@ -554,11 +560,16 @@ class FoundationIT {
         assertThat(imagePreview.headers().firstValue("Content-Type").orElse("")).startsWith("image/png");
         assertThat(imagePreview.body()).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
         var member = login("member");
+        var memberBefore = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
+        int unreadBefore = memberBefore.get("unreadNotifications").asInt();
+        int openBefore = memberBefore.get("openTodos").asInt();
+        int cancelledBefore = data(request(member, "GET", "/api/v1/inbox/todos?status=CANCELLED", null, null, null))
+                .get("total").asInt();
         assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(404);
         assertThat(request(member, "GET", download, null, null, null).statusCode()).isEqualTo(404);
         assertThat(request(member, "GET", preview, null, null, null).statusCode()).isEqualTo(404);
         assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("unreadNotifications").asInt()).isZero();
+                .get("unreadNotifications").asInt()).isEqualTo(unreadBefore);
         String subPath = "/api/v1/projects/" + project + "/subsystems/" + subsystem;
         var grant = request(admin, "PUT", subPath,
                 JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
@@ -573,7 +584,7 @@ class FoundationIT {
                 "application/json", csrf(admin));
         assertThat(mention.statusCode()).withFailMessage(mention.body()).isEqualTo(201);
         assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("openTodos").asInt()).isEqualTo(1);
+                .get("openTodos").asInt()).isEqualTo(openBefore + 1);
         var revoke = request(admin, "PUT", subPath,
                 JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
                         "memberIds", java.util.List.of(adminId))), "application/json", csrf(admin));
@@ -585,9 +596,9 @@ class FoundationIT {
                         "memberIds", java.util.List.of(adminId, memberId))), "application/json", csrf(admin));
         assertThat(regrant.statusCode()).isEqualTo(200);
         assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
-                .get("openTodos").asInt()).isZero();
+                .get("openTodos").asInt()).isEqualTo(openBefore);
         assertThat(data(request(member, "GET", "/api/v1/inbox/todos?status=CANCELLED", null, null, null))
-                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+                .get("total").asInt()).isEqualTo(cancelledBefore + 1);
 
         String yaml = """
                 openapi: 3.1.0
@@ -619,5 +630,202 @@ class FoundationIT {
                         "openApiSource", "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"x\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"X\":{\"$ref\":\"https://example.org/schema\"}}}}")),
                 "application/json", csrf(admin));
         assertThat(invalid.statusCode()).withFailMessage(invalid.body()).isEqualTo(400);
+    }
+    @Test void requirementTaskAndBugMoveThroughAssignmentFixAndRegression() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        String productId = account("prod" + UUID.randomUUID().toString().substring(0, 8), false);
+        String developerId = account("dev" + UUID.randomUUID().toString().substring(0, 8), false);
+        String testerId = account("test" + UUID.randomUUID().toString().substring(0, 8), false);
+        String productName = accounts.selectById(productId).getUsername();
+        String developerName = accounts.selectById(developerId).getUsername();
+        String testerName = accounts.selectById(testerId).getUsername();
+        for (var entry : Map.of(productId, "PRODUCT", developerId, "DEVELOPMENT", testerId, "TEST").entrySet()) {
+            var add = request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                    JSON.writeValueAsString(Map.of("userId", entry.getKey(), "roles", java.util.List.of(entry.getValue()))),
+                    "application/json", csrf(manager));
+            assertThat(add.statusCode()).withFailMessage(add.body()).isEqualTo(201);
+        }
+        var product = login(productName);
+        var developer = login(developerName);
+        var tester = login(testerName);
+        String base = "/api/v1/projects/" + project + "/work-items";
+        var requirement = request(product, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "REQUIREMENT", "title", "新增预约入口",
+                        "description", "提供预约入口和权限提示", "acceptanceCriteria", "有权限成员可完成预约",
+                        "priority", 1, "ownerId", productId)), "application/json", csrf(product));
+        assertThat(requirement.statusCode()).withFailMessage(requirement.body()).isEqualTo(201);
+        String requirementId = data(requirement).get("item").get("id").asText();
+        assertThat(data(requirement).get("item").get("status").asText()).isEqualTo("DRAFT");
+        var inReview = request(product, "POST", base + "/" + requirementId + "/transition",
+                "{\"toStatus\":\"IN_REVIEW\",\"revision\":0}", "application/json", csrf(product));
+        assertThat(inReview.statusCode()).withFailMessage(inReview.body()).isEqualTo(200);
+        assertThat(request(product, "POST", base + "/" + requirementId + "/transition",
+                "{\"toStatus\":\"CONFIRMED\",\"revision\":1}", "application/json", csrf(product)).statusCode()).isEqualTo(200);
+        var task = request(product, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "实现预约接口", "description", "提供后端预约接口",
+                        "priority", 1, "ownerId", developerId, "reviewerId", productId,
+                        "parentId", requirementId)), "application/json", csrf(product));
+        assertThat(task.statusCode()).withFailMessage(task.body()).isEqualTo(201);
+        String taskId = data(task).get("item").get("id").asText();
+        assertThat(data(task).get("parent").get("id").asText()).isEqualTo(requirementId);
+        assertThat(data(request(product, "GET", base + "/" + requirementId, null, null, null))
+                .get("children").get(0).get("id").asText()).isEqualTo(taskId);
+        assertThat(data(request(developer, "GET", "/api/v1/work-items/mine", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(data(request(developer, "GET", "/api/v1/inbox/work-notifications", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(request(developer, "POST", base + "/" + taskId + "/transition",
+                "{\"toStatus\":\"IN_PROGRESS\",\"revision\":0}", "application/json", csrf(developer)).statusCode()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + taskId + "/transition",
+                "{\"toStatus\":\"IN_ACCEPTANCE\",\"revision\":1}", "application/json", csrf(developer)).statusCode()).isEqualTo(200);
+        assertThat(request(product, "POST", base + "/" + taskId + "/transition",
+                "{\"toStatus\":\"DONE\",\"revision\":2}", "application/json", csrf(product)).statusCode()).isEqualTo(200);
+        var bugFields = new java.util.LinkedHashMap<String, Object>();
+        bugFields.put("type", "BUG"); bugFields.put("title", "预约结果重复提交");
+        bugFields.put("description", "确认按钮重复点击时写入两次"); bugFields.put("priority", 1);
+        bugFields.put("severity", "MAJOR"); bugFields.put("ownerId", developerId);
+        bugFields.put("reviewerId", testerId); bugFields.put("parentId", requirementId);
+        bugFields.put("environment", "测试环境"); bugFields.put("stepsToReproduce", "连续点击两次确认按钮");
+        bugFields.put("expectedResult", "仅保存一次"); bugFields.put("actualResult", "保存两次");
+        var bug = request(tester, "POST", base, JSON.writeValueAsString(bugFields), "application/json", csrf(tester));
+        assertThat(bug.statusCode()).withFailMessage(bug.body()).isEqualTo(201);
+        String bugId = data(bug).get("item").get("id").asText();
+        String commentKey = UUID.randomUUID().toString();
+        String feedback = JSON.writeValueAsString(Map.of("body", "研发请核对重复提交的复现步骤",
+                "requestKey", commentKey, "mentionUserIds", java.util.List.of(developerId)));
+        var commented = request(tester, "POST", base + "/" + bugId + "/comments", feedback,
+                "application/json", csrf(tester));
+        assertThat(commented.statusCode()).withFailMessage(commented.body()).isEqualTo(201);
+        assertThat(data(request(tester, "POST", base + "/" + bugId + "/comments", feedback,
+                "application/json", csrf(tester))).get("id").asText())
+                .isEqualTo(data(commented).get("id").asText());
+        assertThat(request(tester, "POST", base + "/" + bugId + "/comments",
+                JSON.writeValueAsString(Map.of("body", "不同反馈", "requestKey", commentKey)),
+                "application/json", csrf(tester)).statusCode()).isEqualTo(409);
+        assertThat(data(request(developer, "GET", "/api/v1/inbox/work-notifications", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(3);
+        assertThat(request(tester, "POST", base + "/" + bugId + "/transition",
+                "{\"toStatus\":\"TRIAGE\",\"revision\":0}", "application/json", csrf(tester)).statusCode()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + bugId + "/transition",
+                "{\"toStatus\":\"FIXING\",\"revision\":1}", "application/json", csrf(developer)).statusCode()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + bugId + "/transition",
+                "{\"toStatus\":\"VERIFYING\",\"revision\":2}", "application/json", csrf(developer)).statusCode()).isEqualTo(400);
+        var verifying = request(developer, "POST", base + "/" + bugId + "/transition",
+                JSON.writeValueAsString(Map.of("toStatus", "VERIFYING", "revision", 2,
+                        "fixSummary", "增加幂等校验", "fixVersion", "build-101")), "application/json", csrf(developer));
+        assertThat(verifying.statusCode()).withFailMessage(verifying.body()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + bugId + "/transition",
+                "{\"toStatus\":\"CLOSED\",\"revision\":3,\"verificationNote\":\"通过\"}",
+                "application/json", csrf(developer)).statusCode()).isEqualTo(403);
+        var reopened = request(tester, "POST", base + "/" + bugId + "/transition",
+                JSON.writeValueAsString(Map.of("toStatus", "REOPENED", "revision", 3, "note", "再次复现",
+                        "verificationNote", "连续点击仍写入两次")), "application/json", csrf(tester));
+        assertThat(reopened.statusCode()).withFailMessage(reopened.body()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + bugId + "/transition",
+                "{\"toStatus\":\"FIXING\",\"revision\":4}", "application/json", csrf(developer)).statusCode()).isEqualTo(200);
+        assertThat(request(developer, "POST", base + "/" + bugId + "/transition",
+                JSON.writeValueAsString(Map.of("toStatus", "VERIFYING", "revision", 5,
+                        "fixSummary", "事务内校验重复请求", "fixVersion", "build-102")),
+                "application/json", csrf(developer)).statusCode()).isEqualTo(200);
+        var closed = request(tester, "POST", base + "/" + bugId + "/transition",
+                JSON.writeValueAsString(Map.of("toStatus", "CLOSED", "revision", 6,
+                        "verificationNote", "build-102 回归通过")), "application/json", csrf(tester));
+        assertThat(closed.statusCode()).withFailMessage(closed.body()).isEqualTo(200);
+        assertThat(data(closed).get("item").get("status").asText()).isEqualTo("CLOSED");
+        assertThat(data(closed).get("history").size()).isGreaterThanOrEqualTo(8);
+        var repeatedBugFields = new java.util.LinkedHashMap<>(bugFields);
+        repeatedBugFields.put("title", "预约结果重复提交的重复报告");
+        var repeatedBug = request(tester, "POST", base, JSON.writeValueAsString(repeatedBugFields),
+                "application/json", csrf(tester));
+        assertThat(repeatedBug.statusCode()).withFailMessage(repeatedBug.body()).isEqualTo(201);
+        String repeatedBugId = data(repeatedBug).get("item").get("id").asText();
+        String repeatedPath = base + "/" + repeatedBugId + "/transition";
+        assertThat(request(tester, "POST", repeatedPath,
+                JSON.writeValueAsString(Map.of("toStatus", "WONT_FIX", "revision", 0,
+                        "dispositionReason", "与原报告重复")), "application/json", csrf(tester)).statusCode()).isEqualTo(400);
+        assertThat(request(tester, "POST", repeatedPath,
+                JSON.writeValueAsString(Map.of("toStatus", "WONT_FIX", "revision", 0,
+                        "dispositionType", "DUPLICATE", "dispositionReason", "与原报告重复")),
+                "application/json", csrf(tester)).statusCode()).isEqualTo(400);
+        var disposed = request(tester, "POST", repeatedPath,
+                JSON.writeValueAsString(Map.of("toStatus", "WONT_FIX", "revision", 0,
+                        "dispositionType", "DUPLICATE", "dispositionReason", "与原报告重复",
+                        "duplicateOf", bugId)), "application/json", csrf(tester));
+        assertThat(disposed.statusCode()).withFailMessage(disposed.body()).isEqualTo(200);
+        assertThat(data(disposed).get("item").get("duplicateOf").asText()).isEqualTo(bugId);
+        assertThat(data(disposed).get("item").get("dispositionType").asText()).isEqualTo("DUPLICATE");
+        assertThat(request(manager, "DELETE", "/api/v1/projects/" + project + "/members/" + developerId,
+                null, null, csrf(manager)).statusCode()).isEqualTo(204);
+        assertThat(request(developer, "GET", base + "/" + bugId, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(data(request(developer, "GET", "/api/v1/inbox/work-notifications", null, null, null))
+                .get("total").asInt()).isZero();
+    }
+    @Test void workItemsPinDocumentVersionsRejectDependencyCyclesAndProtectEvidence() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        assertThat(request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(201);
+        var member = login("member");
+        var outsider = login("otheradmin");
+        String docBase = "/api/v1/projects/" + project + "/documents";
+        var document = request(manager, "POST", docBase,
+                JSON.writeValueAsString(Map.of("type", "MARKDOWN", "title", "接口契约", "body", "# v1")),
+                "application/json", csrf(manager));
+        assertThat(document.statusCode()).isEqualTo(201);
+        String documentId = data(document).get("document").get("id").asText();
+        String docPath = docBase + "/" + documentId;
+        var v1 = request(manager, "POST", docPath + "/publish",
+                "{\"revision\":0,\"versionLabel\":\"v1\",\"changeSummary\":\"初版\"}",
+                "application/json", csrf(manager));
+        assertThat(v1.statusCode()).withFailMessage(v1.body()).isEqualTo(200);
+        String v1Id = data(v1).get("id").asText();
+        String workBase = "/api/v1/projects/" + project + "/work-items";
+        var first = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "实现接口", "description", "按固定契约开发",
+                        "priority", 1, "ownerId", memberId)), "application/json", csrf(manager));
+        var second = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "联调接口", "description", "接口完成后联调",
+                        "priority", 2, "ownerId", memberId)), "application/json", csrf(manager));
+        assertThat(first.statusCode()).withFailMessage(first.body()).isEqualTo(201);
+        assertThat(second.statusCode()).withFailMessage(second.body()).isEqualTo(201);
+        String firstId = data(first).get("item").get("id").asText();
+        String secondId = data(second).get("item").get("id").asText();
+        var linked = request(manager, "POST", workBase + "/" + firstId + "/document-links",
+                JSON.writeValueAsString(Map.of("documentId", documentId, "versionId", v1Id)),
+                "application/json", csrf(manager));
+        assertThat(linked.statusCode()).withFailMessage(linked.body()).isEqualTo(200);
+        var draft = request(manager, "PUT", docPath + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 1, "title", "接口契约", "body", "# v2")),
+                "application/json", csrf(manager));
+        assertThat(draft.statusCode()).isEqualTo(200);
+        assertThat(request(manager, "POST", docPath + "/publish",
+                "{\"revision\":2,\"versionLabel\":\"v2\",\"changeSummary\":\"更新字段\"}",
+                "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        var pinned = data(request(member, "GET", workBase + "/" + firstId, null, null, null))
+                .get("documents").get(0);
+        assertThat(pinned.get("versionId").asText()).isEqualTo(v1Id);
+        assertThat(pinned.get("newerAvailable").asBoolean()).isTrue();
+        assertThat(request(manager, "POST", workBase + "/" + secondId + "/dependencies",
+                JSON.writeValueAsString(Map.of("predecessorId", firstId)), "application/json", csrf(manager))
+                .statusCode()).isEqualTo(200);
+        assertThat(request(manager, "POST", workBase + "/" + firstId + "/dependencies",
+                JSON.writeValueAsString(Map.of("predecessorId", secondId)), "application/json", csrf(manager))
+                .statusCode()).isEqualTo(409);
+        String boundary = "work" + UUID.randomUUID().toString().replace("-", "");
+        String fileBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"repro.log\"\r\n"
+                + "Content-Type: text/plain\r\n\r\nRepeated submission observed\n\r\n--" + boundary + "--\r\n";
+        var evidence = request(member, "POST", workBase + "/" + secondId + "/attachments?revision=0",
+                fileBody, "multipart/form-data; boundary=" + boundary, csrf(member));
+        assertThat(evidence.statusCode()).withFailMessage(evidence.body()).isEqualTo(201);
+        String evidenceId = data(evidence).get("id").asText();
+        String download = workBase + "/" + secondId + "/attachments/" + evidenceId + "/download";
+        assertThat(request(member, "GET", download, null, null, null).body()).contains("Repeated submission observed");
+        assertThat(request(member, "GET", workBase + "/" + secondId + "/attachments/" + evidenceId + "/preview",
+                null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(outsider, "GET", download, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(manager, "DELETE", "/api/v1/projects/" + project + "/members/" + memberId,
+                null, null, csrf(manager)).statusCode()).isEqualTo(409);
     }
 }

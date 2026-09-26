@@ -129,6 +129,8 @@ public class ProjectService {
         if (project.ownerId().equals(userId)) throw conflict("请先转交项目负责人，再移出该成员");
         if (projects.roles(projectId, userId).contains("MANAGER") && projects.countEnabledManagers(projectId) <= 1)
             throw conflict("项目必须保留至少一名可用的经理");
+        if (projects.countActiveWorkAssignments(projectId, userId) > 0)
+            throw conflict("请先转交其负责或待验收的工作项，再移出成员");
         projects.removeSubsystemGrantsForMember(projectId, userId);
         projects.cancelMemberTodos(projectId, userId);
         projects.clearSubsystemOwner(projectId, userId);
@@ -154,6 +156,10 @@ public class ProjectService {
         if (subsystemId != null) visibleSubsystem(actorId, projectId, subsystemId);
         if (writable && project.project().status().equals("ARCHIVED")) throw conflict("归档项目只读，请先恢复项目");
         return project;
+    }
+    @Transactional(readOnly = true)
+    public ProjectDetail requireResourceScope(String actorId, String projectId, String subsystemId, boolean writable) {
+        return requireDocumentScope(actorId, projectId, subsystemId, writable);
     }
     @Transactional(readOnly = true)
     public List<ProjectMember> activeScopeMembers(String actorId, String projectId, String subsystemId) {
@@ -193,7 +199,11 @@ public class ProjectService {
         projects.clearSubsystemGrants(projectId, subsystemId);
         grants.forEach(id -> projects.addSubsystemGrant(projectId, subsystemId, id));
         if (restricted) for (var member : projects.members(projectId)) {
-            if (!grants.contains(member.id())) projects.cancelSubsystemTodos(projectId, subsystemId, member.id());
+            if (!grants.contains(member.id())) {
+                if (projects.countActiveSubsystemAssignments(projectId, subsystemId, member.id()) > 0)
+                    throw conflict("请先转交该成员在子系统内负责或待验收的工作项，再收回授权");
+                projects.cancelSubsystemTodos(projectId, subsystemId, member.id());
+            }
         }
         audit(projectId, actorId, "SUBSYSTEM_UPDATED", subsystemId);
         return new SubsystemSettings(SubsystemView.from(subsystem), grants);

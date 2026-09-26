@@ -48,6 +48,24 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '固定版本' },
           },
           {
+            path: 'projects/:id/work-items',
+            name: 'project-work-items',
+            component: () => import('../features/workitems/WorkItemsPage.vue'),
+            meta: { title: '需求、任务与 BUG' },
+          },
+          {
+            path: 'projects/:id/work-items/:itemId',
+            name: 'work-item-detail',
+            component: () => import('../features/workitems/WorkDetailPage.vue'),
+            meta: { title: '工作项详情' },
+          },
+          {
+            path: 'work-items/mine',
+            name: 'my-work-items',
+            component: () => import('../features/workitems/MyWorkPage.vue'),
+            meta: { title: '我的工作项' },
+          },
+          {
             path: 'inbox',
             name: 'inbox',
             component: () => import('../features/inbox/InboxPage.vue'),

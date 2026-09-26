@@ -14,7 +14,8 @@ const openTodos = ref(0)
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refreshCounts() {
   try {
-    openTodos.value = (await getInboxCounts()).openTodos
+    const counts = await getInboxCounts()
+    openTodos.value = counts.openTodos + counts.unreadWorkNotifications
   } catch {
     openTodos.value = 0
   }
@@ -49,6 +50,9 @@ async function logout() {
       <p class="sidebar-label">协作空间</p>
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><span aria-hidden="true">◫</span> 项目空间</RouterLink>
+        <RouterLink to="/work-items/mine" class="nav-item"
+          ><span aria-hidden="true">☷</span> 我的工作项</RouterLink
+        >
         <RouterLink to="/inbox" class="nav-item"
           ><span aria-hidden="true">◌</span> 我的待办
           <strong v-if="openTodos" class="nav-count">{{ openTodos }}</strong></RouterLink

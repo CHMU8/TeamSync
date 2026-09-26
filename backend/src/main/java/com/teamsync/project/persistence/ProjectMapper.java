@@ -86,6 +86,19 @@ public interface ProjectMapper {
     int cancelSubsystemTodos(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId,
             @Param("userId") String userId);
     @Select("""
+        SELECT COUNT(*) FROM ts_work_item WHERE project_id=#{projectId}
+          AND (owner_id=#{userId} OR reviewer_id=#{userId})
+          AND status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX')
+        """)
+    long countActiveWorkAssignments(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Select("""
+        SELECT COUNT(*) FROM ts_work_item WHERE project_id=#{projectId} AND subsystem_id=#{subsystemId}
+          AND (owner_id=#{userId} OR reviewer_id=#{userId})
+          AND status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX')
+        """)
+    long countActiveSubsystemAssignments(@Param("projectId") String projectId,
+            @Param("subsystemId") String subsystemId, @Param("userId") String userId);
+    @Select("""
         SELECT s.id,s.project_id,s.name,s.description,s.owner_id,s.restricted FROM ts_subsystem s JOIN ts_project_member m ON m.project_id=s.project_id
         LEFT JOIN ts_subsystem_member g ON g.project_id=s.project_id AND g.subsystem_id=s.id AND g.user_id=m.user_id
         WHERE s.project_id=#{projectId} AND m.user_id=#{userId} AND (s.restricted=FALSE OR g.user_id IS NOT NULL)

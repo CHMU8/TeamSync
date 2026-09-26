@@ -20,6 +20,8 @@ public class InboxRepository {
     public record TodoRow(String id, String projectId, String projectKey, String documentId, String documentTitle,
             String versionId, String versionLabel, String commentId, String kind, String status,
             Instant createdAt, Instant completedAt) {}
+    public record WorkNotificationRow(String id, String projectId, String projectKey, String itemId,
+            String itemKey, String itemTitle, String itemType, String eventType, Instant createdAt, Instant readAt) {}
     private static Instant instant(ResultSet rs, String column) throws SQLException {
         Timestamp value = rs.getTimestamp(column);
         return value == null ? null : value.toInstant();
@@ -33,6 +35,10 @@ public class InboxRepository {
             rs.getString("document_title"), rs.getString("version_id"), rs.getString("version_label"),
             rs.getString("comment_id"), rs.getString("kind"), rs.getString("status"),
             instant(rs, "created_at"), instant(rs, "completed_at"));
+    private static final RowMapper<WorkNotificationRow> WORK_NOTIFICATION = (rs, row) -> new WorkNotificationRow(
+            rs.getString("id"), rs.getString("project_id"), rs.getString("project_key"), rs.getString("item_id"),
+            rs.getString("item_key"), rs.getString("item_title"), rs.getString("item_type"),
+            rs.getString("event_type"), instant(rs, "created_at"), instant(rs, "read_at"));
     private static final String NOTIFICATION_SCOPE = """
         FROM ts_notification n
         JOIN ts_document d ON d.id=n.document_id AND d.project_id=n.project_id
@@ -52,6 +58,15 @@ public class InboxRepository {
         LEFT JOIN ts_subsystem s ON s.project_id=d.project_id AND s.id=d.subsystem_id
         LEFT JOIN ts_subsystem_member sm ON sm.project_id=d.project_id AND sm.subsystem_id=d.subsystem_id AND sm.user_id=?
         WHERE t.user_id=? AND (d.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)
+        """;
+    private static final String WORK_SCOPE = """
+        FROM ts_work_notification n
+        JOIN ts_work_item w ON w.id=n.item_id AND w.project_id=n.project_id
+        JOIN ts_project p ON p.id=n.project_id
+        JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=?
+        LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id
+        LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=?
+        WHERE n.user_id=? AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)
         """;
     public List<NotificationRow> notifications(String userId, int limit, int offset) {
         return jdbc.query("""
@@ -109,5 +124,26 @@ public class InboxRepository {
             INSERT INTO ts_todo(id,user_id,project_id,document_id,version_id,comment_id,kind,source_id,status,created_at,completed_at)
             VALUES(?,?,?,?,?,?,?,?,'OPEN',?,NULL)
             """, id, userId, projectId, documentId, versionId, commentId, kind, sourceId, Timestamp.from(now));
+    }
+    public List<WorkNotificationRow> workNotifications(String userId, int limit, int offset) {
+        return jdbc.query("SELECT n.*,p.project_key,w.item_key,w.title AS item_title,w.type AS item_type "
+                + WORK_SCOPE + " ORDER BY n.created_at DESC,n.id DESC LIMIT ? OFFSET ?", WORK_NOTIFICATION,
+                userId, userId, userId, limit, offset);
+    }
+    public long countWorkNotifications(String userId) {
+        return jdbc.queryForObject("SELECT COUNT(*) " + WORK_SCOPE, Long.class, userId, userId, userId);
+    }
+    public long countWorkUnread(String userId) {
+        return jdbc.queryForObject("SELECT COUNT(*) " + WORK_SCOPE + " AND n.read_at IS NULL",
+                Long.class, userId, userId, userId);
+    }
+    public WorkNotificationRow workNotification(String userId, String id) {
+        List<WorkNotificationRow> rows = jdbc.query("SELECT n.*,p.project_key,w.item_key,w.title AS item_title,w.type AS item_type "
+                + WORK_SCOPE + " AND n.id=?", WORK_NOTIFICATION, userId, userId, userId, id);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+    public void markWorkRead(String userId, String id, Instant now) {
+        jdbc.update("UPDATE ts_work_notification SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL",
+                Timestamp.from(now), id, userId);
     }
 }

@@ -3,18 +3,30 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { fixedVersionUrl } from '../documents/api'
-import { completeTodo, getInboxCounts, listNotifications, listTodos, markNotificationRead } from './api'
-import type { InboxCounts, Notification, Todo } from './api'
+import { workUrl } from '../workitems/api'
+import {
+  completeTodo,
+  getInboxCounts,
+  listNotifications,
+  listTodos,
+  listWorkNotifications,
+  markNotificationRead,
+  markWorkNotificationRead,
+} from './api'
+import type { InboxCounts, Notification, Todo, WorkNotification } from './api'
 
-const tab = ref<'notifications' | 'todos'>('todos')
+const tab = ref<'notifications' | 'todos' | 'work'>('todos')
 const todoStatus = ref<'OPEN' | 'DONE' | 'CANCELLED'>('OPEN')
 const notificationPage = ref(1)
 const todoPage = ref(1)
 const notifications = ref<Notification[]>([])
+const workNotifications = ref<WorkNotification[]>([])
 const todos = ref<Todo[]>([])
 const notificationTotal = ref(0)
+const workTotal = ref(0)
+const workPage = ref(1)
 const todoTotal = ref(0)
-const counts = ref<InboxCounts>({ unreadNotifications: 0, openTodos: 0 })
+const counts = ref<InboxCounts>({ unreadNotifications: 0, openTodos: 0, unreadWorkNotifications: 0 })
 const busy = ref(true)
 const error = ref('')
 const acting = ref('')
@@ -24,6 +36,16 @@ const eventLabel = (value: string) =>
 const todoLabel = (value: string) =>
   (({ VERSION_CONFIRM: '确认资料版本', MENTION: '处理 @ 提及' }) as Record<string, string>)[value] || value
 const target = (item: Notification | Todo) => fixedVersionUrl(item.projectId, item.documentId, item.versionId)
+const workEventLabel = (value: string) =>
+  (
+    ({
+      ASSIGNED: '工作项分派',
+      VERIFY: 'BUG 待验证',
+      COMMENT: '工作项反馈',
+      MENTION: '有人 @ 我',
+      STATUS: '工作项状态变化',
+    }) as Record<string, string>
+  )[value] || value
 let requestId = 0
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refresh(silent = false) {
@@ -31,15 +53,18 @@ async function refresh(silent = false) {
   if (!silent) busy.value = true
   error.value = ''
   try {
-    const [summary, notices, work] = await Promise.all([
+    const [summary, notices, work, workNotices] = await Promise.all([
       getInboxCounts(),
       listNotifications(notificationPage.value),
       listTodos(todoStatus.value, todoPage.value),
+      listWorkNotifications(workPage.value),
     ])
     if (current === requestId) {
       counts.value = summary
       notifications.value = notices.items
       notificationTotal.value = notices.total
+      workNotifications.value = workNotices.items
+      workTotal.value = workNotices.total
       todos.value = work.items
       todoTotal.value = work.total
     }
@@ -74,6 +99,17 @@ async function done(id: string) {
     acting.value = ''
   }
 }
+async function readWork(id: string) {
+  acting.value = id
+  try {
+    await markWorkNotificationRead(id)
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    acting.value = ''
+  }
+}
 watch(todoStatus, () => {
   todoPage.value = 1
   load()
@@ -100,6 +136,8 @@ onUnmounted(() => {
         >个人待办 · {{ counts.openTodos }}</ElButton
       ><ElButton :type="tab === 'notifications' ? 'primary' : 'default'" @click="tab = 'notifications'"
         >站内通知 · {{ counts.unreadNotifications }}</ElButton
+      ><ElButton :type="tab === 'work' ? 'primary' : 'default'" @click="tab = 'work'"
+        >工作项通知 · {{ counts.unreadWorkNotifications }}</ElButton
       >
     </div>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
@@ -158,7 +196,7 @@ onUnmounted(() => {
         @current-change="load"
       />
     </template>
-    <template v-else
+    <template v-else-if="tab === 'notifications'"
       ><div v-if="!notifications.length" class="state-card empty-card">
         <ElEmpty description="暂无通知" />
       </div>
@@ -192,5 +230,42 @@ onUnmounted(() => {
         @current-change="load"
       />
     </template>
+    <template v-else
+      ><div v-if="!workNotifications.length" class="state-card empty-card">
+        <ElEmpty description="暂无工作项通知" />
+      </div>
+      <div v-else class="inbox-list">
+        <article v-for="item in workNotifications" :key="item.id" class="detail-panel inbox-item">
+          <div>
+            <ElTag :type="item.readAt ? 'info' : 'warning'" effect="plain">{{
+              workEventLabel(item.eventType)
+            }}</ElTag
+            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+          </div>
+          <h2>{{ item.itemTitle }}</h2>
+          <p class="muted">
+            {{ item.projectKey }} · {{ item.itemKey }}{{ item.readAt ? ' · 已读' : ' · 未读' }}
+          </p>
+          <div class="inbox-actions">
+            <RouterLink :to="workUrl(item.projectId, item.itemId)"><ElButton>查看工作项</ElButton></RouterLink
+            ><ElButton
+              v-if="!item.readAt"
+              type="primary"
+              :loading="acting === item.id"
+              @click="readWork(item.id)"
+              >标记已读</ElButton
+            >
+          </div>
+        </article>
+      </div>
+      <ElPagination
+        v-if="workTotal > 20"
+        v-model:current-page="workPage"
+        :page-size="20"
+        :total="workTotal"
+        layout="prev, pager, next"
+        class="pagination"
+        @current-change="load"
+    /></template>
   </section>
 </template>

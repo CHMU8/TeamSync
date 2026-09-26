@@ -35,6 +35,12 @@ public interface UserAccountMapper extends BaseMapper<UserAccount> {
     long countOwnedProjects(@Param("userId") String userId);
     @Update("UPDATE ts_todo SET status='CANCELLED' WHERE user_id=#{userId} AND status='OPEN'")
     int cancelUserTodos(@Param("userId") String userId);
+    @Select("""
+        SELECT COUNT(*) FROM ts_work_item w JOIN ts_project p ON p.id=w.project_id
+        WHERE p.status<>'ARCHIVED' AND (w.owner_id=#{userId} OR w.reviewer_id=#{userId})
+          AND w.status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX')
+        """)
+    long countActiveWorkAssignments(@Param("userId") String userId);
     @Select("SELECT * FROM ts_user ORDER BY created_at DESC, id ASC LIMIT #{limit} OFFSET #{offset}")
     List<UserAccount> list(@Param("limit") int limit, @Param("offset") int offset);
     @Select("""

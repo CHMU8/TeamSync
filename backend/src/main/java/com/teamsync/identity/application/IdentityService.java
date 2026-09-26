@@ -106,6 +106,8 @@ public class IdentityService implements UserDetailsService {
             invalid("SOLE_PROJECT_MANAGER", "请先为其负责的项目指定另一名可用经理");
         if (!enabled && accounts.countOwnedProjects(targetId) > 0)
             invalid("PROJECT_OWNER", "请先转交其负责的项目");
+        if (!enabled && accounts.countActiveWorkAssignments(targetId) > 0)
+            invalid("ACTIVE_WORK_ASSIGNMENT", "请先转交其负责或待验收的工作项");
         account.setEnabled(enabled);
         account.setCredentialRevision(account.getCredentialRevision() + 1);
         accounts.updateById(account);

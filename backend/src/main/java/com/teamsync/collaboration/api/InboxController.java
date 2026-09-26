@@ -30,6 +30,17 @@ public class InboxController {
         inbox.markRead(user.id(), id);
         return ResponseEntity.noContent().build();
     }
+    @GetMapping("/work-notifications")
+    public ApiResponse<PageResult<InboxService.WorkNotificationView>> workNotifications(@AuthenticationPrincipal AccountPrincipal user,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.of(inbox.workNotifications(user.id(), page, size));
+    }
+    @PostMapping("/work-notifications/{id}/read")
+    public ResponseEntity<Void> readWork(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String id) {
+        inbox.markWorkRead(user.id(), id);
+        return ResponseEntity.noContent().build();
+    }
     @GetMapping("/todos")
     public ApiResponse<PageResult<InboxService.TodoView>> todos(@AuthenticationPrincipal AccountPrincipal user,
             @RequestParam(required = false) String status,

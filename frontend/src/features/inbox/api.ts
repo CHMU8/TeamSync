@@ -31,6 +31,19 @@ export interface Todo {
 export interface InboxCounts {
   unreadNotifications: number
   openTodos: number
+  unreadWorkNotifications: number
+}
+export interface WorkNotification {
+  id: string
+  projectId: string
+  projectKey: string
+  itemId: string
+  itemKey: string
+  itemTitle: string
+  itemType: string
+  eventType: 'ASSIGNED' | 'VERIFY' | 'COMMENT' | 'MENTION' | 'STATUS'
+  createdAt: string
+  readAt: string | null
 }
 export const getInboxCounts = () => get<InboxCounts>('/inbox/counts')
 export const listNotifications = (page = 1) =>
@@ -40,3 +53,7 @@ export const markNotificationRead = (id: string) =>
 export const listTodos = (status: 'OPEN' | 'DONE' | 'CANCELLED' = 'OPEN', page = 1) =>
   get<Page<Todo>>(`/inbox/todos?status=${status}&page=${page}&size=20`)
 export const completeTodo = (id: string) => post<void>(`/inbox/todos/${encodeURIComponent(id)}/complete`)
+export const listWorkNotifications = (page = 1) =>
+  get<Page<WorkNotification>>(`/inbox/work-notifications?page=${page}&size=20`)
+export const markWorkNotificationRead = (id: string) =>
+  post<void>(`/inbox/work-notifications/${encodeURIComponent(id)}/read`)
