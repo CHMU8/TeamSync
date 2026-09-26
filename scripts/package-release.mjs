@@ -100,7 +100,9 @@ try {
       2,
     ) + '\n',
   )
-  run('tar', ['-czf', `${output}.tar.gz`, '-C', path.dirname(output), path.basename(output)])
+  run('tar', ['-czf', `${output}.tar.gz`, '-C', path.dirname(output), path.basename(output)], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  })
   writeFileSync(`${output}.tar.gz.sha256`, `${sha256(`${output}.tar.gz`)}  ${path.basename(output)}.tar.gz\n`)
   console.log(`发布包：${output}.tar.gz`)
   console.log(
