@@ -18,6 +18,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.session.web.http.DefaultCookieSerializer;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
@@ -34,10 +35,17 @@ public class SecurityConfiguration {
         return serializer;
     }
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, IdentityService identities) throws Exception {
-        http.authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/login", "/api/v1/system/info", "/actuator/health", "/actuator/health/**", "/error").permitAll()
-                .anyRequest().authenticated())
+    SecurityFilterChain apiSecurity(HttpSecurity http, IdentityService identities,
+            @Value("${teamsync.web.enabled:false}") boolean standalone) throws Exception {
+        http.authorizeHttpRequests(auth -> {
+                if (standalone) auth.requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**",
+                        "/favicon.ico", "/login", "/projects", "/projects/**", "/boards/projects",
+                        "/work-items/mine", "/inbox", "/users", "/settings/password").permitAll();
+                auth.requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/login", "/api/v1/system/info", "/actuator/health", "/actuator/health/**", "/error").permitAll()
+                        .anyRequest().authenticated();
+            })
+            .headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives(
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")))
             .csrf(Customizer.withDefaults())
             .requestCache(cache -> cache.disable())
             .httpBasic(basic -> basic.disable())

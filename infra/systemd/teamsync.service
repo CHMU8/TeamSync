@@ -1,0 +1,27 @@
+[Unit]
+Description=TeamSync collaboration platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teamsync
+Group=teamsync
+WorkingDirectory=/srv/teamsync/current
+EnvironmentFile=/etc/teamsync/runtime.env
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -jar backend/teamsync.jar --spring.profiles.include=standalone
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/teamsync/shared/files
+MemoryMax=1G
+CPUQuota=100%
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

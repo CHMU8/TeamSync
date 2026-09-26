@@ -1,24 +1,87 @@
-# Application-only recipe. External database credentials must be explicitly configured.
+name: teamsync
+# Use a dedicated 0600 deployment env file. Runtime services receive no migration credentials.
 services:
   backend:
+    image: teamsync-backend:${TEAMSYNC_RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,size=128m,mode=1777
+    mem_limit: 1024m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 40s
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgresql}
-      TEAMSYNC_DB_URL: ${TEAMSYNC_DB_URL:?Set the database URL explicitly}
+      TEAMSYNC_DB_URL: ${TEAMSYNC_DB_URL:?Set the runtime database URL}
       TEAMSYNC_DB_USERNAME: ${TEAMSYNC_DB_USERNAME:?Set the runtime database user}
       TEAMSYNC_DB_PASSWORD: ${TEAMSYNC_DB_PASSWORD:?Set the runtime database password}
-      TEAMSYNC_MIGRATE: "false"
-      TEAMSYNC_BOOTSTRAP_ENABLED: "false"
-      TEAMSYNC_SECURE_COOKIE: ${TEAMSYNC_SECURE_COOKIE:-true}
-    expose:
-      - "8080"
+      TEAMSYNC_DB_POOL_SIZE: ${TEAMSYNC_DB_POOL_SIZE:-4}
+      TEAMSYNC_BIND_ADDRESS: 0.0.0.0
+      TEAMSYNC_PORT: '8080'
+      TEAMSYNC_FILE_DIR: /var/lib/teamsync/files
+      TEAMSYNC_MIGRATE: 'false'
+      TEAMSYNC_BOOTSTRAP_ENABLED: 'false'
+      TEAMSYNC_SECURE_COOKIE: ${TEAMSYNC_SECURE_COOKIE:?Set true for HTTPS or false for loopback HTTP}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError
+    volumes:
+      - type: bind
+        source: ${TEAMSYNC_FILES_DIR:?Set an existing private attachment directory owned by UID 10001}
+        target: /var/lib/teamsync/files
+        bind:
+          create_host_path: false
+    expose: ['8080']
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   frontend:
+    image: teamsync-frontend:${TEAMSYNC_RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,size=32m,mode=1777
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     ports:
-      - "127.0.0.1:${TEAMSYNC_WEB_PORT:-8088}:8080"
+      - '127.0.0.1:${TEAMSYNC_WEB_PORT:-8088}:8080'
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  migrate:
+    profiles: [maintenance]
+    image: teamsync-backend:${TEAMSYNC_RELEASE_TAG:-local}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=128m,mode=1777
+    mem_limit: 768m
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-postgresql}
+      TEAMSYNC_DB_URL: ${TEAMSYNC_DB_URL:?Set the database URL}
+      TEAMSYNC_DB_USERNAME: ${TEAMSYNC_MIGRATION_USERNAME:-}
+      TEAMSYNC_DB_PASSWORD: ${TEAMSYNC_MIGRATION_PASSWORD:-}
+      TEAMSYNC_MIGRATION_USERNAME: ${TEAMSYNC_MIGRATION_USERNAME:-}
+      TEAMSYNC_MIGRATION_PASSWORD: ${TEAMSYNC_MIGRATION_PASSWORD:-}
+      TEAMSYNC_MIGRATION_INIT_SQL: ${TEAMSYNC_MIGRATION_INIT_SQL:-SELECT 1}
+      TEAMSYNC_BOOTSTRAP_ENABLED: 'false'
+    command: ['--teamsync.migration-only=true']
+    healthcheck:
+      disable: true

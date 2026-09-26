@@ -36,6 +36,7 @@ spring:
 server:
   address: ${TEAMSYNC_BIND_ADDRESS:127.0.0.1}
   port: ${TEAMSYNC_PORT:8080}
+  shutdown: graceful
   error:
     include-message: never
     include-stacktrace: never
@@ -47,6 +48,9 @@ management:
   endpoint:
     health:
       show-details: never
+      group:
+        readiness:
+          include: readinessState,db,attachmentStorage
       probes:
         enabled: true
 mybatis-plus:

@@ -27,6 +27,8 @@ docs/local/
 *.key
 
 **/*.tsbuildinfo
+__pycache__/
+*.pyc
 
 # Keep the lockfile even if a developer globally ignores it.
 !/package-lock.json

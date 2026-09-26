@@ -9,6 +9,7 @@
     "node": ">=24.15.0 <25"
   },
   "scripts": {
+    "release:package": "node scripts/package-release.mjs",
     "dev": "node scripts/dev.mjs",
     "dev:accounts": "node scripts/dev.mjs --accounts-only",
     "dev:reset-accounts": "node scripts/dev.mjs --accounts-only --reset-accounts",
