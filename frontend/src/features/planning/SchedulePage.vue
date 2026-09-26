@@ -1,0 +1,530 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import {
+  ElAlert,
+  ElButton,
+  ElDialog,
+  ElEmpty,
+  ElInput,
+  ElOption,
+  ElSelect,
+  ElSkeleton,
+  ElTag,
+} from 'element-plus'
+import { useAuthStore } from '../auth/store'
+import { errorMessage } from '../../shared/http'
+import { getProject, listMembers } from '../projects/api'
+import type { ProjectDetail, ProjectMember } from '../projects/api'
+import { listAllWork, workStatusLabel, workUrl } from '../workitems/api'
+import type { WorkSummary } from '../workitems/api'
+import {
+  editDraft,
+  getCapacity,
+  getSchedule,
+  getScheduleSettings,
+  publishSchedule,
+  updateCapacity,
+  updateScheduleSettings,
+} from './api'
+import type { Allocation, CapacityDay, ScheduleSettings, WeekSchedule } from './api'
+
+const route = useRoute()
+const auth = useAuthStore()
+const projectId = () => String(route.params.id)
+function dateString(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+function mondayOf(date: Date) {
+  const result = new Date(date)
+  result.setDate(result.getDate() - ((result.getDay() + 6) % 7))
+  return dateString(result)
+}
+function addDays(value: string, days: number) {
+  const date = new Date(`${value}T12:00:00`)
+  date.setDate(date.getDate() + days)
+  return dateString(date)
+}
+const weekStart = ref(mondayOf(new Date()))
+const dates = computed(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart.value, index)))
+const project = ref<ProjectDetail | null>(null)
+const members = ref<ProjectMember[]>([])
+const schedule = ref<WeekSchedule | null>(null)
+const capacity = ref<CapacityDay[]>([])
+const tasks = ref<WorkSummary[]>([])
+const settings = ref<ScheduleSettings | null>(null)
+const tab = ref<'draft' | 'published' | 'capacity'>('published')
+const busy = ref(true)
+const saving = ref(false)
+const error = ref('')
+const formError = ref('')
+const publishDialog = ref(false)
+const capacityDialog = ref(false)
+const settingsDialog = ref(false)
+const allocationForm = reactive({ itemId: '', userId: '', workDate: '', hours: 1 })
+const publication = reactive({ reason: '', conflictReason: '' })
+const capacityForm = reactive({
+  userId: '',
+  displayName: '',
+  workDate: '',
+  revision: null as number | null,
+  baseOverrideHours: null as number | null,
+  leaveHours: 0,
+  reservedHours: 0,
+})
+const settingsForm = reactive({ weekdayHours: 8, weekendHours: 0, revision: 0 })
+const canManage = computed(() => schedule.value?.canManage && project.value?.project.status !== 'ARCHIVED')
+const selectedRows = computed(
+  () => (tab.value === 'draft' ? schedule.value?.draft : schedule.value?.published) || [],
+)
+const activeTasks = computed(() =>
+  tasks.value.filter(
+    (item) =>
+      ['TASK', 'BUG'].includes(item.type) &&
+      !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status),
+  ),
+)
+const memberName = (id: string) => members.value.find((member) => member.id === id)?.displayName || '原成员'
+const capacityKey = (userId: string, date: string) => `${userId}:${date}`
+const capacityMap = computed(
+  () => new Map(capacity.value.map((day) => [capacityKey(day.userId, day.workDate), day])),
+)
+const shownPeople = computed(() => members.value.filter((member) => member.enabled))
+const formatDate = (value: string) =>
+  new Date(`${value}T12:00:00`).toLocaleDateString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    weekday: 'short',
+  })
+let requestId = 0
+async function load() {
+  const current = ++requestId
+  busy.value = true
+  error.value = ''
+  try {
+    const [currentProject, currentSchedule, currentMembers] = await Promise.all([
+      getProject(projectId()),
+      getSchedule(projectId(), weekStart.value),
+      listMembers(projectId()),
+    ])
+    const manager = currentSchedule.canManage
+    const [currentCapacity, currentTasks, currentSettings] = await Promise.all([
+      manager ? getCapacity(projectId(), weekStart.value) : Promise.resolve([] as CapacityDay[]),
+      manager ? listAllWork(projectId()) : Promise.resolve([] as WorkSummary[]),
+      auth.user?.platformAdmin ? getScheduleSettings() : Promise.resolve(null),
+    ])
+    if (current !== requestId) return
+    project.value = currentProject
+    schedule.value = currentSchedule
+    members.value = currentMembers
+    capacity.value = currentCapacity
+    tasks.value = currentTasks
+    settings.value = currentSettings
+    if (!manager && tab.value !== 'published') tab.value = 'published'
+  } catch (cause) {
+    if (current === requestId) error.value = errorMessage(cause)
+  } finally {
+    if (current === requestId) busy.value = false
+  }
+}
+watch([() => route.params.id, weekStart], load, { immediate: true })
+function chooseTask(id: string) {
+  allocationForm.itemId = id
+  const item = activeTasks.value.find((candidate) => candidate.id === id)
+  allocationForm.userId = item?.ownerId || ''
+}
+async function saveAllocation() {
+  if (!schedule.value || !allocationForm.itemId || !allocationForm.userId || !allocationForm.workDate) {
+    formError.value = '请选择工作项、成员和日期'
+    return
+  }
+  const hours = Number(allocationForm.hours)
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
+    formError.value = '每日投入须大于 0 且不超过 24 小时'
+    return
+  }
+  saving.value = true
+  formError.value = ''
+  try {
+    await editDraft(projectId(), { revision: schedule.value.draftRevision, ...allocationForm, hours })
+    allocationForm.itemId = ''
+    allocationForm.userId = ''
+    allocationForm.hours = 1
+    await load()
+    tab.value = 'draft'
+  } catch (cause) {
+    formError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+async function removeAllocation(row: Allocation) {
+  if (!schedule.value) return
+  saving.value = true
+  formError.value = ''
+  try {
+    await editDraft(projectId(), {
+      revision: schedule.value.draftRevision,
+      itemId: row.itemId,
+      userId: row.userId,
+      workDate: row.workDate,
+      hours: 0,
+    })
+    await load()
+  } catch (cause) {
+    formError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+function openPublish() {
+  formError.value = ''
+  publishDialog.value = true
+}
+async function publish() {
+  if (!schedule.value) return
+  saving.value = true
+  formError.value = ''
+  try {
+    await publishSchedule(projectId(), { revision: schedule.value.draftRevision, ...publication })
+    publishDialog.value = false
+    publication.reason = ''
+    publication.conflictReason = ''
+    await load()
+    tab.value = 'published'
+  } catch (cause) {
+    formError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+function openCapacity(day: CapacityDay) {
+  Object.assign(capacityForm, {
+    userId: day.userId,
+    displayName: day.displayName,
+    workDate: day.workDate,
+    revision: day.revision,
+    baseOverrideHours: day.baseOverrideHours,
+    leaveHours: day.leaveHours,
+    reservedHours: day.reservedHours,
+  })
+  formError.value = ''
+  capacityDialog.value = true
+}
+async function saveCapacity() {
+  saving.value = true
+  formError.value = ''
+  try {
+    const base = capacityForm.baseOverrideHours as number | string | null
+    await updateCapacity(projectId(), capacityForm.userId, capacityForm.workDate, {
+      revision: capacityForm.revision,
+      baseHours: base === null || base === '' ? null : Number(base),
+      leaveHours: Number(capacityForm.leaveHours),
+      reservedHours: Number(capacityForm.reservedHours),
+    })
+    capacityDialog.value = false
+    await load()
+  } catch (cause) {
+    formError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+function openSettings() {
+  if (!settings.value) return
+  Object.assign(settingsForm, settings.value)
+  formError.value = ''
+  settingsDialog.value = true
+}
+async function saveSettings() {
+  saving.value = true
+  formError.value = ''
+  try {
+    settings.value = await updateScheduleSettings({ ...settingsForm })
+    settingsDialog.value = false
+    await load()
+  } catch (cause) {
+    formError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <section>
+    <RouterLink :to="`/projects/${projectId()}`" class="back-link">← 返回项目</RouterLink>
+    <div class="page-heading">
+      <div>
+        <span class="eyebrow">PROJECT SCHEDULE</span>
+        <h1>人员排期</h1>
+        <p class="muted">草案由项目经理编制；发布后团队才能看到。容量按所有已发布项目计划合计。</p>
+      </div>
+      <div class="heading-actions">
+        <ElButton @click="weekStart = addDays(weekStart, -7)">上一周</ElButton>
+        <ElButton @click="weekStart = mondayOf(new Date())">本周</ElButton>
+        <ElButton @click="weekStart = addDays(weekStart, 7)">下一周</ElButton>
+      </div>
+    </div>
+    <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+    <ElSkeleton v-if="busy" :rows="7" animated class="state-card" />
+    <template v-else-if="schedule && project">
+      <div class="planning-summary detail-panel section-panel">
+        <div>
+          <span class="eyebrow">{{ project.project.projectKey }}</span>
+          <h2>{{ formatDate(weekStart) }} — {{ formatDate(addDays(weekStart, 6)) }}</h2>
+          <p class="muted">
+            {{ schedule.publishedVersion ? `已发布 v${schedule.publishedVersion}` : '尚未发布排期' }}
+            <template v-if="schedule.canManage"> · 草案修订 {{ schedule.draftRevision }}</template>
+          </p>
+        </div>
+        <div class="heading-actions">
+          <ElButton v-if="auth.user?.platformAdmin && settings" @click="openSettings">团队工作日历</ElButton>
+          <ElButton v-if="canManage" type="primary" @click="openPublish">发布草案</ElButton>
+        </div>
+      </div>
+      <div class="document-tabs">
+        <ElButton :type="tab === 'published' ? 'primary' : 'default'" @click="tab = 'published'"
+          >团队已发布</ElButton
+        >
+        <ElButton
+          v-if="schedule.canManage"
+          :type="tab === 'draft' ? 'primary' : 'default'"
+          @click="tab = 'draft'"
+          >经理草案</ElButton
+        >
+        <ElButton
+          v-if="schedule.canManage"
+          :type="tab === 'capacity' ? 'primary' : 'default'"
+          @click="tab = 'capacity'"
+          >人员周视图</ElButton
+        >
+      </div>
+      <ElAlert
+        v-if="formError && !publishDialog && !capacityDialog && !settingsDialog"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <template v-if="tab !== 'capacity'">
+        <article v-if="tab === 'draft' && canManage" class="detail-panel section-panel">
+          <div class="section-title">
+            <div>
+              <h2>安排每日投入</h2>
+              <p class="muted">只为可执行的任务或 BUG 排期。发布会提交本项目所有周的草案。</p>
+            </div>
+          </div>
+          <div class="planning-entry-form">
+            <ElSelect
+              v-model="allocationForm.itemId"
+              filterable
+              placeholder="选择工作项"
+              @change="chooseTask"
+            >
+              <ElOption
+                v-for="item in activeTasks"
+                :key="item.id"
+                :value="item.id"
+                :label="`${item.itemKey} · ${item.title}`"
+              />
+            </ElSelect>
+            <ElSelect v-model="allocationForm.userId" filterable placeholder="负责人或协作者">
+              <ElOption
+                v-for="member in shownPeople"
+                :key="member.id"
+                :value="member.id"
+                :label="member.displayName"
+              />
+            </ElSelect>
+            <ElSelect v-model="allocationForm.workDate" placeholder="日期">
+              <ElOption v-for="date in dates" :key="date" :value="date" :label="formatDate(date)" />
+            </ElSelect>
+            <ElInput v-model.number="allocationForm.hours" type="number" min="0.25" max="24" step="0.25">
+              <template #append>小时</template>
+            </ElInput>
+            <ElButton type="primary" :loading="saving" @click="saveAllocation">保存草案</ElButton>
+          </div>
+        </article>
+        <article class="detail-panel section-panel">
+          <div class="section-title">
+            <h2>{{ tab === 'draft' ? '本周草案' : '本周正式排期' }}</h2>
+            <ElTag effect="plain">{{ selectedRows.length }} 条投入</ElTag>
+          </div>
+          <ElEmpty
+            v-if="!selectedRows.length"
+            :description="tab === 'draft' ? '本周暂无草案投入' : '本周未排期'"
+          />
+          <div v-else class="planning-allocation-list">
+            <div
+              v-for="row in selectedRows"
+              :key="`${row.itemId}:${row.userId}:${row.workDate}`"
+              class="planning-allocation-row"
+            >
+              <span class="planning-date">{{ formatDate(row.workDate) }}</span>
+              <RouterLink :to="workUrl(projectId(), row.itemId)">
+                <strong>{{ row.itemKey }} · {{ row.title }}</strong>
+                <small>{{ workStatusLabel(row.status) }}</small>
+              </RouterLink>
+              <span>{{ memberName(row.userId) }}</span>
+              <strong>{{ row.hours }} 小时</strong>
+              <ElButton
+                v-if="tab === 'draft' && canManage"
+                text
+                :disabled="saving"
+                @click="removeAllocation(row)"
+                >移除</ElButton
+              >
+            </div>
+          </div>
+        </article>
+        <article v-if="schedule.canManage && schedule.history.length" class="detail-panel section-panel">
+          <h2>发布记录</h2>
+          <div class="planning-history">
+            <div v-for="entry in schedule.history" :key="entry.versionNo">
+              <strong>v{{ entry.versionNo }}</strong>
+              <span>{{ new Date(entry.publishedAt).toLocaleString('zh-CN') }}</span>
+              <span>{{ entry.reason || '首次发布' }}</span>
+              <small v-if="entry.conflictReason">保留冲突：{{ entry.conflictReason }}</small>
+            </div>
+          </div>
+        </article>
+      </template>
+      <article v-else class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>人员周负荷</h2>
+            <p class="muted">总投入含其他项目及当前无权查看的排期；仅显示汇总工时。</p>
+          </div>
+        </div>
+        <div class="planning-table-wrap">
+          <table class="planning-capacity-table">
+            <thead>
+              <tr>
+                <th>成员</th>
+                <th v-for="date in dates" :key="date">{{ formatDate(date) }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="person in shownPeople" :key="person.id">
+                <th>{{ person.displayName }}</th>
+                <td v-for="date in dates" :key="date">
+                  <template v-if="capacityMap.get(capacityKey(person.id, date))">
+                    <button
+                      type="button"
+                      class="capacity-cell"
+                      :class="{ overloaded: capacityMap.get(capacityKey(person.id, date))?.overloaded }"
+                      :disabled="!canManage"
+                      @click="openCapacity(capacityMap.get(capacityKey(person.id, date))!)"
+                    >
+                      <strong>
+                        {{ capacityMap.get(capacityKey(person.id, date))?.totalHours }} /
+                        {{ capacityMap.get(capacityKey(person.id, date))?.availableHours }} 小时
+                      </strong>
+                      <small v-if="capacityMap.get(capacityKey(person.id, date))?.otherHours">
+                        其他占用 {{ capacityMap.get(capacityKey(person.id, date))?.otherHours }}
+                      </small>
+                      <small v-if="capacityMap.get(capacityKey(person.id, date))?.overloaded">超载</small>
+                    </button>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </template>
+    <ElDialog
+      v-model="publishDialog"
+      title="发布项目排期"
+      width="min(560px, 94vw)"
+      :close-on-click-modal="!saving"
+    >
+      <ElAlert
+        v-if="formError"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <p class="muted">发布将替换团队当前看到的完整项目计划，保留此前版本。改期需说明原因。</p>
+      <p>发布或变更说明</p>
+      <ElInput v-model="publication.reason" type="textarea" :rows="2" maxlength="2000" />
+      <p>保留冲突的原因（如有超载、依赖或目标日期冲突）</p>
+      <ElInput v-model="publication.conflictReason" type="textarea" :rows="2" maxlength="2000" />
+      <template #footer>
+        <ElButton :disabled="saving" @click="publishDialog = false">取消</ElButton>
+        <ElButton type="primary" :loading="saving" @click="publish">确认发布</ElButton>
+      </template>
+    </ElDialog>
+    <ElDialog
+      v-model="capacityDialog"
+      :title="`${capacityForm.displayName} · ${formatDate(capacityForm.workDate)}`"
+      width="min(500px, 94vw)"
+      :close-on-click-modal="!saving"
+    >
+      <ElAlert
+        v-if="formError"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <p class="muted">可用容量 = 工作时数 − 请假 − 固定预留；工作时数留空时使用团队默认日历。</p>
+      <label class="planning-field"
+        >当日工作时数（留空用默认）
+        <ElInput
+          v-model.number="capacityForm.baseOverrideHours"
+          type="number"
+          min="0"
+          max="24"
+          step="0.25"
+          clearable
+        />
+      </label>
+      <label class="planning-field"
+        >请假时数
+        <ElInput v-model.number="capacityForm.leaveHours" type="number" min="0" max="24" step="0.25" />
+      </label>
+      <label class="planning-field"
+        >会议和固定事务预留
+        <ElInput v-model.number="capacityForm.reservedHours" type="number" min="0" max="24" step="0.25" />
+      </label>
+      <template #footer>
+        <ElButton :disabled="saving" @click="capacityDialog = false">取消</ElButton>
+        <ElButton type="primary" :loading="saving" @click="saveCapacity">保存容量</ElButton>
+      </template>
+    </ElDialog>
+    <ElDialog
+      v-model="settingsDialog"
+      title="团队默认工作日历"
+      width="min(460px, 94vw)"
+      :close-on-click-modal="!saving"
+    >
+      <ElAlert
+        v-if="formError"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="form-alert"
+      />
+      <p class="muted">仅平台管理员可调整默认时数；个人日期例外仍单独生效。</p>
+      <label class="planning-field"
+        >周一至周五每日工时
+        <ElInput v-model.number="settingsForm.weekdayHours" type="number" min="0" max="24" step="0.25" />
+      </label>
+      <label class="planning-field"
+        >周末每日工时
+        <ElInput v-model.number="settingsForm.weekendHours" type="number" min="0" max="24" step="0.25" />
+      </label>
+      <template #footer>
+        <ElButton :disabled="saving" @click="settingsDialog = false">取消</ElButton>
+        <ElButton type="primary" :loading="saving" @click="saveSettings">保存日历</ElButton>
+      </template>
+    </ElDialog>
+  </section>
+</template>

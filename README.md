@@ -69,6 +69,7 @@ npm run verify:web
 - [基础 API 契约](docs/api.md)
 - [资料发布与研发协作 API](docs/document-collaboration.md)
 - [需求、任务与 BUG](docs/work-items.md)
+- [人员排期与容量](docs/scheduling.md)
 - [数据库与权限](docs/database.md)
 - [启动页面与服务](docs/running.md)
 - [开发与验证](docs/development.md)

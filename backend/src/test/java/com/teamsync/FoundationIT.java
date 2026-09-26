@@ -41,6 +41,8 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
@@ -827,5 +829,173 @@ class FoundationIT {
         assertThat(request(outsider, "GET", download, null, null, null).statusCode()).isEqualTo(404);
         assertThat(request(manager, "DELETE", "/api/v1/projects/" + project + "/members/" + memberId,
                 null, null, csrf(manager)).statusCode()).isEqualTo(409);
+    }
+    @Test void schedulesPublishVersionsDetectCrossProjectOverloadAndHideOtherProjectDetails() throws Exception {
+        var admin = login("platform");
+        String firstProject = createProject(admin).get("id").asText();
+        String secondProject = createProject(admin).get("id").asText();
+        String managerId = account("plan" + UUID.randomUUID().toString().substring(0, 8), false);
+        for (String project : java.util.List.of(firstProject, secondProject)) {
+            assertThat(request(admin, "POST", "/api/v1/projects/" + project + "/members",
+                    JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                    "application/json", csrf(admin)).statusCode()).isEqualTo(201);
+        }
+        assertThat(request(admin, "POST", "/api/v1/projects/" + firstProject + "/members",
+                JSON.writeValueAsString(Map.of("userId", managerId, "roles", java.util.List.of("MANAGER"))),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(201);
+        var otherManager = login(accounts.selectById(managerId).getUsername());
+        var developer = login("member");
+        LocalDate monday = LocalDate.now().plusWeeks(1).with(DayOfWeek.MONDAY);
+        String firstBase = "/api/v1/projects/" + firstProject;
+        String secondBase = "/api/v1/projects/" + secondProject;
+        var firstTask = request(admin, "POST", firstBase + "/work-items",
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "第一项目开发任务",
+                        "description", "排期开发", "priority", 2, "ownerId", memberId,
+                        "estimatedHours", 6, "targetDate", monday.plusDays(4).toString())),
+                "application/json", csrf(admin));
+        var secondTask = request(admin, "POST", secondBase + "/work-items",
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "保密项目开发任务",
+                        "description", "另一项目排期", "priority", 2, "ownerId", memberId)),
+                "application/json", csrf(admin));
+        assertThat(firstTask.statusCode()).withFailMessage(firstTask.body()).isEqualTo(201);
+        assertThat(secondTask.statusCode()).withFailMessage(secondTask.body()).isEqualTo(201);
+        String firstId = data(firstTask).get("item").get("id").asText();
+        String secondId = data(secondTask).get("item").get("id").asText();
+        String firstSchedule = firstBase + "/schedule";
+        String secondSchedule = secondBase + "/schedule";
+        assertThat(data(request(admin, "GET", firstSchedule + "?weekStart=" + monday, null, null, null))
+                .get("draftRevision").asLong()).isZero();
+        assertThat(request(developer, "PUT", firstSchedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", firstId,
+                        "userId", memberId, "workDate", monday.toString(), "hours", 4)),
+                "application/json", csrf(developer)).statusCode()).isEqualTo(403);
+        var firstDraft = request(admin, "PUT", firstSchedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", firstId,
+                        "userId", memberId, "workDate", monday.toString(), "hours", 4)),
+                "application/json", csrf(admin));
+        assertThat(firstDraft.statusCode()).withFailMessage(firstDraft.body()).isEqualTo(200);
+        assertThat(data(request(developer, "GET", firstSchedule + "?weekStart=" + monday, null, null, null))
+                .get("published").size()).isZero();
+        assertThat(data(request(developer, "GET", firstSchedule + "?weekStart=" + monday, null, null, null))
+                .get("draft").size()).isZero();
+        long unreadBefore = data(request(developer, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("unreadScheduleNotifications").asLong();
+        var firstPublish = request(admin, "POST", firstSchedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 1, "reason", "首次计划")),
+                "application/json", csrf(admin));
+        assertThat(firstPublish.statusCode()).withFailMessage(firstPublish.body()).isEqualTo(200);
+        assertThat(data(firstPublish).get("version").asInt()).isEqualTo(1);
+        assertThat(data(request(developer, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("unreadScheduleNotifications").asLong()).isEqualTo(unreadBefore + 1);
+        var planNotices = data(request(developer, "GET", "/api/v1/inbox/schedule-notifications",
+                null, null, null));
+        assertThat(planNotices.get("items").get(0).get("projectId").asText()).isEqualTo(firstProject);
+        String noticeId = planNotices.get("items").get(0).get("id").asText();
+        assertThat(request(developer, "POST", "/api/v1/inbox/schedule-notifications/" + noticeId + "/read",
+                null, "application/json", csrf(developer)).statusCode()).isEqualTo(204);
+        assertThat(data(request(developer, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("unreadScheduleNotifications").asLong()).isEqualTo(unreadBefore);
+        assertThat(data(request(developer, "GET", firstSchedule + "?weekStart=" + monday, null, null, null))
+                .get("published").size()).isEqualTo(1);
+        assertThat(request(developer, "GET", firstSchedule + "/capacity?weekStart=" + monday,
+                null, null, null).statusCode()).isEqualTo(403);
+        assertThat(request(admin, "PUT", secondSchedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", secondId,
+                        "userId", memberId, "workDate", monday.toString(), "hours", 5)),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "POST", secondSchedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 1, "reason", "首次计划")),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(409);
+        var secondPublish = request(admin, "POST", secondSchedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 1, "reason", "首次计划",
+                        "conflictReason", "两个项目同日交付，经理确认保留冲突")),
+                "application/json", csrf(admin));
+        assertThat(secondPublish.statusCode()).withFailMessage(secondPublish.body()).isEqualTo(200);
+        assertThat(data(secondPublish).get("conflicts").get(0).get("code").asText()).isEqualTo("OVER_CAPACITY");
+        assertThat(request(otherManager, "GET", secondSchedule + "?weekStart=" + monday,
+                null, null, null).statusCode()).isEqualTo(404);
+        var capacityResponse = request(otherManager, "GET", firstSchedule + "/capacity?weekStart=" + monday,
+                null, null, null);
+        assertThat(capacityResponse.statusCode()).withFailMessage(capacityResponse.body()).isEqualTo(200);
+        assertThat(capacityResponse.body()).doesNotContain("保密项目开发任务", secondId);
+        JsonNode mondayCapacity = null;
+        for (JsonNode day : data(capacityResponse))
+            if (day.get("userId").asText().equals(memberId) && day.get("workDate").asText().equals(monday.toString()))
+                mondayCapacity = day;
+        assertThat(mondayCapacity).isNotNull();
+        assertThat(mondayCapacity.get("totalHours").asDouble()).isEqualTo(9);
+        assertThat(mondayCapacity.get("visibleProjectHours").asDouble()).isEqualTo(4);
+        assertThat(mondayCapacity.get("otherHours").asDouble()).isEqualTo(5);
+        assertThat(mondayCapacity.get("overloaded").asBoolean()).isTrue();
+        var leave = request(otherManager, "PUT", firstSchedule + "/capacity/" + memberId + "/" + monday,
+                JSON.writeValueAsString(Map.of("leaveHours", 2, "reservedHours", 0)),
+                "application/json", csrf(otherManager));
+        assertThat(leave.statusCode()).withFailMessage(leave.body()).isEqualTo(200);
+        assertThat(data(leave).get("availableHours").asDouble()).isEqualTo(6);
+        assertThat(request(admin, "PUT", firstSchedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 1, "itemId", firstId,
+                        "userId", memberId, "workDate", monday.toString(), "hours", 1)),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "POST", firstSchedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 2)), "application/json", csrf(admin)).statusCode()).isEqualTo(400);
+        var revised = request(admin, "POST", firstSchedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 2, "reason", "调整投入，解决跨项目超载")),
+                "application/json", csrf(admin));
+        assertThat(revised.statusCode()).withFailMessage(revised.body()).isEqualTo(200);
+        assertThat(data(revised).get("version").asInt()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT hours FROM ts_schedule_allocation WHERE project_id=? AND version_no=1 AND item_id=?",
+                java.math.BigDecimal.class, firstProject, firstId)).isEqualByComparingTo("4");
+    }
+    @Test void schedulesRejectParentTaskAndRequireReasonForDependencyDateConflict() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        assertThat(request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(201);
+        String workBase = "/api/v1/projects/" + project + "/work-items";
+        String schedule = "/api/v1/projects/" + project + "/schedule";
+        LocalDate monday = LocalDate.now().plusWeeks(2).with(DayOfWeek.MONDAY);
+        var parent = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "父任务", "description", "由子任务交付",
+                        "priority", 2, "ownerId", memberId)), "application/json", csrf(manager));
+        assertThat(parent.statusCode()).isEqualTo(201);
+        String parentId = data(parent).get("item").get("id").asText();
+        var child = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "具体子任务", "description", "实际执行",
+                        "priority", 2, "ownerId", memberId, "parentId", parentId)),
+                "application/json", csrf(manager));
+        assertThat(child.statusCode()).isEqualTo(201);
+        String childId = data(child).get("item").get("id").asText();
+        var successor = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "依赖子任务", "description", "等待前置完成",
+                        "priority", 2, "ownerId", memberId)), "application/json", csrf(manager));
+        assertThat(successor.statusCode()).isEqualTo(201);
+        String successorId = data(successor).get("item").get("id").asText();
+        assertThat(request(manager, "POST", workBase + "/" + successorId + "/dependencies",
+                JSON.writeValueAsString(Map.of("predecessorId", childId)),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(manager, "PUT", schedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", parentId, "userId", memberId,
+                        "workDate", monday.toString(), "hours", 1)),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(400);
+        assertThat(request(manager, "PUT", schedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", childId, "userId", memberId,
+                        "workDate", monday.plusDays(2).toString(), "hours", 1)),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(manager, "PUT", schedule + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 1, "itemId", successorId, "userId", memberId,
+                        "workDate", monday.toString(), "hours", 1)),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(manager, "POST", schedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 2, "reason", "初版")),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(409);
+        var published = request(manager, "POST", schedule + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 2, "reason", "初版",
+                        "conflictReason", "前置工作尚在进行，经理确认先准备后续任务")),
+                "application/json", csrf(manager));
+        assertThat(published.statusCode()).withFailMessage(published.body()).isEqualTo(200);
+        assertThat(data(published).get("conflicts").get(0).get("code").asText()).isEqualTo("DEPENDENCY_DATE");
+        assertThat(request(login("otheradmin"), "GET", schedule + "?weekStart=" + monday,
+                null, null, null).statusCode()).isEqualTo(404);
     }
 }

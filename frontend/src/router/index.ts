@@ -60,6 +60,12 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '工作项详情' },
           },
           {
+            path: 'projects/:id/schedule',
+            name: 'project-schedule',
+            component: () => import('../features/planning/SchedulePage.vue'),
+            meta: { title: '人员排期' },
+          },
+          {
             path: 'work-items/mine',
             name: 'my-work-items',
             component: () => import('../features/workitems/MyWorkPage.vue'),

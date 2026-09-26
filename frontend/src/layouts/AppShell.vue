@@ -15,7 +15,7 @@ let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refreshCounts() {
   try {
     const counts = await getInboxCounts()
-    openTodos.value = counts.openTodos + counts.unreadWorkNotifications
+    openTodos.value = counts.openTodos + counts.unreadWorkNotifications + counts.unreadScheduleNotifications
   } catch {
     openTodos.value = 0
   }

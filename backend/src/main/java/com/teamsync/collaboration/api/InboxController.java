@@ -41,6 +41,18 @@ public class InboxController {
         inbox.markWorkRead(user.id(), id);
         return ResponseEntity.noContent().build();
     }
+    @GetMapping("/schedule-notifications")
+    public ApiResponse<PageResult<InboxService.ScheduleNotificationView>> scheduleNotifications(
+            @AuthenticationPrincipal AccountPrincipal user,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.of(inbox.scheduleNotifications(user.id(), page, size));
+    }
+    @PostMapping("/schedule-notifications/{id}/read")
+    public ResponseEntity<Void> readSchedule(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String id) {
+        inbox.markScheduleRead(user.id(), id);
+        return ResponseEntity.noContent().build();
+    }
     @GetMapping("/todos")
     public ApiResponse<PageResult<InboxService.TodoView>> todos(@AuthenticationPrincipal AccountPrincipal user,
             @RequestParam(required = false) String status,

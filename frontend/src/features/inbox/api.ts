@@ -32,6 +32,15 @@ export interface InboxCounts {
   unreadNotifications: number
   openTodos: number
   unreadWorkNotifications: number
+  unreadScheduleNotifications: number
+}
+export interface ScheduleNotification {
+  id: string
+  projectId: string
+  projectKey: string
+  versionNo: number
+  createdAt: string
+  readAt: string | null
 }
 export interface WorkNotification {
   id: string
@@ -57,3 +66,7 @@ export const listWorkNotifications = (page = 1) =>
   get<Page<WorkNotification>>(`/inbox/work-notifications?page=${page}&size=20`)
 export const markWorkNotificationRead = (id: string) =>
   post<void>(`/inbox/work-notifications/${encodeURIComponent(id)}/read`)
+export const listScheduleNotifications = (page = 1) =>
+  get<Page<ScheduleNotification>>(`/inbox/schedule-notifications?page=${page}&size=20`)
+export const markScheduleNotificationRead = (id: string) =>
+  post<void>(`/inbox/schedule-notifications/${encodeURIComponent(id)}/read`)
