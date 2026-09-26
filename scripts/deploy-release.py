@@ -47,8 +47,16 @@ def load_config(path):
     for key in ('TEAMSYNC_DB_URL', 'TEAMSYNC_DB_USERNAME', 'TEAMSYNC_DB_PASSWORD'):
         if not runtime.get(key):
             raise ValueError('缺少运行配置: ' + key)
-    if set(config.get('migration', {})) - {'TEAMSYNC_MIGRATION_USERNAME', 'TEAMSYNC_MIGRATION_PASSWORD', 'TEAMSYNC_MIGRATION_INIT_SQL'}:
+    migration = config.get('migration', {})
+    if set(migration) - {'TEAMSYNC_MIGRATION_USERNAME', 'TEAMSYNC_MIGRATION_PASSWORD', 'TEAMSYNC_MIGRATION_INIT_SQL'}:
         raise ValueError('迁移配置只接受独立迁移凭据及初始化语句')
+    if not migration.get('TEAMSYNC_MIGRATION_USERNAME') or not migration.get('TEAMSYNC_MIGRATION_PASSWORD'):
+        raise ValueError('部署检查要求完整的独立迁移凭据')
+    if migration['TEAMSYNC_MIGRATION_USERNAME'] == runtime['TEAMSYNC_DB_USERNAME']:
+        raise ValueError('迁移账号必须与运行账号不同')
+    init_sql = migration.get('TEAMSYNC_MIGRATION_INIT_SQL', 'SET ROLE teamsync_owner')
+    if not re.fullmatch(r'(?:SELECT 1|SET ROLE [A-Za-z_][A-Za-z0-9_]*)', init_sql, flags=re.IGNORECASE):
+        raise ValueError('迁移初始化语句只能是单条 SET ROLE 或 SELECT 1')
     if set(config.get('bootstrap', {})) - {'TEAMSYNC_BOOTSTRAP_USERNAME', 'TEAMSYNC_BOOTSTRAP_PASSWORD', 'TEAMSYNC_BOOTSTRAP_DISPLAY_NAME'}:
         raise ValueError('bootstrap 配置字段不正确')
     for value in list(runtime.values()) + list(config.get('migration', {}).values()) + list(config.get('bootstrap', {}).values()):

@@ -143,13 +143,34 @@ class OperationsSafetyTest(unittest.TestCase):
         config_file.chmod(0o600)
         with self.assertRaisesRegex(ValueError, '迁移配置'):
             deployment.load_config(config_file)
-        config['migration'] = {}
+        config['migration'] = {'TEAMSYNC_MIGRATION_USERNAME': 'migrator',
+                               'TEAMSYNC_MIGRATION_PASSWORD': 'test-only',
+                               'TEAMSYNC_MIGRATION_INIT_SQL': 'SET ROLE teamsync_owner'}
         config['runtime']['TEAMSYNC_DB_URL'] = 'jdbc:postgresql://127.0.0.1:5433/another_database'
         config_file.write_text(json.dumps(config))
         with patch.object(deployment.subprocess, 'run', return_value=SimpleNamespace(
                 returncode=0, stderr='openjdk version "21.0.1"', stdout='')):
             with self.assertRaisesRegex(ValueError, '同一个回环数据库'):
                 deployment.load_config(config_file)
+
+    def test_deployment_checks_migration_credentials_before_service_stop(self):
+        config_file = self.root / 'deploy.json'
+        backup_file = self.root / 'ops.json'
+        config = {'environment': 'development', 'serviceName': 'teamsync', 'serviceUser': 'teamsync',
+                  'rootDirectory': str(self.root / 'service'), 'javaExecutable': '/usr/bin/true',
+                  'port': 18088, 'backupConfigFile': str(backup_file),
+                  'runtime': {'SPRING_PROFILES_ACTIVE': 'postgresql',
+                              'TEAMSYNC_DB_URL': 'jdbc:postgresql://127.0.0.1:5433/teamsync',
+                              'TEAMSYNC_DB_USERNAME': 'app', 'TEAMSYNC_DB_PASSWORD': 'test-only'}}
+        config_file.write_text(json.dumps(config))
+        config_file.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, '独立迁移凭据'):
+            deployment.load_config(config_file)
+        config['migration'] = {'TEAMSYNC_MIGRATION_USERNAME': 'app',
+                               'TEAMSYNC_MIGRATION_PASSWORD': 'test-only'}
+        config_file.write_text(json.dumps(config))
+        with self.assertRaisesRegex(ValueError, '运行账号不同'):
+            deployment.load_config(config_file)
 
 
 if __name__ == '__main__':

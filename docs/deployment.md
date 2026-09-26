@@ -39,7 +39,7 @@ python3 scripts/deploy-release.py activate \
   --release /srv/teamsync/incoming/teamsync-提交号
 ```
 
-`activate` 仅接受明确标记 `development` 的配置。它创建或复用专属系统用户，停止本应用、保存迁移前数据库与附件备份、执行增量迁移、配置运行账号权限、切换 `current` 链接，再启动 systemd 服务并检查就绪状态。它不会自动初始化六个短密码开发账号。迁移凭据不会放进长期运行服务的环境。
+`check` 会在停止服务前拒绝缺失迁移凭据、迁移与运行账号相同、或初始化语句不合法的配置。`activate` 仅接受明确标记 `development` 的配置。它创建或复用专属系统用户，停止本应用、保存迁移前数据库与附件备份、执行增量迁移、配置运行账号权限、切换 `current` 链接，再启动 systemd 服务并检查就绪状态。它不会自动初始化六个短密码开发账号。迁移凭据不会放进长期运行服务的环境。
 
 如果目标库尚无账号，在部署配置中补充 `bootstrap` 对象的 `TEAMSYNC_BOOTSTRAP_USERNAME`、`TEAMSYNC_BOOTSTRAP_PASSWORD`、`TEAMSYNC_BOOTSTRAP_DISPLAY_NAME`，再显式执行 `deploy-release.py bootstrap`，参数与上例一致。密码须满足现有强密码规则；已有账号库会拒绝重复初始化。完成后移除配置中的初始化密码。
 
