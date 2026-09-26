@@ -68,7 +68,7 @@ public class DevelopmentAccounts {
         if (!initialized) {
             String adminId = members.getFirst().getId();
             projects.insert(new ProjectRow(PROJECT_ID, "TSDEV", "TeamSync 开发项目",
-                    "供开发环境登录与角色联调使用的初始项目。", 2, "PLANNING", adminId, now, 0));
+                    "供开发环境登录与角色联调使用的初始项目。", 2, "PLANNING", adminId, null, now, 0));
             for (int i = 0; i < members.size(); i++) {
                 projects.addMember(PROJECT_ID, members.get(i).getId(), now);
                 projects.addRole(PROJECT_ID, members.get(i).getId(), ACCOUNTS.get(i).role());

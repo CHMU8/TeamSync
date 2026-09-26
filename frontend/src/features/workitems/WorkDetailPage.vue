@@ -157,6 +157,7 @@ async function openEdit() {
     reviewerId: item.reviewerId,
     parentId: item.parentId,
     targetDate: item.targetDate,
+    targetVersion: item.targetVersion || '',
     estimatedHours: item.estimatedHours,
     collaboratorIds: [...detail.value.collaboratorIds],
     detectedVersion: item.detectedVersion || '',
@@ -488,6 +489,10 @@ watch(
             <div v-if="detail.item.targetDate">
               <dt>目标日期</dt>
               <dd>{{ detail.item.targetDate }}</dd>
+            </div>
+            <div v-if="detail.item.targetVersion">
+              <dt>目标版本</dt>
+              <dd>{{ detail.item.targetVersion }}</dd>
             </div>
             <div v-if="detail.item.estimatedHours != null">
               <dt>估算工时</dt>

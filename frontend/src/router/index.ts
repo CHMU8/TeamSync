@@ -24,6 +24,12 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '项目空间' },
           },
           {
+            path: 'boards/projects',
+            name: 'portfolio-board',
+            component: () => import('../features/planning/PortfolioBoardPage.vue'),
+            meta: { title: '项目优先级看板' },
+          },
+          {
             path: 'projects/:id',
             name: 'project-detail',
             component: () => import('../features/projects/ProjectDetailPage.vue'),
@@ -64,6 +70,12 @@ export function createAppRouter(pinia: Pinia) {
             name: 'project-schedule',
             component: () => import('../features/planning/SchedulePage.vue'),
             meta: { title: '人员排期' },
+          },
+          {
+            path: 'projects/:id/board',
+            name: 'project-board',
+            component: () => import('../features/planning/TaskBoardPage.vue'),
+            meta: { title: '任务状态看板' },
           },
           {
             path: 'work-items/mine',

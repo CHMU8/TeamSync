@@ -50,6 +50,9 @@ async function logout() {
       <p class="sidebar-label">协作空间</p>
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><span aria-hidden="true">◫</span> 项目空间</RouterLink>
+        <RouterLink to="/boards/projects" class="nav-item"
+          ><span aria-hidden="true">▦</span> 项目看板</RouterLink
+        >
         <RouterLink to="/work-items/mine" class="nav-item"
           ><span aria-hidden="true">☷</span> 我的工作项</RouterLink
         >

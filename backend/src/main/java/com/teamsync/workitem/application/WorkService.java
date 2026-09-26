@@ -39,7 +39,8 @@ public class WorkService {
     }
     public record WorkInput(String type, String subsystemId, String title, String description,
             String acceptanceCriteria, Integer priority, String severity, String ownerId, String reviewerId,
-            String parentId, LocalDate targetDate, BigDecimal estimatedHours, List<String> collaboratorIds,
+            String parentId, LocalDate targetDate, String targetVersion,
+            BigDecimal estimatedHours, List<String> collaboratorIds,
             String detectedVersion, String environment, String stepsToReproduce, String expectedResult,
             String actualResult, String frequency, Long revision) {}
     public record TransitionInput(String toStatus, Long revision, String note, String fixSummary,
@@ -47,17 +48,20 @@ public class WorkService {
     public record BlockInput(Boolean blocked, String reason, Long revision) {}
     public record WorkSummary(String id, String projectId, String subsystemId, String itemKey, String type,
             String title, String status, int priority, String severity, String ownerId, String reviewerId,
-            String parentId, boolean blocked, LocalDate targetDate, long revision, Instant updatedAt) {
+            String parentId, boolean blocked, LocalDate targetDate, String targetVersion,
+            long revision, Instant updatedAt) {
         static WorkSummary from(WorkRow row) {
             return new WorkSummary(row.id(), row.projectId(), row.subsystemId(), row.itemKey(), row.type(),
                     row.title(), row.status(), row.priority(), row.severity(), row.ownerId(), row.reviewerId(),
-                    row.parentId(), row.blocked(), row.targetDate(), row.revision(), row.updatedAt());
+                    row.parentId(), row.blocked(), row.targetDate(), row.targetVersion(),
+                    row.revision(), row.updatedAt());
         }
     }
     public record WorkView(String id, String projectId, String subsystemId, String itemKey, String type,
             String title, String description, String acceptanceCriteria, String status, int priority,
             String severity, String ownerId, String reviewerId, String reporterId, String parentId,
-            String duplicateOf, LocalDate targetDate, BigDecimal estimatedHours, boolean blocked,
+            String duplicateOf, LocalDate targetDate, String targetVersion,
+            BigDecimal estimatedHours, boolean blocked,
             String blockReason, String detectedVersion, String environment, String stepsToReproduce,
             String expectedResult, String actualResult, String frequency, String fixSummary, String fixVersion,
             String verificationNote, String dispositionType, String dispositionReason, long revision, Instant createdAt, Instant updatedAt,
@@ -66,7 +70,8 @@ public class WorkService {
             return new WorkView(row.id(), row.projectId(), row.subsystemId(), row.itemKey(), row.type(),
                     row.title(), row.description(), row.acceptanceCriteria(), row.status(), row.priority(),
                     row.severity(), row.ownerId(), row.reviewerId(), row.reporterId(), row.parentId(),
-                    row.duplicateOf(), row.targetDate(), row.estimatedHours(), row.blocked(), row.blockReason(),
+                    row.duplicateOf(), row.targetDate(), row.targetVersion(), row.estimatedHours(),
+                    row.blocked(), row.blockReason(),
                     row.detectedVersion(), row.environment(), row.stepsToReproduce(), row.expectedResult(),
                     row.actualResult(), row.frequency(), row.fixSummary(), row.fixVersion(), row.verificationNote(),
                     row.dispositionType(), row.dispositionReason(), row.revision(), row.createdAt(), row.updatedAt(), row.statusChangedAt());
@@ -156,7 +161,8 @@ public class WorkService {
                 project.project().projectKey() + "-" + serial, input.type(), normalized.title(),
                 normalized.description(), normalized.acceptanceCriteria(), status, normalized.priority(),
                 normalized.severity(), normalized.ownerId(), normalized.reviewerId(), actorId,
-                normalized.parentId(), null, normalized.targetDate(), normalized.estimatedHours(), false, "",
+                normalized.parentId(), null, normalized.targetDate(), normalized.targetVersion(),
+                normalized.estimatedHours(), false, "",
                 normalized.detectedVersion(), normalized.environment(), normalized.steps(), normalized.expected(),
                 normalized.actual(), normalized.frequency(), null, null, null, null, null, 0, now, now, now);
         work.insert(row);
@@ -188,7 +194,8 @@ public class WorkService {
                 row.type(), normalized.title(), normalized.description(), normalized.acceptanceCriteria(),
                 row.status(), normalized.priority(), normalized.severity(), normalized.ownerId(),
                 normalized.reviewerId(), row.reporterId(), normalized.parentId(), row.duplicateOf(),
-                normalized.targetDate(), normalized.estimatedHours(), row.blocked(), row.blockReason(),
+                normalized.targetDate(), normalized.targetVersion(), normalized.estimatedHours(),
+                row.blocked(), row.blockReason(),
                 normalized.detectedVersion(), normalized.environment(), normalized.steps(), normalized.expected(),
                 normalized.actual(), normalized.frequency(), row.fixSummary(), row.fixVersion(),
                 row.verificationNote(), row.dispositionType(), row.dispositionReason(), row.revision()+1, row.createdAt(), Instant.now(),
@@ -332,7 +339,9 @@ public class WorkService {
                 || (type.equals("BUG") && roles.contains("TEST"));
     }
     private List<String> allowedTransitions(String actorId, WorkRow row) {
-        var roles = projects.detail(actorId, row.projectId()).roles();
+        return allowedTransitionsFor(actorId, row, projects.detail(actorId, row.projectId()).roles());
+    }
+    public List<String> allowedTransitionsFor(String actorId, WorkRow row, List<String> roles) {
         boolean manager = roles.contains("MANAGER");
         boolean owner = actorId.equals(row.ownerId());
         boolean product = roles.contains("PRODUCT");
@@ -432,7 +441,8 @@ public class WorkService {
         if (current != null && !java.util.Objects.equals(current.parentId(), parentId))
             throw invalid("PARENT_IMMUTABLE", "父工作项创建后不能原地改变");
         return new Normalized(title, description, criteria, input.priority(), severity, owner, reviewer, parentId,
-                input.targetDate(), input.estimatedHours(), collaborators, detected, environment, steps, expected,
+                input.targetDate(), trimNullable(input.targetVersion(), 64), input.estimatedHours(),
+                collaborators, detected, environment, steps, expected,
                 actual, frequency);
     }
     private static boolean hasMemberRole(List<ProjectService.ProjectMember> members, String userId, String... roles) {
@@ -485,6 +495,7 @@ public class WorkService {
     }
     private record Normalized(String title, String description, String acceptanceCriteria, int priority,
             String severity, String ownerId, String reviewerId, String parentId, LocalDate targetDate,
-            BigDecimal estimatedHours, List<String> collaborators, String detectedVersion, String environment,
+            String targetVersion, BigDecimal estimatedHours, List<String> collaborators,
+            String detectedVersion, String environment,
             String steps, String expected, String actual, String frequency) {}
 }

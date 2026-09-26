@@ -998,4 +998,93 @@ class FoundationIT {
         assertThat(request(login("otheradmin"), "GET", schedule + "?weekStart=" + monday,
                 null, null, null).statusCode()).isEqualTo(404);
     }
+    @Test void boardsRespectScopeAndKeepProjectPrioritySeparateFromTaskFlow() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        assertThat(request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(201);
+        var developer = login("member");
+        String workBase = "/api/v1/projects/" + project + "/work-items";
+        var parent = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "父任务", "description", "拆分后汇总",
+                        "priority", 2, "ownerId", memberId)), "application/json", csrf(manager));
+        assertThat(parent.statusCode()).isEqualTo(201);
+        String parentId = data(parent).get("item").get("id").asText();
+        var child = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "已完成子任务", "description", "已验收",
+                        "priority", 2, "ownerId", memberId, "parentId", parentId)),
+                "application/json", csrf(manager));
+        assertThat(child.statusCode()).isEqualTo(201);
+        String childId = data(child).get("item").get("id").asText();
+        assertThat(request(manager, "POST", workBase + "/" + childId + "/transition",
+                "{\"toStatus\":\"IN_PROGRESS\",\"revision\":0}", "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(manager, "POST", workBase + "/" + childId + "/transition",
+                "{\"toStatus\":\"IN_ACCEPTANCE\",\"revision\":1}", "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(manager, "POST", workBase + "/" + childId + "/transition",
+                "{\"toStatus\":\"DONE\",\"revision\":2}", "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        var overdue = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "待处理且逾期任务",
+                        "description", "需要推进", "priority", 1, "ownerId", memberId,
+                        "targetVersion", "v2", "targetDate", LocalDate.now().minusDays(1).toString())),
+                "application/json", csrf(manager));
+        assertThat(overdue.statusCode()).withFailMessage(overdue.body()).isEqualTo(201);
+        String overdueId = data(overdue).get("item").get("id").asText();
+        var bugFields = new java.util.LinkedHashMap<String, Object>();
+        bugFields.put("type", "BUG"); bugFields.put("title", "公开缺陷"); bugFields.put("priority", 1);
+        bugFields.put("severity", "MAJOR"); bugFields.put("ownerId", memberId);
+        bugFields.put("reviewerId", adminId); bugFields.put("environment", "测试环境");
+        bugFields.put("stepsToReproduce", "打开页面"); bugFields.put("expectedResult", "成功");
+        bugFields.put("actualResult", "失败");
+        var bug = request(manager, "POST", workBase, JSON.writeValueAsString(bugFields),
+                "application/json", csrf(manager));
+        assertThat(bug.statusCode()).withFailMessage(bug.body()).isEqualTo(201);
+        String bugId = data(bug).get("item").get("id").asText();
+        assertThat(request(manager, "PUT", workBase + "/" + bugId + "/blocked",
+                JSON.writeValueAsString(Map.of("blocked", true, "reason", "等待环境恢复", "revision", 0)),
+                "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        var restricted = request(manager, "POST", "/api/v1/projects/" + project + "/subsystems",
+                JSON.writeValueAsString(Map.of("name", "受限模块", "ownerId", adminId,
+                        "restricted", true, "memberIds", java.util.List.of(adminId))),
+                "application/json", csrf(manager));
+        assertThat(restricted.statusCode()).withFailMessage(restricted.body()).isEqualTo(201);
+        String subsystem = data(restricted).get("subsystem").get("id").asText();
+        var hiddenTask = request(manager, "POST", workBase,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "仅授权成员可见任务",
+                        "description", "范围隔离", "priority", 1, "ownerId", adminId,
+                        "subsystemId", subsystem)), "application/json", csrf(manager));
+        assertThat(hiddenTask.statusCode()).withFailMessage(hiddenTask.body()).isEqualTo(201);
+        var portfolio = data(request(developer, "GET", "/api/v1/boards/projects?page=1&size=100",
+                null, null, null)).get("items");
+        JsonNode memberProjectCard = null;
+        for (JsonNode card : portfolio) if (card.get("project").get("id").asText().equals(project)) memberProjectCard = card;
+        assertThat(memberProjectCard).isNotNull();
+        assertThat(memberProjectCard.get("effectiveLeafTasks").asInt()).isEqualTo(2);
+        assertThat(memberProjectCard.get("completedLeafTasks").asInt()).isEqualTo(1);
+        assertThat(memberProjectCard.get("openBugs").asInt()).isEqualTo(1);
+        assertThat(memberProjectCard.get("blockedItems").asInt()).isEqualTo(1);
+        assertThat(memberProjectCard.get("overdueItems").asInt()).isEqualTo(1);
+        String boardPath = "/api/v1/boards/projects/" + project + "/work-items";
+        var board = request(developer, "GET", boardPath, null, null, null);
+        assertThat(board.statusCode()).isEqualTo(200);
+        assertThat(board.body()).doesNotContain("仅授权成员可见任务", data(hiddenTask).get("item").get("id").asText());
+        var filtered = data(request(developer, "GET", boardPath + "?type=TASK&targetVersion=v2",
+                null, null, null));
+        assertThat(filtered.get("backlog").size()).isEqualTo(1);
+        assertThat(filtered.get("backlog").get(0).get("id").asText()).isEqualTo(overdueId);
+        assertThat(filtered.get("backlog").get(0).get("allowedTransitions").get(0).asText()).isEqualTo("IN_PROGRESS");
+        assertThat(request(developer, "POST", workBase + "/" + overdueId + "/transition",
+                "{\"toStatus\":\"IN_PROGRESS\",\"revision\":0}", "application/json", csrf(developer))
+                .statusCode()).isEqualTo(200);
+        assertThat(data(request(developer, "GET", boardPath + "?type=TASK&targetVersion=v2",
+                null, null, null)).get("inProgress").size()).isEqualTo(1);
+        var update = request(manager, "PUT", "/api/v1/projects/" + project,
+                JSON.writeValueAsString(Map.of("name", "集成测试项目", "description", "", "priority", 0,
+                        "status", "PLANNING", "ownerId", adminId, "targetDate", LocalDate.now().plusDays(30).toString(),
+                        "revision", 0)), "application/json", csrf(manager));
+        assertThat(update.statusCode()).withFailMessage(update.body()).isEqualTo(200);
+        assertThat(data(update).get("project").get("priority").asInt()).isZero();
+        assertThat(data(update).get("project").get("targetDate").asText()).isEqualTo(LocalDate.now().plusDays(30).toString());
+        assertThat(request(login("otheradmin"), "GET", boardPath, null, null, null).statusCode()).isEqualTo(404);
+    }
 }

@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,7 +45,8 @@ public class ProjectService {
         identities.requirePlatformAdminForWrite(userId);
         Instant now = Instant.now();
         ProjectRow project = new ProjectRow(UUID.randomUUID().toString(), projectKey.toUpperCase(Locale.ROOT),
-                name.trim(), description == null ? "" : description.trim(), priority, "PLANNING", userId, now, 0);
+                name.trim(), description == null ? "" : description.trim(), priority, "PLANNING", userId,
+                null, now, 0);
         projects.insert(project);
         projects.addMember(project.id(), userId, now);
         projects.addRole(project.id(), userId, "MANAGER");
@@ -53,7 +55,7 @@ public class ProjectService {
     }
     @Transactional
     public ProjectDetail update(String actorId, String projectId, String name, String description, int priority,
-            String status, String ownerId, long revision) {
+            String status, String ownerId, LocalDate targetDate, long revision) {
         identities.serializePermissionChange();
         ProjectRow project = requireManager(actorId, projectId, true);
         requireRevision(project, revision);
@@ -61,7 +63,7 @@ public class ProjectService {
         if (projects.countMember(projectId, ownerId) == 0 || !identities.isEnabledAccount(ownerId))
             throw conflict("项目负责人必须是可用的项目成员");
         if (projects.updateProject(projectId, name.trim(), description == null ? "" : description.trim(), priority,
-                status, ownerId, revision) != 1)
+                status, ownerId, targetDate, revision) != 1)
             throw stale();
         audit(projectId, actorId, "PROJECT_UPDATED", projectId);
         return detail(actorId, projectId);

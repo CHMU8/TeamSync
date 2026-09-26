@@ -17,7 +17,9 @@ const props = defineProps<{
 const emit = defineEmits<{ submit: [input: WorkInput]; scopeChanged: [subsystemId: string | null] }>()
 const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
 const dateText = ref(props.initial.targetDate || '')
-const estimateText = ref(props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours))
+const estimateText = ref<string | number>(
+  props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
+)
 const error = ref('')
 watch(
   () => props.initial,
@@ -66,7 +68,8 @@ function submit() {
     error.value = 'BUG 须填写环境、复现步骤、预期和实际结果；未知请明确写“未知”'
     return
   }
-  const hours = estimateText.value.trim() ? Number(estimateText.value) : null
+  const hoursText = String(estimateText.value).trim()
+  const hours = hoursText ? Number(hoursText) : null
   if (hours != null && (!Number.isFinite(hours) || hours < 0)) {
     error.value = '估算工时不正确'
     return
@@ -186,6 +189,13 @@ function submit() {
             :disabled="busy"
         /></ElFormItem>
       </div>
+      <ElFormItem label="目标版本"
+        ><ElInput
+          v-model="form.targetVersion"
+          maxlength="64"
+          placeholder="例如：v2.1，可暂不填写"
+          :disabled="busy"
+      /></ElFormItem>
       <template v-if="form.type === 'BUG'"
         ><div class="work-form-grid">
           <ElFormItem label="严重程度"

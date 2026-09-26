@@ -7,7 +7,8 @@ import java.util.List;
 @Mapper
 public interface ProjectMapper {
     @Select("""
-        SELECT p.* FROM ts_project p
+        SELECT p.id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
+               p.target_date,p.created_at,p.revision FROM ts_project p
         JOIN ts_project_member m ON m.project_id = p.id
         WHERE m.user_id = #{userId}
         ORDER BY p.priority ASC, p.created_at DESC, p.id ASC
@@ -17,21 +18,26 @@ public interface ProjectMapper {
     @Select("SELECT COUNT(*) FROM ts_project_member WHERE user_id = #{userId}")
     long countVisible(@Param("userId") String userId);
     @Select("""
-        SELECT p.* FROM ts_project p
+        SELECT p.id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
+               p.target_date,p.created_at,p.revision FROM ts_project p
         JOIN ts_project_member m ON m.project_id = p.id
         WHERE p.id = #{projectId} AND m.user_id = #{userId}
         """)
     ProjectRow findVisible(@Param("projectId") String projectId, @Param("userId") String userId);
-    @Select("SELECT * FROM ts_project WHERE id = #{projectId} FOR UPDATE")
+    @Select("""
+        SELECT id,project_key,name,description,priority,status,owner_id,target_date,created_at,revision
+        FROM ts_project WHERE id = #{projectId} FOR UPDATE
+        """)
     ProjectRow lockProject(@Param("projectId") String projectId);
     @Update("""
         UPDATE ts_project SET name=#{name}, description=#{description}, priority=#{priority},
-          status=#{status}, owner_id=#{ownerId},
+          status=#{status}, owner_id=#{ownerId}, target_date=#{targetDate},
           revision=revision+1 WHERE id=#{projectId} AND revision=#{revision}
         """)
     int updateProject(@Param("projectId") String projectId, @Param("name") String name,
             @Param("description") String description, @Param("priority") int priority,
-            @Param("status") String status, @Param("ownerId") String ownerId, @Param("revision") long revision);
+            @Param("status") String status, @Param("ownerId") String ownerId,
+            @Param("targetDate") java.time.LocalDate targetDate, @Param("revision") long revision);
     @Update("""
         UPDATE ts_project SET status_before_archive=status, status='ARCHIVED', revision=revision+1
         WHERE id=#{projectId} AND revision=#{revision} AND status<>'ARCHIVED'
@@ -46,8 +52,8 @@ public interface ProjectMapper {
         """)
     int restoreProject(@Param("projectId") String projectId, @Param("revision") long revision);
     @Insert("""
-        INSERT INTO ts_project (id, project_key, name, description, priority, status, owner_id, created_at, revision)
-        VALUES (#{id}, #{projectKey}, #{name}, #{description}, #{priority}, #{status}, #{ownerId}, #{createdAt}, #{revision})
+        INSERT INTO ts_project (id, project_key, name, description, priority, status, owner_id, target_date, created_at, revision)
+        VALUES (#{id}, #{projectKey}, #{name}, #{description}, #{priority}, #{status}, #{ownerId}, #{targetDate}, #{createdAt}, #{revision})
         """)
     void insert(ProjectRow project);
     @Insert("INSERT INTO ts_project_member (project_id, user_id, joined_at) VALUES (#{projectId}, #{userId}, #{now})")

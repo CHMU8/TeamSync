@@ -64,6 +64,7 @@ const projectForm = reactive({
   priority: 2,
   status: 'PLANNING',
   ownerId: '',
+  targetDate: '' as string | null,
   revision: 0,
 })
 const memberForm = reactive({ userId: '', roles: [] as string[] })
@@ -135,6 +136,7 @@ function editProject() {
     priority: detail.value.project.priority,
     status: detail.value.project.status,
     ownerId: detail.value.project.ownerId,
+    targetDate: detail.value.project.targetDate || '',
     revision: detail.value.project.revision,
   })
   saveError.value = ''
@@ -145,7 +147,7 @@ async function saveProject() {
   saving.value = true
   saveError.value = ''
   try {
-    await updateProject(projectId(), projectForm)
+    await updateProject(projectId(), { ...projectForm, targetDate: projectForm.targetDate || null })
     projectDialog.value = false
     ElMessage.success('项目信息已更新')
     await load()
@@ -330,6 +332,7 @@ watch(() => route.params.id, load, { immediate: true })
             ><ElButton>需求、任务与 BUG</ElButton></RouterLink
           >
           <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
+          <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
           <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton
           ><ElButton
             v-if="isManager"
@@ -348,6 +351,10 @@ watch(() => route.params.id, load, { immediate: true })
           <div>
             <dt>项目负责人</dt>
             <dd>{{ memberName(detail.project.ownerId) }}</dd>
+          </div>
+          <div>
+            <dt>目标日期</dt>
+            <dd>{{ detail.project.targetDate || '未设置' }}</dd>
           </div>
           <div>
             <dt>我在项目中的角色</dt>
@@ -466,6 +473,12 @@ watch(() => route.params.id, load, { immediate: true })
               :key="priority"
               :value="priority"
               :label="priorityLabel(priority)" /></ElSelect></ElFormItem
+        ><ElFormItem label="项目目标日期"
+          ><input
+            v-model="projectForm.targetDate"
+            type="date"
+            class="plain-input"
+            :disabled="saving" /></ElFormItem
         ><ElFormItem label="项目状态"
           ><ElSelect v-model="projectForm.status" :disabled="saving"
             ><ElOption

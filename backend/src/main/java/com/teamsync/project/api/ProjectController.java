@@ -13,6 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import java.net.URI;
 import java.util.List;
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/v1/projects")
@@ -38,7 +39,7 @@ public class ProjectController {
     public ApiResponse<ProjectService.ProjectDetail> update(@AuthenticationPrincipal AccountPrincipal user,
             @PathVariable String projectId, @Valid @RequestBody UpdateProject request) {
         return ApiResponse.of(projects.update(user.id(), projectId, request.name(), request.description(),
-                request.priority(), request.status(), request.ownerId(), request.revision()));
+                request.priority(), request.status(), request.ownerId(), request.targetDate(), request.revision()));
     }
     @PostMapping("/{projectId}/archive")
     public ApiResponse<ProjectService.ProjectDetail> archive(@AuthenticationPrincipal AccountPrincipal user,
@@ -111,7 +112,7 @@ public class ProjectController {
             @NotNull @Min(0) @Max(3) Integer priority) {}
     public record UpdateProject(@NotBlank @Size(max = 100) String name, @Size(max = 2000) String description,
             @NotNull @Min(0) @Max(3) Integer priority, @NotBlank String status, @NotBlank String ownerId,
-            @NotNull @Min(0) Long revision) {}
+            LocalDate targetDate, @NotNull @Min(0) Long revision) {}
     public record RevisionChange(@NotNull @Min(0) Long revision) {}
     public record AddMember(@NotBlank String userId, @NotEmpty List<String> roles) {}
     public record RoleChange(@NotEmpty List<String> roles) {}

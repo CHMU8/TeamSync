@@ -1027,6 +1027,125 @@ h2 {
   font-size: 13px;
   font-weight: 600;
 }
+.portfolio-list {
+  display: grid;
+  gap: 18px;
+}
+.portfolio-card .section-title {
+  align-items: flex-start;
+}
+.portfolio-progress {
+  max-width: 680px;
+  margin: 22px 0;
+}
+.portfolio-progress > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.portfolio-progress > div:first-child span {
+  color: #64718b;
+}
+.portfolio-risks,
+.board-risk-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.portfolio-risks span,
+.board-risk-strip span {
+  padding: 7px 11px;
+  background: #f4f6fa;
+  border-radius: 6px;
+  color: #61708b;
+  font-size: 12px;
+}
+.portfolio-risks strong,
+.board-risk-strip strong {
+  color: #273d63;
+}
+.board-filters {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.board-filters .el-select {
+  width: min(210px, 100%);
+}
+.board-risk-strip {
+  margin: 16px 0;
+}
+.task-board-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.task-board-column {
+  min-height: 350px;
+  padding: 12px;
+  background: #f3f5fa;
+  border: 1px solid #e5eaf3;
+  border-radius: 12px;
+}
+.task-board-column.drop-target {
+  border-color: #6184d7;
+  background: #eef2ff;
+}
+.task-board-column > header {
+  padding: 5px 6px 12px;
+}
+.task-board-column > header h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 15px;
+}
+.task-board-column > header h2 span {
+  color: #73819c;
+  font-size: 12px;
+}
+.task-board-column > header p {
+  margin: 6px 0 0;
+  color: #8794a9;
+  font-size: 12px;
+}
+.task-board-card {
+  display: grid;
+  gap: 9px;
+  margin-bottom: 10px;
+  padding: 14px;
+  background: white;
+  border: 1px solid #e5eaf2;
+  border-radius: 9px;
+  box-shadow: 0 3px 10px #1c2d4a08;
+}
+.task-board-card[draggable='true'] {
+  cursor: grab;
+}
+.task-board-card-top,
+.task-board-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.task-board-card-top {
+  justify-content: space-between;
+}
+.task-board-title {
+  color: #203966;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.task-board-card p {
+  margin: 0;
+  color: #758199;
+  font-size: 12px;
+}
 @media (max-width: 1150px) {
   .project-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1043,6 +1162,9 @@ h2 {
   }
   .login-story {
     padding-inline: 36px;
+  }
+  .task-board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 780px) {
@@ -1160,6 +1282,9 @@ h2 {
   }
   .section-title {
     flex-wrap: wrap;
+  }
+  .task-board-grid {
+    grid-template-columns: 1fr;
   }
   .account-bar {
     gap: 7px;

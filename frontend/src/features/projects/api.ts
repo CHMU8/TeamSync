@@ -8,6 +8,7 @@ export interface Project {
   priority: number
   status: string
   ownerId: string
+  targetDate: string | null
   createdAt: string
   revision: number
 }
@@ -65,6 +66,7 @@ export const updateProject = (
     priority: number
     status: string
     ownerId: string
+    targetDate: string | null
     revision: number
   },
 ) => put<ProjectDetail>(projectPath(id), body)

@@ -18,6 +18,7 @@ export interface WorkSummary {
   parentId: string | null
   blocked: boolean
   targetDate: string | null
+  targetVersion: string | null
   revision: number
   updatedAt: string
 }
@@ -94,6 +95,7 @@ export interface WorkInput {
   reviewerId: string | null
   parentId: string | null
   targetDate: string | null
+  targetVersion: string
   estimatedHours: number | null
   collaboratorIds: string[]
   detectedVersion: string
@@ -120,6 +122,7 @@ export const emptyWorkInput = (
   reviewerId: null,
   parentId,
   targetDate: null,
+  targetVersion: '',
   estimatedHours: null,
   collaboratorIds: [],
   detectedVersion: '',

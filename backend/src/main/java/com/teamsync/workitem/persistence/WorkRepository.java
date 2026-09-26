@@ -20,7 +20,8 @@ public class WorkRepository {
     public record WorkRow(String id, String projectId, String subsystemId, int serialNo, String itemKey,
             String type, String title, String description, String acceptanceCriteria, String status, int priority,
             String severity, String ownerId, String reviewerId, String reporterId, String parentId,
-            String duplicateOf, LocalDate targetDate, BigDecimal estimatedHours, boolean blocked,
+            String duplicateOf, LocalDate targetDate, String targetVersion,
+            BigDecimal estimatedHours, boolean blocked,
             String blockReason, String detectedVersion, String environment, String stepsToReproduce,
             String expectedResult, String actualResult, String frequency, String fixSummary, String fixVersion,
             String verificationNote, String dispositionType, String dispositionReason, long revision, Instant createdAt,
@@ -45,6 +46,7 @@ public class WorkRepository {
             rs.getInt("priority"), rs.getString("severity"), rs.getString("owner_id"),
             rs.getString("reviewer_id"), rs.getString("reporter_id"), rs.getString("parent_id"),
             rs.getString("duplicate_of"), rs.getObject("target_date", LocalDate.class),
+            rs.getString("target_version"),
             rs.getBigDecimal("estimated_hours"), rs.getBoolean("blocked"), rs.getString("block_reason"),
             rs.getString("detected_version"), rs.getString("environment"),
             rs.getString("steps_to_reproduce"), rs.getString("expected_result"),
@@ -106,6 +108,10 @@ public class WorkRepository {
         return jdbc.query("SELECT w.* " + VISIBLE + filters + " ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?",
                 WORK, args.toArray());
     }
+    public List<WorkRow> visibleAll(String projectId, String userId) {
+        return jdbc.query("SELECT w.* " + VISIBLE + " ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC",
+                WORK, userId, userId, projectId);
+    }
     public long countVisible(String projectId, String userId, String type, String status, String ownerId) {
         List<Object> args = new ArrayList<>(List.of(userId, userId, projectId));
         return jdbc.queryForObject("SELECT COUNT(*) " + VISIBLE + filtered(type, status, ownerId, args),
@@ -140,13 +146,13 @@ public class WorkRepository {
         jdbc.update("""
             INSERT INTO ts_work_item(id,project_id,subsystem_id,serial_no,item_key,type,title,description,
               acceptance_criteria,status,priority,severity,owner_id,reviewer_id,reporter_id,parent_id,duplicate_of,
-              target_date,estimated_hours,blocked,block_reason,detected_version,environment,steps_to_reproduce,
+              target_date,target_version,estimated_hours,blocked,block_reason,detected_version,environment,steps_to_reproduce,
               expected_result,actual_result,frequency,fix_summary,fix_version,verification_note,disposition_type,disposition_reason,
               revision,created_at,updated_at,status_changed_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, row.id(), row.projectId(), row.subsystemId(), row.serialNo(), row.itemKey(), row.type(), row.title(),
                 row.description(), row.acceptanceCriteria(), row.status(), row.priority(), row.severity(), row.ownerId(),
-                row.reviewerId(), row.reporterId(), row.parentId(), row.duplicateOf(), row.targetDate(), row.estimatedHours(),
+                row.reviewerId(), row.reporterId(), row.parentId(), row.duplicateOf(), row.targetDate(), row.targetVersion(), row.estimatedHours(),
                 row.blocked(), row.blockReason(), row.detectedVersion(), row.environment(), row.stepsToReproduce(),
                 row.expectedResult(), row.actualResult(), row.frequency(), row.fixSummary(), row.fixVersion(),
                 row.verificationNote(), row.dispositionType(), row.dispositionReason(), row.revision(), Timestamp.from(row.createdAt()),
@@ -155,11 +161,11 @@ public class WorkRepository {
     public int update(WorkRow row, long expectedRevision) {
         return jdbc.update("""
             UPDATE ts_work_item SET title=?,description=?,acceptance_criteria=?,priority=?,severity=?,owner_id=?,
-              reviewer_id=?,parent_id=?,target_date=?,estimated_hours=?,detected_version=?,environment=?,
+              reviewer_id=?,parent_id=?,target_date=?,target_version=?,estimated_hours=?,detected_version=?,environment=?,
               steps_to_reproduce=?,expected_result=?,actual_result=?,frequency=?,revision=revision+1,updated_at=?
             WHERE id=? AND revision=?
             """, row.title(), row.description(), row.acceptanceCriteria(), row.priority(), row.severity(),
-                row.ownerId(), row.reviewerId(), row.parentId(), row.targetDate(), row.estimatedHours(),
+                row.ownerId(), row.reviewerId(), row.parentId(), row.targetDate(), row.targetVersion(), row.estimatedHours(),
                 row.detectedVersion(), row.environment(), row.stepsToReproduce(), row.expectedResult(),
                 row.actualResult(), row.frequency(), Timestamp.from(row.updatedAt()), row.id(), expectedRevision);
     }

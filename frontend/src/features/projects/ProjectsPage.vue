@@ -80,9 +80,12 @@ onMounted(load)
         <h1>项目空间</h1>
         <p class="muted">在各自的项目中保持同步，找到下一步要推进的事。</p>
       </div>
-      <ElButton v-if="auth.user?.platformAdmin" type="primary" size="large" @click="openCreate"
-        >＋ 新建项目</ElButton
-      >
+      <div class="heading-actions">
+        <RouterLink to="/boards/projects"><ElButton>项目优先级看板</ElButton></RouterLink>
+        <ElButton v-if="auth.user?.platformAdmin" type="primary" size="large" @click="openCreate"
+          >＋ 新建项目</ElButton
+        >
+      </div>
     </div>
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
