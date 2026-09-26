@@ -14,10 +14,15 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--postgres-bin', type=Path, default=ROOT / '.tools/postgres/bin')
+parser.add_argument('--postgres-client-bin', type=Path, help='Directory containing psql, pg_dump and pg_restore.')
 parser.add_argument('--mysql-bin', type=Path, default=Path('/opt/homebrew/opt/mysql/bin'))
 parser.add_argument('--database', choices=['all', 'postgresql', 'mysql'], default='all')
+parser.add_argument('--recovery', action='store_true', help='Back up, restore into another empty database, and check restored HTTP flows.')
+parser.add_argument('--performance', action='store_true', help='Run a bounded 30-user workload on the restored disposable database.')
 parser.add_argument('--keep-until-enter', action='store_true', help='Keep temporary databases available for browser QA until Enter is pressed.')
 args = parser.parse_args()
+if args.performance and not args.recovery:
+    parser.error('--performance requires --recovery')
 run_id = uuid.uuid4().hex[:10]
 work = Path(tempfile.mkdtemp(prefix='teamsync-dbcheck-', dir='/private/tmp' if Path('/private/tmp').is_dir() else None))
 pg_data = work / 'postgres'
@@ -57,6 +62,9 @@ def wait_tcp(port, process=None):
     raise RuntimeError('Temporary database did not become ready')
 
 try:
+    if args.recovery:
+        run(['npm', 'run', 'build:web'], cwd=ROOT)
+        run([ROOT / 'scripts/maven.sh', '-B', '-DskipTests', 'package'], cwd=ROOT)
     if args.database in ('all', 'postgresql'):
         for binary in ['initdb', 'pg_ctl', 'postgres']:
             if not (args.postgres_bin / binary).is_file():
@@ -100,6 +108,8 @@ try:
         print(f'Running real {vendor} integration tests on temporary port {connection["port"]}', flush=True)
         test_env = dict(base_env)
         test_env.update({'TEAMSYNC_TEST_DATABASE': vendor, 'TEAMSYNC_TEST_DB_URL': connection['url'], 'TEAMSYNC_TEST_DB_USERNAME': connection['username'], 'TEAMSYNC_TEST_DB_PASSWORD': connection['password']})
+        if args.recovery:
+            test_env.update({'TEAMSYNC_TEST_FILE_DIR': str(work / (vendor + '-files')), 'TEAMSYNC_KEEP_TEST_FILES': 'true'})
         result = subprocess.run([str(ROOT / 'scripts/maven.sh'), '-B', '-Pintegration', 'test-compile', 'failsafe:integration-test', 'failsafe:verify'], cwd=ROOT, env=test_env)
         if result.returncode:
             raise RuntimeError(f'{vendor} integration verification failed')
@@ -109,6 +119,21 @@ try:
         for report in reports.glob('*'):
             if report.is_file():
                 shutil.copy2(report, archive / report.name)
+        if args.recovery:
+            from recovery_check import recovery_check
+            client_bin = args.postgres_client_bin
+            if vendor == 'postgresql' and client_bin is None:
+                candidates = [args.postgres_bin, Path('/opt/homebrew/opt/libpq@16/bin')]
+                if shutil.which('psql'):
+                    candidates.append(Path(shutil.which('psql')).parent)
+                client_bin = next((path for path in candidates if (path / 'psql').is_file()), args.postgres_bin)
+            recovery_check(ROOT, work, vendor, connection,
+                           client_bin if vendor == 'postgresql' else args.mysql_bin,
+                           java_home(), base_env, args.performance)
+            from upgrade_check import upgrade_check
+            upgrade_check(ROOT, work, vendor, connection,
+                          client_bin if vendor == 'postgresql' else args.mysql_bin,
+                          java_home(), base_env)
     print('All selected real-database integration checks passed.', flush=True)
     if args.keep_until_enter:
         input('Temporary databases are available for local browser QA. Press Enter to stop and remove them.\n')

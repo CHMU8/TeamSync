@@ -1,0 +1,11 @@
+{
+  "vendor": "postgresql",
+  "host": "127.0.0.1",
+  "port": 5433,
+  "database": "teamsync",
+  "username": "teamsync_migrator",
+  "password": "",
+  "role": "teamsync_owner",
+  "binDirectory": "/usr/lib/postgresql/16/bin",
+  "filesDirectory": "/srv/teamsync/shared/files"
+}

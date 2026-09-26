@@ -1,0 +1,22 @@
+{
+  "environment": "development",
+  "serviceName": "teamsync",
+  "serviceUser": "teamsync",
+  "rootDirectory": "/srv/teamsync",
+  "javaExecutable": "/usr/bin/java",
+  "port": 18088,
+  "backupConfigFile": "/etc/teamsync/ops.json",
+  "runtime": {
+    "SPRING_PROFILES_ACTIVE": "postgresql",
+    "TEAMSYNC_DB_URL": "jdbc:postgresql://127.0.0.1:5433/teamsync?currentSchema=teamsync",
+    "TEAMSYNC_DB_USERNAME": "teamsync_app",
+    "TEAMSYNC_DB_PASSWORD": "",
+    "TEAMSYNC_DB_POOL_SIZE": "4",
+    "TEAMSYNC_SECURE_COOKIE": "false"
+  },
+  "migration": {
+    "TEAMSYNC_MIGRATION_USERNAME": "teamsync_migrator",
+    "TEAMSYNC_MIGRATION_PASSWORD": "",
+    "TEAMSYNC_MIGRATION_INIT_SQL": "SET ROLE teamsync_owner"
+  }
+}

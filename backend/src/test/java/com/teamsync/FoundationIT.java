@@ -55,7 +55,17 @@ import static org.assertj.core.api.Assertions.*;
 class FoundationIT {
     static final JsonMapper JSON = JsonMapper.builder().build();
     static final String PASSWORD = "local-test&password=only";
-    static final Path TEST_FILES = Path.of(System.getProperty("java.io.tmpdir"), "teamsync-test-files-" + UUID.randomUUID());
+    static final Path TEST_FILES = testFilesPath();
+    static Path testFilesPath() {
+        String configured = System.getenv("TEAMSYNC_TEST_FILE_DIR");
+        if (configured == null)
+            return Path.of(System.getProperty("java.io.tmpdir"), "teamsync-test-files-" + UUID.randomUUID());
+        Path path = Path.of(configured).toAbsolutePath().normalize();
+        if (path.getParent() == null || !path.getParent().getFileName().toString().startsWith("teamsync-dbcheck-")
+                || !path.getFileName().toString().matches("(postgresql|mysql)-files"))
+            throw new IllegalArgumentException("Recovery test files require an isolated teamsync-dbcheck directory");
+        return path;
+    }
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
     @Autowired IdentityService identities;
@@ -97,6 +107,7 @@ class FoundationIT {
         registry.add("teamsync.files.directory", () -> TEST_FILES.toString());
     }
     @AfterAll void cleanTestFiles() throws Exception {
+        if ("true".equals(System.getenv("TEAMSYNC_KEEP_TEST_FILES"))) return;
         if (Files.exists(TEST_FILES)) try (var paths = Files.walk(TEST_FILES)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
         }
@@ -1086,5 +1097,77 @@ class FoundationIT {
         assertThat(data(update).get("project").get("priority").asInt()).isZero();
         assertThat(data(update).get("project").get("targetDate").asText()).isEqualTo(LocalDate.now().plusDays(30).toString());
         assertThat(request(login("otheradmin"), "GET", boardPath, null, null, null).statusCode()).isEqualTo(404);
+    }
+    @Test void fiveBusinessRolesRespectModulePermissionsAndRestrictedScheduleScope() throws Exception {
+        var admin = login("platform");
+        String project = createProject(admin).get("id").asText();
+        String base = "/api/v1/projects/" + project;
+        var clients = new java.util.LinkedHashMap<String, HttpClient>();
+        for (String role : java.util.List.of("PRODUCT", "DESIGN", "DEVELOPMENT", "TEST", "MANAGER")) {
+            String user = account("matrix" + UUID.randomUUID().toString().substring(0, 8), false);
+            assertThat(request(admin, "POST", base + "/members",
+                    JSON.writeValueAsString(Map.of("userId", user, "roles", java.util.List.of(role))),
+                    "application/json", csrf(admin)).statusCode()).isEqualTo(201);
+            clients.put(role, login(accounts.selectById(user).getUsername()));
+        }
+        var document = request(admin, "POST", base + "/documents",
+                JSON.writeValueAsString(Map.of("type", "MARKDOWN", "title", "角色验收公共资料", "body", "# public")),
+                "application/json", csrf(admin));
+        assertThat(document.statusCode()).isEqualTo(201);
+        String docId = data(document).get("document").get("id").asText();
+        assertThat(request(admin, "POST", base + "/documents/" + docId + "/publish",
+                "{\"revision\":0,\"versionLabel\":\"v1\",\"changeSummary\":\"初版\"}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        var publicTask = request(admin, "POST", base + "/work-items",
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "公共任务", "description", "公开可读", "priority", 2)),
+                "application/json", csrf(admin));
+        assertThat(publicTask.statusCode()).isEqualTo(201);
+        String publicId = data(publicTask).get("item").get("id").asText();
+        var subsystem = request(admin, "POST", base + "/subsystems",
+                JSON.writeValueAsString(Map.of("name", "私有范围", "restricted", true,
+                        "ownerId", adminId, "memberIds", java.util.List.of(adminId))),
+                "application/json", csrf(admin));
+        String subId = data(subsystem).get("subsystem").get("id").asText();
+        var hiddenTask = request(admin, "POST", base + "/work-items",
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "SENSITIVE-MATRIX-WORK", "description", "私有任务",
+                        "subsystemId", subId, "priority", 2)), "application/json", csrf(admin));
+        assertThat(hiddenTask.statusCode()).isEqualTo(201);
+        String hiddenId = data(hiddenTask).get("item").get("id").asText();
+        String week = LocalDate.now().plusWeeks(4).with(DayOfWeek.MONDAY).toString();
+        assertThat(request(admin, "PUT", base + "/schedule/draft",
+                JSON.writeValueAsString(Map.of("revision", 0, "itemId", hiddenId, "userId", adminId,
+                        "workDate", week, "hours", 1)), "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "POST", base + "/schedule/publish",
+                "{\"revision\":1,\"reason\":\"scope-matrix\"}", "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        for (var entry : clients.entrySet()) {
+            String role = entry.getKey();
+            HttpClient actor = entry.getValue();
+            assertThat(request(actor, "GET", "/api/v1/users", null, null, null).statusCode()).as(role).isEqualTo(403);
+            assertThat(request(actor, "GET", base + "/documents/" + docId, null, null, null).statusCode()).as(role).isEqualTo(200);
+            assertThat(request(actor, "GET", base + "/work-items/" + publicId, null, null, null).statusCode()).as(role).isEqualTo(200);
+            assertThat(request(actor, "GET", base + "/work-items/" + hiddenId, null, null, null).statusCode()).as(role).isEqualTo(404);
+            var board = request(actor, "GET", "/api/v1/boards/projects/" + project + "/work-items", null, null, null);
+            assertThat(board.statusCode()).isEqualTo(200);
+            assertThat(board.body()).as(role).doesNotContain("SENSITIVE-MATRIX-WORK", hiddenId);
+            var schedule = request(actor, "GET", base + "/schedule?weekStart=" + week, null, null, null);
+            assertThat(schedule.statusCode()).isEqualTo(200);
+            assertThat(data(schedule).get("published").size()).as(role).isZero();
+            assertThat(schedule.body()).as(role).doesNotContain("SENSITIVE-MATRIX-WORK", hiddenId);
+            assertThat(request(actor, "GET", base + "/schedule/capacity?weekStart=" + week, null, null, null)
+                    .statusCode()).as(role).isEqualTo(role.equals("MANAGER") ? 200 : 403);
+            var requirement = request(actor, "POST", base + "/work-items",
+                    JSON.writeValueAsString(Map.of("type", "REQUIREMENT", "title", "角色需求", "description", "需求说明",
+                            "acceptanceCriteria", "验收标准", "priority", 2)), "application/json", csrf(actor));
+            assertThat(requirement.statusCode()).as(role).isEqualTo(java.util.Set.of("PRODUCT", "MANAGER").contains(role) ? 201 : 403);
+            var design = request(actor, "POST", base + "/documents",
+                    JSON.writeValueAsString(Map.of("type", "UI", "title", "角色设计", "body", "设计说明",
+                            "linkUrl", "https://example.org/mockup", "linkKind", "FIXED")),
+                    "application/json", csrf(actor));
+            assertThat(design.statusCode()).as(role).isEqualTo(java.util.Set.of("PRODUCT", "DESIGN", "MANAGER").contains(role) ? 201 : 403);
+            assertThat(request(actor, "PUT", base + "/schedule/draft",
+                    JSON.writeValueAsString(Map.of("revision", 1, "itemId", publicId, "userId", adminId,
+                            "workDate", week, "hours", 1)), "application/json", csrf(actor)).statusCode())
+                    .as(role).isEqualTo(role.equals("MANAGER") ? 200 : 403);
+        }
     }
 }

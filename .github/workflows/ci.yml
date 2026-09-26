@@ -18,6 +18,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:scripts
+      - run: python3 -m unittest discover -s scripts -p 'test_ops.py' -v
       - run: npm run verify:web
       - run: npm run format:check
   backend:
