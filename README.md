@@ -52,6 +52,8 @@ npm run dev
 
 前四阶段已在本地实现：账号、项目与权限；资料草稿及正式版本、讨论与通知；需求、任务和 BUG 工作流；人员每日容量、排期草案与正式发布、跨项目超载提示、项目优先级看板和任务状态看板。页面读取后端真实数据。第四阶段代码尚未部署到开发或生产服务器；备份恢复演练与团队试用仍待实际环境验收。
 
+第五阶段已补齐本地发布包、独立前端/API 运行模式、存储健康检查、双库备份恢复、带数据升级及五角色回归。两库的本机恢复与并发读取基线已通过。开发服务器当前仍待恢复可用 SSH 认证后部署，团队试用尚未验收。
+
 ## 验证
 
 ```bash
@@ -71,6 +73,10 @@ npm run verify:web
 - [需求、任务与 BUG](docs/work-items.md)
 - [人员排期与容量](docs/scheduling.md)
 - [项目与工作项看板](docs/boards.md)
+- [部署与发布包](docs/deployment.md)
+- [数据库与附件备份恢复](docs/backup-restore.md)
+- [本机并发读取基线](docs/performance.md)
+- [团队试用验收单](docs/team-trial.md)
 - [数据库与权限](docs/database.md)
 - [启动页面与服务](docs/running.md)
 - [开发与验证](docs/development.md)

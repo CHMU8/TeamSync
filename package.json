@@ -10,6 +10,7 @@
   },
   "scripts": {
     "release:package": "node scripts/package-release.mjs",
+    "test:ops": "python3 -m unittest discover -s scripts -p 'test_ops.py' -v",
     "dev": "node scripts/dev.mjs",
     "dev:accounts": "node scripts/dev.mjs --accounts-only",
     "dev:reset-accounts": "node scripts/dev.mjs --accounts-only --reset-accounts",

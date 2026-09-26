@@ -73,7 +73,13 @@ try {
       cpSync(path.join(root, 'scripts', name), path.join(output, 'scripts', name))
   }
   mkdirSync(path.join(output, 'docs'))
-  for (const name of ['deployment.md', 'backup-restore.md', 'team-trial.md']) {
+  for (const name of [
+    'deployment.md',
+    'backup-restore.md',
+    'team-trial.md',
+    'performance.md',
+    'verification.md',
+  ]) {
     if (existsSync(path.join(root, 'docs', name)))
       cpSync(path.join(root, 'docs', name), path.join(output, 'docs', name))
   }
