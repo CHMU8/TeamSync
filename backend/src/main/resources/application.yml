@@ -56,6 +56,8 @@ mybatis-plus:
     banner: false
 teamsync:
   secure-cookie: ${TEAMSYNC_SECURE_COOKIE:false}
+  files:
+    directory: ${TEAMSYNC_FILE_DIR:${user.dir}/.runtime/attachments}
   bootstrap:
     enabled: ${TEAMSYNC_BOOTSTRAP_ENABLED:false}
     username: ${TEAMSYNC_BOOTSTRAP_USERNAME:}

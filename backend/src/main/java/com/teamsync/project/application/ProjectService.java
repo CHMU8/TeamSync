@@ -71,6 +71,7 @@ public class ProjectService {
         ProjectRow project = requireManager(actorId, projectId, true);
         requireRevision(project, revision);
         if (projects.archiveProject(projectId, revision) != 1) throw conflict("项目已归档或状态已变化");
+        projects.cancelProjectTodos(projectId);
         audit(projectId, actorId, "PROJECT_ARCHIVED", projectId);
         return detail(actorId, projectId);
     }
@@ -129,6 +130,7 @@ public class ProjectService {
         if (projects.roles(projectId, userId).contains("MANAGER") && projects.countEnabledManagers(projectId) <= 1)
             throw conflict("项目必须保留至少一名可用的经理");
         projects.removeSubsystemGrantsForMember(projectId, userId);
+        projects.cancelMemberTodos(projectId, userId);
         projects.clearSubsystemOwner(projectId, userId);
         projects.removeRoles(projectId, userId);
         projects.removeMember(projectId, userId);
@@ -145,6 +147,19 @@ public class ProjectService {
         SubsystemRow subsystem = projects.visibleSubsystem(projectId, subsystemId, actorId);
         if (subsystem == null) throw BusinessException.notFound();
         return SubsystemView.from(subsystem);
+    }
+    @Transactional(readOnly = true)
+    public ProjectDetail requireDocumentScope(String actorId, String projectId, String subsystemId, boolean writable) {
+        ProjectDetail project = detail(actorId, projectId);
+        if (subsystemId != null) visibleSubsystem(actorId, projectId, subsystemId);
+        if (writable && project.project().status().equals("ARCHIVED")) throw conflict("归档项目只读，请先恢复项目");
+        return project;
+    }
+    @Transactional(readOnly = true)
+    public List<ProjectMember> activeScopeMembers(String actorId, String projectId, String subsystemId) {
+        requireDocumentScope(actorId, projectId, subsystemId, false);
+        return members(actorId, projectId).stream().filter(ProjectMember::enabled)
+                .filter(m -> subsystemId == null || projects.visibleSubsystem(projectId, subsystemId, m.id()) != null).toList();
     }
     @Transactional
     public List<SubsystemSettings> managedSubsystems(String actorId, String projectId) {
@@ -177,6 +192,9 @@ public class ProjectService {
         projects.updateSubsystem(subsystem);
         projects.clearSubsystemGrants(projectId, subsystemId);
         grants.forEach(id -> projects.addSubsystemGrant(projectId, subsystemId, id));
+        if (restricted) for (var member : projects.members(projectId)) {
+            if (!grants.contains(member.id())) projects.cancelSubsystemTodos(projectId, subsystemId, member.id());
+        }
         audit(projectId, actorId, "SUBSYSTEM_UPDATED", subsystemId);
         return new SubsystemSettings(SubsystemView.from(subsystem), grants);
     }

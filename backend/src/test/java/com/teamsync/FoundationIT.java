@@ -10,6 +10,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import java.net.CookieManager;
+import java.io.ByteArrayOutputStream;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import java.net.CookiePolicy;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -32,6 +36,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -46,6 +53,7 @@ import static org.assertj.core.api.Assertions.*;
 class FoundationIT {
     static final JsonMapper JSON = JsonMapper.builder().build();
     static final String PASSWORD = "local-test&password=only";
+    static final Path TEST_FILES = Path.of(System.getProperty("java.io.tmpdir"), "teamsync-test-files-" + UUID.randomUUID());
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
     @Autowired IdentityService identities;
@@ -84,6 +92,12 @@ class FoundationIT {
         registry.add("spring.flyway.url", () -> url);
         registry.add("spring.flyway.user", () -> required("TEAMSYNC_TEST_DB_USERNAME"));
         registry.add("spring.flyway.password", () -> System.getenv().getOrDefault("TEAMSYNC_TEST_DB_PASSWORD", ""));
+        registry.add("teamsync.files.directory", () -> TEST_FILES.toString());
+    }
+    @AfterAll void cleanTestFiles() throws Exception {
+        if (Files.exists(TEST_FILES)) try (var paths = Files.walk(TEST_FILES)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        }
     }
     @BeforeAll void seedIsolatedAccounts() {
         identities.bootstrap("platform", PASSWORD, "测试管理员");
@@ -378,5 +392,232 @@ class FoundationIT {
         assertThat(request(admin, "DELETE", "/api/v1/projects/" + id + "/members/" + otherId,
                 null, null, csrf(admin)).statusCode()).isEqualTo(204);
         assertThat(request(outsider, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+    }
+    @Test void documentPublicationCreatesFixedVersionsAndPermissionFilteredInbox() throws Exception {
+        var admin = login("platform");
+        String project = createProject(admin).get("id").asText();
+        var add = request(admin, "POST", "/api/v1/projects/" + project + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                "application/json", csrf(admin));
+        assertThat(add.statusCode()).withFailMessage(add.body()).isEqualTo(201);
+        var member = login("member");
+        String base = "/api/v1/projects/" + project + "/documents";
+        var created = request(admin, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "MARKDOWN", "title", "接口协作说明", "body", "# 初稿", "summary", "首轮说明")),
+                "application/json", csrf(admin));
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201);
+        String document = data(created).get("document").get("id").asText();
+        String path = base + "/" + document;
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+        for (int revision = 0; revision < 3; revision++) {
+            var draft = request(admin, "PUT", path + "/draft",
+                    JSON.writeValueAsString(Map.of("revision", revision, "title", "接口协作说明", "summary", "首轮说明",
+                            "body", "# 第 " + revision + " 次草稿")), "application/json", csrf(admin));
+            assertThat(draft.statusCode()).withFailMessage(draft.body()).isEqualTo(200);
+        }
+        assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("unreadNotifications").asInt()).isZero();
+        var published = request(admin, "POST", path + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 3, "versionLabel", "v1", "changeSummary", "首次正式发布",
+                        "confirmUserIds", java.util.List.of(memberId))), "application/json", csrf(admin));
+        assertThat(published.statusCode()).withFailMessage(published.body()).isEqualTo(200);
+        String v1 = data(published).get("id").asText();
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(200);
+        var memberCounts = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
+        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(1);
+        assertThat(memberCounts.get("openTodos").asInt()).isEqualTo(1);
+        String todoId = data(request(member, "GET", "/api/v1/inbox/todos?status=OPEN", null, null, null))
+                .get("items").get(0).get("id").asText();
+        assertThat(request(member, "POST", "/api/v1/inbox/todos/" + todoId + "/complete",
+                null, null, csrf(member)).statusCode()).isEqualTo(204);
+        memberCounts = data(request(member, "GET", "/api/v1/inbox/counts", null, null, null));
+        assertThat(memberCounts.get("openTodos").asInt()).isZero();
+        assertThat(memberCounts.get("unreadNotifications").asInt()).isEqualTo(1);
+        assertThat(request(member, "POST", path + "/follow", null, null, csrf(member)).statusCode()).isEqualTo(204);
+        assertThat(request(admin, "POST", path + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 3, "versionLabel", "v1", "changeSummary", "重复发布")),
+                "application/json", csrf(admin)).statusCode()).isEqualTo(409);
+        var nextDraft = request(admin, "PUT", path + "/draft",
+                JSON.writeValueAsString(Map.of("revision", 4, "title", "接口协作说明 v2", "summary", "更新说明",
+                        "body", "# 第二版")), "application/json", csrf(admin));
+        assertThat(nextDraft.statusCode()).withFailMessage(nextDraft.body()).isEqualTo(200);
+        var v2Response = request(admin, "POST", path + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 5, "versionLabel", "v2", "changeSummary", "更新正文")),
+                "application/json", csrf(admin));
+        assertThat(v2Response.statusCode()).withFailMessage(v2Response.body()).isEqualTo(200);
+        assertThat(data(request(member, "GET", path + "/versions/" + v1, null, null, null))
+                .get("body").asText()).isEqualTo("# 第 2 次草稿");
+        assertThat(data(request(member, "GET", path, null, null, null)).get("currentVersion")
+                .get("body").asText()).isEqualTo("# 第二版");
+        String key = UUID.randomUUID().toString();
+        String commentBody = JSON.writeValueAsString(Map.of("versionId", v1, "body", "请确认旧版约束", "anchorLine", 1, "requestKey", key,
+                "mentionUserIds", java.util.List.of(adminId)));
+        var comment = request(member, "POST", path + "/comments", commentBody, "application/json", csrf(member));
+        assertThat(comment.statusCode()).withFailMessage(comment.body()).isEqualTo(201);
+        String commentId = data(comment).get("id").asText();
+        assertThat(data(request(member, "POST", path + "/comments", commentBody, "application/json", csrf(member)))
+                .get("id").asText()).isEqualTo(commentId);
+        assertThat(request(member, "POST", path + "/comments",
+                JSON.writeValueAsString(Map.of("versionId", v1, "body", "不同内容", "requestKey", key)),
+                "application/json", csrf(member)).statusCode()).isEqualTo(409);
+        var reply = request(admin, "POST", path + "/comments",
+                JSON.writeValueAsString(Map.of("versionId", v1, "parentId", commentId, "body", "已确认旧版约束",
+                        "requestKey", UUID.randomUUID().toString())), "application/json", csrf(admin));
+        assertThat(reply.statusCode()).withFailMessage(reply.body()).isEqualTo(201);
+        var resolved = request(admin, "POST", path + "/comments/" + commentId + "/resolve",
+                "{\"resolved\":true}", "application/json", csrf(admin));
+        assertThat(resolved.statusCode()).withFailMessage(resolved.body()).isEqualTo(200);
+        assertThat(data(resolved).get("resolved").asBoolean()).isTrue();
+        var adminCounts = data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null));
+        assertThat(adminCounts.get("unreadNotifications").asInt()).isEqualTo(1);
+        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(1);
+        String notificationId = data(request(admin, "GET", "/api/v1/inbox/notifications", null, null, null))
+                .get("items").get(0).get("id").asText();
+        assertThat(request(admin, "POST", "/api/v1/inbox/notifications/" + notificationId + "/read",
+                null, null, csrf(admin)).statusCode()).isEqualTo(204);
+        adminCounts = data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null));
+        assertThat(adminCounts.get("unreadNotifications").asInt()).isZero();
+        assertThat(adminCounts.get("openTodos").asInt()).isEqualTo(1);
+        assertThat(request(admin, "DELETE", "/api/v1/projects/" + project + "/members/" + memberId,
+                null, null, csrf(admin)).statusCode()).isEqualTo(204);
+        assertThat(request(member, "GET", path + "/versions/" + v1, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("openTodos").asInt()).isZero();
+        assertThat(request(admin, "POST", "/api/v1/projects/" + project + "/archive", "{\"revision\":0}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("openTodos").asInt()).isZero();
+        assertThat(data(request(admin, "GET", "/api/v1/inbox/todos?status=CANCELLED", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(request(admin, "POST", "/api/v1/projects/" + project + "/restore", "{\"revision\":1}",
+                "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        assertThat(data(request(admin, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("openTodos").asInt()).isZero();
+    }
+    @Test void attachmentsAndOpenApiRespectDocumentAndSubsystemPermissions() throws Exception {
+        var admin = login("platform");
+        String project = createProject(admin).get("id").asText();
+        var add = request(admin, "POST", "/api/v1/projects/" + project + "/members",
+                JSON.writeValueAsString(Map.of("userId", memberId, "roles", java.util.List.of("DEVELOPMENT"))),
+                "application/json", csrf(admin));
+        assertThat(add.statusCode()).isEqualTo(201);
+        var subResponse = request(admin, "POST", "/api/v1/projects/" + project + "/subsystems",
+                JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
+                        "memberIds", java.util.List.of(adminId))), "application/json", csrf(admin));
+        assertThat(subResponse.statusCode()).withFailMessage(subResponse.body()).isEqualTo(201);
+        String subsystem = data(subResponse).get("subsystem").get("id").asText();
+        String base = "/api/v1/projects/" + project + "/documents";
+        var draft = request(admin, "POST", base,
+                JSON.writeValueAsString(Map.of("subsystemId", subsystem, "type", "PROTOTYPE", "title", "交互原型",
+                        "linkUrl", "https://example.org/design/latest", "linkKind", "LIVE", "body", "原型说明")),
+                "application/json", csrf(admin));
+        assertThat(draft.statusCode()).withFailMessage(draft.body()).isEqualTo(201);
+        String document = data(draft).get("document").get("id").asText();
+        String path = base + "/" + document;
+        String boundary = "teamsync" + UUID.randomUUID().toString().replace("-", "");
+        String fileBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"proof.pdf\"\r\n"
+                + "Content-Type: application/pdf\r\n\r\n%PDF-1.4\nproof\n\r\n--" + boundary + "--\r\n";
+        var uploaded = request(admin, "POST", path + "/attachments?revision=0", fileBody,
+                "multipart/form-data; boundary=" + boundary, csrf(admin));
+        assertThat(uploaded.statusCode()).withFailMessage(uploaded.body()).isEqualTo(201);
+        String attachment = data(uploaded).get("id").asText();
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        var imageBytes = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(image, "png", imageBytes)).isTrue();
+        String imageBoundary = "teamsync" + UUID.randomUUID().toString().replace("-", "");
+        var imageBody = new ByteArrayOutputStream();
+        imageBody.write(("--" + imageBoundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"screen.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        imageBody.write(imageBytes.toByteArray());
+        imageBody.write(("\r\n--" + imageBoundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        JsonNode imageCsrf = csrf(admin);
+        var imageRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "/attachments?revision=1"))
+                .header(imageCsrf.get("headerName").asText(), imageCsrf.get("token").asText())
+                .header("Content-Type", "multipart/form-data; boundary=" + imageBoundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(imageBody.toByteArray())).build();
+        var imageUploaded = admin.send(imageRequest, HttpResponse.BodyHandlers.ofString());
+        assertThat(imageUploaded.statusCode()).withFailMessage(imageUploaded.body()).isEqualTo(201);
+        String imageAttachment = data(imageUploaded).get("id").asText();
+        var published = request(admin, "POST", path + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 2, "versionLabel", "v1", "changeSummary", "首次发布")),
+                "application/json", csrf(admin));
+        assertThat(published.statusCode()).withFailMessage(published.body()).isEqualTo(200);
+        String publishedVersion = data(published).get("id").asText();
+        String download = path + "/attachments/" + attachment + "/download";
+        assertThat(request(admin, "GET", download, null, null, null).body()).startsWith("%PDF-1.4");
+        assertThat(request(admin, "GET", path + "/attachments/" + attachment + "/preview", null, null, null)
+                .statusCode()).isEqualTo(404);
+        String preview = path + "/attachments/" + imageAttachment + "/preview";
+        var imagePreview = admin.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + preview)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(imagePreview.statusCode()).isEqualTo(200);
+        assertThat(imagePreview.headers().firstValue("Content-Type").orElse("")).startsWith("image/png");
+        assertThat(imagePreview.body()).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
+        var member = login("member");
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(member, "GET", download, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(member, "GET", preview, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("unreadNotifications").asInt()).isZero();
+        String subPath = "/api/v1/projects/" + project + "/subsystems/" + subsystem;
+        var grant = request(admin, "PUT", subPath,
+                JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
+                        "memberIds", java.util.List.of(adminId, memberId))), "application/json", csrf(admin));
+        assertThat(grant.statusCode()).withFailMessage(grant.body()).isEqualTo(200);
+        assertThat(request(member, "GET", path, null, null, null).statusCode()).isEqualTo(200);
+        assertThat(request(member, "GET", download, null, null, null).statusCode()).isEqualTo(200);
+        assertThat(request(member, "GET", preview, null, null, null).statusCode()).isEqualTo(200);
+        var mention = request(admin, "POST", path + "/comments",
+                JSON.writeValueAsString(Map.of("versionId", publishedVersion, "body", "请确认设计附件",
+                        "requestKey", UUID.randomUUID().toString(), "mentionUserIds", java.util.List.of(memberId))),
+                "application/json", csrf(admin));
+        assertThat(mention.statusCode()).withFailMessage(mention.body()).isEqualTo(201);
+        assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("openTodos").asInt()).isEqualTo(1);
+        var revoke = request(admin, "PUT", subPath,
+                JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
+                        "memberIds", java.util.List.of(adminId))), "application/json", csrf(admin));
+        assertThat(revoke.statusCode()).isEqualTo(200);
+        assertThat(request(member, "GET", download, null, null, null).statusCode()).isEqualTo(404);
+        assertThat(request(member, "GET", preview, null, null, null).statusCode()).isEqualTo(404);
+        var regrant = request(admin, "PUT", subPath,
+                JSON.writeValueAsString(Map.of("name", "私有设计区", "ownerId", adminId, "restricted", true,
+                        "memberIds", java.util.List.of(adminId, memberId))), "application/json", csrf(admin));
+        assertThat(regrant.statusCode()).isEqualTo(200);
+        assertThat(data(request(member, "GET", "/api/v1/inbox/counts", null, null, null))
+                .get("openTodos").asInt()).isZero();
+        assertThat(data(request(member, "GET", "/api/v1/inbox/todos?status=CANCELLED", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: 研发接口
+                  version: 1.0.0
+                paths:
+                  /ping:
+                    get:
+                      responses:
+                        '200':
+                          description: ok
+                """;
+        var apiDraft = request(admin, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "API", "title", "健康接口", "openApiSource", yaml)),
+                "application/json", csrf(admin));
+        assertThat(apiDraft.statusCode()).withFailMessage(apiDraft.body()).isEqualTo(201);
+        String apiDoc = data(apiDraft).get("document").get("id").asText();
+        var apiVersion = request(admin, "POST", base + "/" + apiDoc + "/publish",
+                JSON.writeValueAsString(Map.of("revision", 0, "versionLabel", "v1", "changeSummary", "导入契约")),
+                "application/json", csrf(admin));
+        assertThat(apiVersion.statusCode()).withFailMessage(apiVersion.body()).isEqualTo(200);
+        String versionId = data(apiVersion).get("id").asText();
+        var exported = request(member, "GET", base + "/" + apiDoc + "/versions/" + versionId + "/openapi", null, null, null);
+        assertThat(exported.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(exported.body()).get("openapi").asText()).isEqualTo("3.1.0");
+        var invalid = request(admin, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "API", "title", "危险外部引用",
+                        "openApiSource", "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"x\",\"version\":\"1\"},\"paths\":{},\"components\":{\"schemas\":{\"X\":{\"$ref\":\"https://example.org/schema\"}}}}")),
+                "application/json", csrf(admin));
+        assertThat(invalid.statusCode()).withFailMessage(invalid.body()).isEqualTo(400);
     }
 }

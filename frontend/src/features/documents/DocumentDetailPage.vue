@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { useAuthStore } from '../auth/store'
+import { errorMessage } from '../../shared/http'
+import { getProject } from '../projects/api'
+import type { ProjectDetail } from '../projects/api'
+import {
+  documentTypeLabel,
+  fixedVersionUrl,
+  getDocument,
+  getVersion,
+  listVersions,
+  setFollowing,
+} from './api'
+import type { DocumentDetail, Version } from './api'
+import DocumentEditor from './DocumentEditor.vue'
+import DiscussionPanel from './DiscussionPanel.vue'
+import VersionReader from './VersionReader.vue'
+
+const route = useRoute()
+const auth = useAuthStore()
+const projectId = () => String(route.params.id)
+const documentId = () => String(route.params.documentId)
+const fixedVersionId = () => (route.params.versionId ? String(route.params.versionId) : null)
+const detail = ref<DocumentDetail | null>(null)
+const project = ref<ProjectDetail | null>(null)
+const versions = ref<Version[]>([])
+const fixedVersion = ref<Version | null>(null)
+const tab = ref<'published' | 'draft' | 'versions' | 'discussion'>('published')
+const compareId = ref('')
+const selectedLine = ref<number | null>(null)
+const busy = ref(true)
+const acting = ref(false)
+const error = ref('')
+const archived = computed(() => project.value?.project.status === 'ARCHIVED')
+const manager = computed(() => project.value?.roles.includes('MANAGER') || false)
+const shownVersion = computed(() =>
+  fixedVersionId() ? fixedVersion.value : detail.value?.currentVersion || null,
+)
+const compareVersion = computed(
+  () => versions.value.find((version) => version.id === compareId.value) || null,
+)
+let requestId = 0
+async function load() {
+  const current = ++requestId
+  busy.value = true
+  error.value = ''
+  try {
+    const [currentDetail, currentProject, history, selected] = await Promise.all([
+      getDocument(projectId(), documentId()),
+      getProject(projectId()),
+      listVersions(projectId(), documentId()),
+      fixedVersionId() ? getVersion(projectId(), documentId(), fixedVersionId()!) : Promise.resolve(null),
+    ])
+    if (current === requestId) {
+      detail.value = currentDetail
+      project.value = currentProject
+      versions.value = history
+      fixedVersion.value = selected
+      if (!currentDetail.currentVersion && currentDetail.draft && !fixedVersionId()) tab.value = 'draft'
+      else if (fixedVersionId()) tab.value = 'published'
+      if (history.length > 1)
+        compareId.value =
+          history.find((item) => item.id !== (selected?.id || currentDetail.currentVersion?.id))?.id || ''
+    }
+  } catch (cause) {
+    if (current === requestId) {
+      detail.value = null
+      error.value = errorMessage(cause)
+    }
+  } finally {
+    if (current === requestId) busy.value = false
+  }
+}
+async function follow() {
+  if (!detail.value || acting.value) return
+  acting.value = true
+  error.value = ''
+  try {
+    await setFollowing(projectId(), documentId(), !detail.value.following)
+    detail.value = { ...detail.value, following: !detail.value.following }
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    acting.value = false
+  }
+}
+async function copyFixed() {
+  if (!shownVersion.value) return
+  try {
+    await globalThis.navigator.clipboard.writeText(
+      globalThis.location.origin + fixedVersionUrl(projectId(), documentId(), shownVersion.value.id),
+    )
+  } catch {
+    error.value = '复制链接失败，请从地址栏复制固定版本链接'
+  }
+}
+function lineSelected(line: number) {
+  selectedLine.value = line
+  tab.value = 'discussion'
+}
+function published() {
+  tab.value = 'published'
+  load()
+}
+watch(() => [route.params.id, route.params.documentId, route.params.versionId], load, { immediate: true })
+</script>
+
+<template>
+  <section>
+    <RouterLink :to="`/projects/${projectId()}/documents`" class="back-link">← 返回资料中心</RouterLink>
+    <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
+    <div v-else-if="error && !detail" class="state-card">
+      <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
+        >重试</ElButton
+      >
+    </div>
+    <template v-else-if="detail"
+      ><div class="page-heading">
+        <div>
+          <span class="eyebrow"
+            >{{ documentTypeLabel(detail.document.type) }} · {{ project?.project.projectKey }}</span
+          >
+          <h1>{{ fixedVersion ? fixedVersion.title : detail.document.title }}</h1>
+          <p class="muted">{{ detail.document.summary || '暂无摘要' }}</p>
+        </div>
+        <div class="heading-actions">
+          <ElTag :type="shownVersion ? 'success' : 'info'" effect="plain">{{
+            fixedVersion
+              ? `固定版本 ${fixedVersion.versionLabel}`
+              : shownVersion
+                ? `当前正式版 ${shownVersion.versionLabel}`
+                : '未发布草稿'
+          }}</ElTag
+          ><ElButton v-if="shownVersion && !fixedVersionId()" :loading="acting" @click="follow">{{
+            detail.following ? '取消关注' : '关注更新'
+          }}</ElButton
+          ><ElButton v-if="shownVersion" @click="copyFixed">复制固定版本链接</ElButton>
+        </div>
+      </div>
+      <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+      <div v-if="fixedVersion" class="version-note">
+        <RouterLink :to="`/projects/${projectId()}/documents/${documentId()}`"
+          >查看当前正式版与草稿 →</RouterLink
+        >
+      </div>
+      <div class="document-tabs">
+        <ElButton
+          :type="tab === 'published' ? 'primary' : 'default'"
+          :disabled="!shownVersion"
+          @click="tab = 'published'"
+          >正式内容</ElButton
+        ><ElButton
+          v-if="detail.draft && !fixedVersionId()"
+          :type="tab === 'draft' ? 'primary' : 'default'"
+          @click="tab = 'draft'"
+          >编辑草稿{{ detail.document.draftDirty ? ' · 待发布' : '' }}</ElButton
+        ><ElButton :type="tab === 'versions' ? 'primary' : 'default'" @click="tab = 'versions'"
+          >版本历史</ElButton
+        ><ElButton
+          :type="tab === 'discussion' ? 'primary' : 'default'"
+          :disabled="!shownVersion"
+          @click="tab = 'discussion'"
+          >版本讨论</ElButton
+        >
+      </div>
+      <VersionReader
+        v-if="tab === 'published' && shownVersion"
+        :version="shownVersion"
+        :type="detail.document.type"
+        :project-id="projectId()"
+        :document-id="documentId()"
+        @line-selected="lineSelected"
+      />
+      <DocumentEditor
+        v-else-if="tab === 'draft' && detail.draft && !fixedVersionId()"
+        :draft="detail.draft"
+        :type="detail.document.type"
+        :project-id="projectId()"
+        :document-id="documentId()"
+        :next-version-number="detail.document.latestVersionNumber + 1"
+        :draft-dirty="detail.document.draftDirty"
+        :archived="archived"
+        @changed="load"
+        @published="published"
+      />
+      <article v-else-if="tab === 'versions'" class="detail-panel section-panel">
+        <h2>版本历史</h2>
+        <p class="muted">每个正式版本都保留发布时的正文、链接说明和附件。点击版本可获得固定链接。</p>
+        <ElEmpty v-if="!versions.length" description="尚未发布版本" />
+        <div v-else class="version-history">
+          <RouterLink
+            v-for="version in versions"
+            :key="version.id"
+            :to="fixedVersionUrl(projectId(), documentId(), version.id)"
+            class="version-row"
+            ><strong>{{ version.versionLabel }}</strong
+            ><span>{{ version.changeSummary }}</span
+            ><small>{{ new Date(version.publishedAt).toLocaleString('zh-CN') }}</small
+            ><span>查看 →</span></RouterLink
+          >
+        </div>
+        <div v-if="shownVersion && versions.length > 1" class="compare-panel">
+          <h3>比较正文</h3>
+          <ElSelect v-model="compareId" placeholder="选择另一版本"
+            ><ElOption
+              v-for="version in versions.filter((item) => item.id !== shownVersion?.id)"
+              :key="version.id"
+              :value="version.id"
+              :label="version.versionLabel"
+          /></ElSelect>
+          <div v-if="compareVersion" class="compare-grid">
+            <div>
+              <strong>{{ compareVersion.versionLabel }}</strong>
+              <pre>{{ compareVersion.body }}</pre>
+            </div>
+            <div>
+              <strong>{{ shownVersion.versionLabel }}</strong>
+              <pre>{{ shownVersion.body }}</pre>
+            </div>
+          </div>
+        </div>
+      </article>
+      <DiscussionPanel
+        v-else-if="tab === 'discussion' && shownVersion"
+        :key="shownVersion.id"
+        :project-id="projectId()"
+        :document-id="documentId()"
+        :version-id="shownVersion.id"
+        :user-id="auth.user?.id || ''"
+        :manager="manager"
+        :archived="archived"
+        :selected-line="selectedLine"
+      />
+    </template>
+  </section>
+</template>

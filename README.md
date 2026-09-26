@@ -50,7 +50,7 @@ npm run dev
 
 前后端单仓：Vue 3 + TypeScript + Vite + Element Plus；Java 21 + Spring Boot 4.1 + MyBatis-Plus；PostgreSQL / MySQL 双数据库与 Flyway 迁移；Spring Security + JDBC Session。
 
-第一阶段的账号、项目与权限功能已在本地实现：管理员创建/停用账号及重置密码，成员自行改密；项目经理编辑、归档和恢复项目，维护成员角色、子系统及受限授权。页面读取后端真实数据。资料、工作项、通知与排期仍属后续阶段；本次代码尚未部署到开发或生产服务器。
+第一阶段的账号、项目与权限功能已在本地实现。第二阶段的资料草稿、正式版本、原型/UI 链接与图片/PDF 附件、Markdown 与 OpenAPI 接口资料、版本讨论、@、站内通知和个人待办也已在本地实现。页面读取后端真实数据。需求/任务/缺陷、排期和看板仍属后续阶段；第二阶段代码尚未部署到开发或生产服务器。
 
 ## 验证
 
@@ -67,6 +67,7 @@ npm run verify:web
 - [产品需求与目标架构](docs/product-requirements.md)
 - [工程架构与模块边界](docs/architecture.md)
 - [基础 API 契约](docs/api.md)
+- [资料发布与研发协作 API](docs/document-collaboration.md)
 - [数据库与权限](docs/database.md)
 - [启动页面与服务](docs/running.md)
 - [开发与验证](docs/development.md)

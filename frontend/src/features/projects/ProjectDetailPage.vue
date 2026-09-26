@@ -323,6 +323,9 @@ watch(() => route.params.id, load, { immediate: true })
           <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
             >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
           ><ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+          <RouterLink :to="`/projects/${projectId()}/documents`"
+            ><ElButton type="primary">进入资料中心</ElButton></RouterLink
+          >
           <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton
           ><ElButton
             v-if="isManager"

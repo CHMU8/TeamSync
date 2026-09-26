@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Update;
 import java.time.Instant;
 import java.util.List;
 
@@ -32,6 +33,8 @@ public interface UserAccountMapper extends BaseMapper<UserAccount> {
     long countSoleManagedProjects(@Param("userId") String userId);
     @Select("SELECT COUNT(*) FROM ts_project WHERE owner_id=#{userId}")
     long countOwnedProjects(@Param("userId") String userId);
+    @Update("UPDATE ts_todo SET status='CANCELLED' WHERE user_id=#{userId} AND status='OPEN'")
+    int cancelUserTodos(@Param("userId") String userId);
     @Select("SELECT * FROM ts_user ORDER BY created_at DESC, id ASC LIMIT #{limit} OFFSET #{offset}")
     List<UserAccount> list(@Param("limit") int limit, @Param("offset") int offset);
     @Select("""

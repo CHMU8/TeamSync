@@ -1,13 +1,32 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElAvatar, ElButton } from 'element-plus'
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
+import { getInboxCounts } from '../features/inbox/api'
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const error = ref('')
 const busy = ref(false)
+const openTodos = ref(0)
+let timer: ReturnType<typeof globalThis.setInterval> | undefined
+async function refreshCounts() {
+  try {
+    openTodos.value = (await getInboxCounts()).openTodos
+  } catch {
+    openTodos.value = 0
+  }
+}
+onMounted(() => {
+  refreshCounts()
+  timer = globalThis.setInterval(refreshCounts, 30_000)
+})
+onUnmounted(() => {
+  if (timer !== undefined) globalThis.clearInterval(timer)
+})
+watch(() => route.fullPath, refreshCounts)
 async function logout() {
   busy.value = true
   try {
@@ -30,6 +49,10 @@ async function logout() {
       <p class="sidebar-label">协作空间</p>
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><span aria-hidden="true">◫</span> 项目空间</RouterLink>
+        <RouterLink to="/inbox" class="nav-item"
+          ><span aria-hidden="true">◌</span> 我的待办
+          <strong v-if="openTodos" class="nav-count">{{ openTodos }}</strong></RouterLink
+        >
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
           ><span aria-hidden="true">♧</span> 成员账号</RouterLink
         >

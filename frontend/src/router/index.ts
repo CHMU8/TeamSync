@@ -30,6 +30,30 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '项目概览' },
           },
           {
+            path: 'projects/:id/documents',
+            name: 'project-documents',
+            component: () => import('../features/documents/DocumentsPage.vue'),
+            meta: { title: '资料中心' },
+          },
+          {
+            path: 'projects/:id/documents/:documentId',
+            name: 'document-detail',
+            component: () => import('../features/documents/DocumentDetailPage.vue'),
+            meta: { title: '资料详情' },
+          },
+          {
+            path: 'projects/:id/documents/:documentId/versions/:versionId',
+            name: 'document-version',
+            component: () => import('../features/documents/DocumentDetailPage.vue'),
+            meta: { title: '固定版本' },
+          },
+          {
+            path: 'inbox',
+            name: 'inbox',
+            component: () => import('../features/inbox/InboxPage.vue'),
+            meta: { title: '通知与待办' },
+          },
+          {
             path: 'users',
             name: 'users',
             component: () => import('../features/accounts/UsersPage.vue'),

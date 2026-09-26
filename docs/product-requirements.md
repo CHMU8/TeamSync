@@ -305,12 +305,12 @@ flowchart LR
 - 上下文导出：按用户选择导出任务、固定版本资料、讨论与附件清单；授权过滤后再生成，记录导出时间和截断情况。
 - 图片、PDF、录屏不应被伪装成已解析文字。提供附件信息和人工说明；是否能理解由调用方能力决定。
 
-建议接口示例（仅为契约草案，尚未实现）：
+下面保留前期接口构想。资料详情、固定版本正文和评论接口已在第二阶段本地实现，实际参数见 [资料协作 API](./document-collaboration.md)；工作项上下文仍未实现。
 
 ```text
 GET  /api/v1/projects/{projectId}/documents/{documentId}
 GET  /api/v1/projects/{projectId}/documents/{documentId}/versions/{versionId}/content
-GET  /api/v1/projects/{projectId}/documents/{documentId}/comments?cursor=...
+GET  /api/v1/projects/{projectId}/documents/{documentId}/comments?versionId=...&page=1&size=50
 POST /api/v1/projects/{projectId}/documents/{documentId}/comments
 GET  /api/v1/projects/{projectId}/work-items/{workItemId}/context
 ```

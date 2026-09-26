@@ -109,6 +109,7 @@ public class IdentityService implements UserDetailsService {
         account.setEnabled(enabled);
         account.setCredentialRevision(account.getCredentialRevision() + 1);
         accounts.updateById(account);
+        if (!enabled) accounts.cancelUserTodos(targetId);
         audit(actorId, targetId, enabled ? "ACCOUNT_ENABLED" : "ACCOUNT_DISABLED");
         return ManagedAccount.from(account);
     }

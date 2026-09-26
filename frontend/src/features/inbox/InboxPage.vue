@@ -1,0 +1,196 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
+import { errorMessage } from '../../shared/http'
+import { fixedVersionUrl } from '../documents/api'
+import { completeTodo, getInboxCounts, listNotifications, listTodos, markNotificationRead } from './api'
+import type { InboxCounts, Notification, Todo } from './api'
+
+const tab = ref<'notifications' | 'todos'>('todos')
+const todoStatus = ref<'OPEN' | 'DONE' | 'CANCELLED'>('OPEN')
+const notificationPage = ref(1)
+const todoPage = ref(1)
+const notifications = ref<Notification[]>([])
+const todos = ref<Todo[]>([])
+const notificationTotal = ref(0)
+const todoTotal = ref(0)
+const counts = ref<InboxCounts>({ unreadNotifications: 0, openTodos: 0 })
+const busy = ref(true)
+const error = ref('')
+const acting = ref('')
+const eventLabel = (value: string) =>
+  (({ PUBLISHED: '资料更新', MENTION: '有人 @ 我', REPLY: '讨论回复' }) as Record<string, string>)[value] ||
+  value
+const todoLabel = (value: string) =>
+  (({ VERSION_CONFIRM: '确认资料版本', MENTION: '处理 @ 提及' }) as Record<string, string>)[value] || value
+const target = (item: Notification | Todo) => fixedVersionUrl(item.projectId, item.documentId, item.versionId)
+let requestId = 0
+let timer: ReturnType<typeof globalThis.setInterval> | undefined
+async function refresh(silent = false) {
+  const current = ++requestId
+  if (!silent) busy.value = true
+  error.value = ''
+  try {
+    const [summary, notices, work] = await Promise.all([
+      getInboxCounts(),
+      listNotifications(notificationPage.value),
+      listTodos(todoStatus.value, todoPage.value),
+    ])
+    if (current === requestId) {
+      counts.value = summary
+      notifications.value = notices.items
+      notificationTotal.value = notices.total
+      todos.value = work.items
+      todoTotal.value = work.total
+    }
+  } catch (cause) {
+    if (current === requestId) error.value = errorMessage(cause)
+  } finally {
+    if (current === requestId && !silent) busy.value = false
+  }
+}
+function load() {
+  return refresh(false)
+}
+async function read(id: string) {
+  acting.value = id
+  try {
+    await markNotificationRead(id)
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    acting.value = ''
+  }
+}
+async function done(id: string) {
+  acting.value = id
+  try {
+    await completeTodo(id)
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    acting.value = ''
+  }
+}
+watch(todoStatus, () => {
+  todoPage.value = 1
+  load()
+})
+onMounted(() => {
+  load()
+  timer = globalThis.setInterval(() => refresh(true), 30_000)
+})
+onUnmounted(() => {
+  if (timer !== undefined) globalThis.clearInterval(timer)
+})
+</script>
+<template>
+  <section>
+    <div class="page-heading">
+      <div>
+        <span class="eyebrow">MY WORK</span>
+        <h1>通知与待办</h1>
+        <p class="muted">已读通知和完成待办分别处理，资料访问权变化会立即反映在列表中。</p>
+      </div>
+    </div>
+    <div class="inbox-tabs">
+      <ElButton :type="tab === 'todos' ? 'primary' : 'default'" @click="tab = 'todos'"
+        >个人待办 · {{ counts.openTodos }}</ElButton
+      ><ElButton :type="tab === 'notifications' ? 'primary' : 'default'" @click="tab = 'notifications'"
+        >站内通知 · {{ counts.unreadNotifications }}</ElButton
+      >
+    </div>
+    <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+    <ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
+    <template v-else-if="tab === 'todos'"
+      ><div class="list-filter">
+        <ElButton :type="todoStatus === 'OPEN' ? 'primary' : 'default'" text @click="todoStatus = 'OPEN'"
+          >待处理</ElButton
+        ><ElButton :type="todoStatus === 'DONE' ? 'primary' : 'default'" text @click="todoStatus = 'DONE'"
+          >已完成</ElButton
+        ><ElButton
+          :type="todoStatus === 'CANCELLED' ? 'primary' : 'default'"
+          text
+          @click="todoStatus = 'CANCELLED'"
+          >已取消</ElButton
+        >
+      </div>
+      <div v-if="!todos.length" class="state-card empty-card">
+        <ElEmpty
+          :description="
+            todoStatus === 'OPEN'
+              ? '暂无待处理事项'
+              : todoStatus === 'DONE'
+                ? '暂无已完成事项'
+                : '暂无已取消事项'
+          "
+        />
+      </div>
+      <div v-else class="inbox-list">
+        <article v-for="item in todos" :key="item.id" class="detail-panel inbox-item">
+          <div>
+            <ElTag type="warning" effect="plain">{{ todoLabel(item.kind) }}</ElTag
+            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+          </div>
+          <h2>{{ item.documentTitle }}</h2>
+          <p class="muted">{{ item.projectKey }} · {{ item.versionLabel }}</p>
+          <div class="inbox-actions">
+            <RouterLink :to="target(item)"><ElButton>查看资料</ElButton></RouterLink
+            ><ElButton
+              v-if="item.status === 'OPEN'"
+              type="primary"
+              :loading="acting === item.id"
+              @click="done(item.id)"
+              >标记已处理</ElButton
+            >
+          </div>
+        </article>
+      </div>
+      <ElPagination
+        v-if="todoTotal > 20"
+        v-model:current-page="todoPage"
+        :page-size="20"
+        :total="todoTotal"
+        layout="prev, pager, next"
+        class="pagination"
+        @current-change="load"
+      />
+    </template>
+    <template v-else
+      ><div v-if="!notifications.length" class="state-card empty-card">
+        <ElEmpty description="暂无通知" />
+      </div>
+      <div v-else class="inbox-list">
+        <article v-for="item in notifications" :key="item.id" class="detail-panel inbox-item">
+          <div>
+            <ElTag :type="item.readAt ? 'info' : 'success'" effect="plain">{{
+              eventLabel(item.eventType)
+            }}</ElTag
+            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+          </div>
+          <h2>{{ item.documentTitle }}</h2>
+          <p class="muted">
+            {{ item.projectKey }} · {{ item.versionLabel }}{{ item.readAt ? ' · 已读' : ' · 未读' }}
+          </p>
+          <div class="inbox-actions">
+            <RouterLink :to="target(item)"><ElButton>查看资料</ElButton></RouterLink
+            ><ElButton v-if="!item.readAt" type="primary" :loading="acting === item.id" @click="read(item.id)"
+              >标记已读</ElButton
+            >
+          </div>
+        </article>
+      </div>
+      <ElPagination
+        v-if="notificationTotal > 20"
+        v-model:current-page="notificationPage"
+        :page-size="20"
+        :total="notificationTotal"
+        layout="prev, pager, next"
+        class="pagination"
+        @current-change="load"
+      />
+    </template>
+  </section>
+</template>

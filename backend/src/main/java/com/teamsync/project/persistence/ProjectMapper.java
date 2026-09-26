@@ -37,6 +37,8 @@ public interface ProjectMapper {
         WHERE id=#{projectId} AND revision=#{revision} AND status<>'ARCHIVED'
         """)
     int archiveProject(@Param("projectId") String projectId, @Param("revision") long revision);
+    @Update("UPDATE ts_todo SET status='CANCELLED' WHERE project_id=#{projectId} AND status='OPEN'")
+    int cancelProjectTodos(@Param("projectId") String projectId);
     @Update("""
         UPDATE ts_project SET status=COALESCE(status_before_archive, 'PLANNING'),
           status_before_archive=NULL, revision=revision+1
@@ -75,6 +77,14 @@ public interface ProjectMapper {
     int clearSubsystemOwner(@Param("projectId") String projectId, @Param("userId") String userId);
     @Delete("DELETE FROM ts_project_member WHERE project_id=#{projectId} AND user_id=#{userId}")
     int removeMember(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Update("UPDATE ts_todo SET status='CANCELLED' WHERE project_id=#{projectId} AND user_id=#{userId} AND status='OPEN'")
+    int cancelMemberTodos(@Param("projectId") String projectId, @Param("userId") String userId);
+    @Update("""
+        UPDATE ts_todo SET status='CANCELLED' WHERE project_id=#{projectId} AND user_id=#{userId} AND status='OPEN'
+          AND document_id IN (SELECT id FROM ts_document WHERE project_id=#{projectId} AND subsystem_id=#{subsystemId})
+        """)
+    int cancelSubsystemTodos(@Param("projectId") String projectId, @Param("subsystemId") String subsystemId,
+            @Param("userId") String userId);
     @Select("""
         SELECT s.id,s.project_id,s.name,s.description,s.owner_id,s.restricted FROM ts_subsystem s JOIN ts_project_member m ON m.project_id=s.project_id
         LEFT JOIN ts_subsystem_member g ON g.project_id=s.project_id AND g.subsystem_id=s.id AND g.user_id=m.user_id

@@ -20,11 +20,15 @@
 
 V2 会新建 `teamsync.ts_account_audit`。迁移后需确认运行账号可向该表 INSERT；若既有默认权限没有覆盖新表，先由所有者按最小权限补充授权，再启动新版应用。
 
+V3 新建资料、版本、附件、关注、评论、通知与待办表。迁移后同样核对运行账号对新表的业务读写权限；版本表只需读取与插入，不能允许应用覆盖已发布版本。真实附件文件存放在 `TEAMSYNC_FILE_DIR` 指定的私有持久目录，数据库仅保存元数据和随机存储键。数据库备份必须与附件目录备份成套恢复。
+
 ## MySQL
 
 运行和迁移连接使用同一个 database，字符集使用 utf8mb4。迁移账号可管理该 database 内的表结构；运行账号按业务表授权。不要给运行账号整个 database 的写权限，否则它也能改写 Flyway 历史表。
 
 V1 的运行表白名单：ts_bootstrap_lock、ts_user、ts_project、ts_project_member、ts_project_role、ts_subsystem、ts_subsystem_member、ts_audit_event、TS_SESSION、TS_SESSION_ATTRIBUTES。V2 新增 `ts_account_audit`，部署迁移后需为运行账号补充该表的 INSERT 权限；已有表新增列不改变表级授权。新业务表随新迁移版本补充授权；不向运行账号授予 flyway_schema_history 的写权限。
+
+V3 新增 `ts_document`、`ts_document_version`、`ts_document_attachment`、`ts_document_follow`、`ts_document_comment`、`ts_notification`、`ts_todo`。运行账号对版本表使用 SELECT/INSERT；对资料、附件、关注、评论、通知和待办表按接口实际读写补充 SELECT/INSERT/UPDATE/DELETE，避免给整个 database 授权。为这些表核对授权后，再启动带 V3 代码的服务。
 
 MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Spring Session 表名必须与脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 一致。
 
@@ -40,6 +44,6 @@ MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与�
 
 ## 本地验证
 
-`FoundationIT` 只接受 localhost/127.0.0.1 上名字以 teamsync_test_ 开头的数据库。它测试真实迁移、登录会话、账号与项目成员管理、归档和受限子系统访问变化。临时库初始化使用其独立所有者账号，因此这组测试验证应用业务隔离，不替代部署时对实际运行账号数据库权限的验证。
+`FoundationIT` 只接受 localhost/127.0.0.1 上名字以 teamsync_test_ 开头的数据库。它测试真实迁移、登录会话、账号与项目成员管理、归档、资料发布/评论通知，以及受限子系统访问变化。临时库初始化使用其独立所有者账号，因此这组测试验证应用业务隔离，不替代部署时对实际运行账号数据库权限的验证。
 
 MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游标注的最高验证版本 9.4。保留该提示，在 CI 中以 MySQL 8.4 再验证；不把本次通过解释为对全部 MySQL 版本的保证。
