@@ -1,6 +1,8 @@
 import { get, post, put, upload } from '../../shared/http'
 import type { Page } from '../projects/api'
 import type { AccountOption } from '../accounts/api'
+import { prepareWorkUpload } from './pending'
+import type { PendingWorkFile } from './pending'
 
 export type WorkType = 'REQUIREMENT' | 'TASK' | 'BUG'
 export interface WorkSummary {
@@ -224,8 +226,35 @@ export const eligibleWorkMembers = (projectId: string, subsystemId: string | nul
   )
 export const getWork = (projectId: string, itemId: string) => get<WorkDetail>(path(projectId, itemId))
 export const createWork = (projectId: string, input: WorkInput) => post<WorkDetail>(base(projectId), input)
+function workUploadForm(prepared: ReturnType<typeof prepareWorkUpload>) {
+  const form = new FormData()
+  form.append(
+    'payload',
+    new Blob([JSON.stringify({ item: prepared.item, files: prepared.files })], { type: 'application/json' }),
+    'payload.json',
+  )
+  for (const file of prepared.uploads) form.append('files', file, file.name)
+  return form
+}
+export function createWorkWithAttachments(projectId: string, input: WorkInput, files: PendingWorkFile[]) {
+  const prepared = prepareWorkUpload(input, files)
+  return prepared.uploads.length
+    ? upload<WorkDetail>(`${base(projectId)}/with-attachments`, workUploadForm(prepared))
+    : createWork(projectId, prepared.item)
+}
 export const updateWork = (projectId: string, itemId: string, input: WorkInput) =>
   put<WorkDetail>(path(projectId, itemId), input)
+export function updateWorkWithAttachments(
+  projectId: string,
+  itemId: string,
+  input: WorkInput,
+  files: PendingWorkFile[],
+) {
+  const prepared = prepareWorkUpload(input, files)
+  return prepared.uploads.length
+    ? upload<WorkDetail>(`${path(projectId, itemId)}/with-attachments`, workUploadForm(prepared), 'PUT')
+    : updateWork(projectId, itemId, prepared.item)
+}
 export const transitionWork = (projectId: string, itemId: string, input: TransitionInput) =>
   post<WorkDetail>(`${path(projectId, itemId)}/transition`, input)
 export const setWorkBlocked = (

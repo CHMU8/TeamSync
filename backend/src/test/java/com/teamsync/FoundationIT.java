@@ -132,6 +132,24 @@ class FoundationIT {
         builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
+    HttpResponse<String> multipart(HttpClient client, String method, String path, String payload,
+            String fileName, String mimeType, byte[] bytes) throws Exception {
+        String boundary = "teamsync" + UUID.randomUUID().toString().replace("-", "");
+        var body = new ByteArrayOutputStream();
+        body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"payload\"; filename=\"payload.json\"\r\n"
+                + "Content-Type: application/json\r\n\r\n" + payload + "\r\n").getBytes(StandardCharsets.UTF_8));
+        body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"files\"; filename=\""
+                + fileName + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.writeBytes(bytes);
+        body.writeBytes(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        JsonNode token = csrf(client);
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Accept", "application/json")
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .header(token.get("headerName").asText(), token.get("token").asText())
+                .method(method, HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
     JsonNode data(HttpResponse<String> response) { return JSON.readTree(response.body()).get("data"); }
     JsonNode csrf(HttpClient client) throws Exception {
         var response = request(client, "GET", "/api/v1/auth/csrf", null, null, null);
@@ -852,6 +870,79 @@ class FoundationIT {
         assertThat(requirement.statusCode()).isEqualTo(403);
         var outsider = login("member");
         assertThat(request(outsider, "GET", base + "/eligible-members", null, null, null).statusCode()).isEqualTo(404);
+    }
+    @Test void richWorkCreationAndEditingSaveImagesAtomically() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        String reporterId = account("rich" + UUID.randomUUID().toString().substring(0, 8), false);
+        String assigneeId = account("rich" + UUID.randomUUID().toString().substring(0, 8), false);
+        for (String id : java.util.List.of(reporterId, assigneeId)) {
+            var added = request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                    JSON.writeValueAsString(Map.of("userId", id, "roles", java.util.List.of("DEVELOPMENT"))),
+                    "application/json", csrf(manager));
+            assertThat(added.statusCode()).isEqualTo(201);
+        }
+        var reporter = login(accounts.selectById(reporterId).getUsername());
+        var assignee = login(accounts.selectById(assigneeId).getUsername());
+        var image = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", image)).isTrue();
+        String base = "/api/v1/projects/" + project + "/work-items";
+        String firstToken = UUID.randomUUID().toString();
+        String description = "请核对公式 $E=mc^2$ 与截图 ![证据](teamsync-pending:" + firstToken + ")";
+        String createPayload = JSON.writeValueAsString(Map.of(
+                "item", Map.of("type", "TASK", "title", "图文任务", "description", description,
+                        "priority", 2, "ownerId", assigneeId),
+                "files", java.util.List.of(Map.of("id", firstToken, "inline", true))));
+        var created = multipart(reporter, "POST", base + "/with-attachments", createPayload,
+                "pasted.png", "image/png", image.toByteArray());
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201);
+        var first = data(created);
+        String itemId = first.get("item").get("id").asText();
+        String attachmentId = first.get("attachments").get(0).get("id").asText();
+        assertThat(first.get("item").get("ownerId").asText()).isEqualTo(assigneeId);
+        assertThat(first.get("item").get("description").asText())
+                .contains("/attachments/" + attachmentId + "/preview").doesNotContain("teamsync-pending:");
+        assertThat(request(assignee, "GET", base + "/" + itemId + "/attachments/" + attachmentId + "/preview",
+                null, null, null).statusCode()).isEqualTo(200);
+
+        String nextToken = UUID.randomUUID().toString();
+        String updatePayload = JSON.writeValueAsString(Map.of(
+                "item", Map.of("type", "TASK", "title", "图文任务", "description",
+                        "新增截图 ![第二张](teamsync-pending:" + nextToken + ")", "priority", 2,
+                        "ownerId", assigneeId, "revision", first.get("item").get("revision").asLong()),
+                "files", java.util.List.of(Map.of("id", nextToken, "inline", true))));
+        var updated = multipart(assignee, "PUT", base + "/" + itemId + "/with-attachments",
+                updatePayload, "second.png", "image/png", image.toByteArray());
+        assertThat(updated.statusCode()).withFailMessage(updated.body()).isEqualTo(200);
+        assertThat(data(updated).get("attachments").size()).isEqualTo(2);
+        assertThat(data(updated).get("item").get("description").asText()).contains("/preview");
+
+        String logToken = UUID.randomUUID().toString();
+        String filePayload = JSON.writeValueAsString(Map.of(
+                "item", Map.of("type", "TASK", "title", "图文任务",
+                        "description", data(updated).get("item").get("description").asText(),
+                        "priority", 2, "ownerId", assigneeId,
+                        "revision", data(updated).get("item").get("revision").asLong()),
+                "files", java.util.List.of(Map.of("id", logToken, "inline", false))));
+        var withFile = multipart(assignee, "PUT", base + "/" + itemId + "/with-attachments",
+                filePayload, "proof.log", "text/plain", "Expected output recorded".getBytes(StandardCharsets.UTF_8));
+        assertThat(withFile.statusCode()).withFailMessage(withFile.body()).isEqualTo(200);
+        assertThat(data(withFile).get("attachments").size()).isEqualTo(3);
+
+        long before = jdbc.queryForObject("SELECT COUNT(*) FROM ts_work_item WHERE project_id=?", Long.class, project);
+        long storedBefore;
+        try (var paths = Files.list(TEST_FILES)) { storedBefore = paths.count(); }
+        String badToken = UUID.randomUUID().toString();
+        String badPayload = JSON.writeValueAsString(Map.of(
+                "item", Map.of("type", "TASK", "title", "无效图片", "description",
+                        "![错误](teamsync-pending:" + badToken + ")", "priority", 2),
+                "files", java.util.List.of(Map.of("id", badToken, "inline", true))));
+        var rejected = multipart(reporter, "POST", base + "/with-attachments", badPayload,
+                "not-image.log", "text/plain", "not an image".getBytes(StandardCharsets.UTF_8));
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_work_item WHERE project_id=?", Long.class, project))
+                .isEqualTo(before);
+        try (var paths = Files.list(TEST_FILES)) { assertThat(paths.count()).isEqualTo(storedBefore); }
     }
     @Test void workItemsPinDocumentVersionsRejectDependencyCyclesAndProtectEvidence() throws Exception {
         var manager = login("platform");

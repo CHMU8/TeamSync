@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -17,7 +17,7 @@ import type { AccountOption } from '../accounts/api'
 import { getProject, listMembers, listSubsystems, priorityLabel } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import {
-  createWork,
+  createWorkWithAttachments,
   eligibleWorkMembers,
   emptyWorkInput,
   listAllWork,
@@ -27,7 +27,8 @@ import {
   workUrl,
 } from './api'
 import type { WorkInput, WorkSummary, WorkType } from './api'
-import WorkEditor from './WorkEditor.vue'
+import type { PendingWorkFile } from './pending'
+const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -93,12 +94,12 @@ async function openCreate(type: WorkType, parentId: string | null = null) {
   dialog.value = true
   await scopeChanged(null)
 }
-async function create(input: WorkInput) {
+async function create(input: WorkInput, files: PendingWorkFile[]) {
   if (saving.value) return
   saving.value = true
   saveError.value = ''
   try {
-    const created = await createWork(projectId(), input)
+    const created = await createWorkWithAttachments(projectId(), input, files)
     dialog.value = false
     await router.push(workUrl(projectId(), created.item.id))
   } catch (cause) {

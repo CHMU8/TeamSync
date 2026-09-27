@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ElAlert,
@@ -14,6 +14,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import { renderMarkdown } from '../../shared/markdown'
 import { useAuthStore } from '../auth/store'
 import type { AccountOption } from '../accounts/api'
 import { fixedVersionUrl, listDocuments, listVersions } from '../documents/api'
@@ -30,7 +31,7 @@ import {
   listWorkComments,
   setWorkBlocked,
   transitionWork,
-  updateWork,
+  updateWorkWithAttachments,
   uploadWorkEvidence,
   workAttachmentUrl,
   workDispositionLabel,
@@ -41,7 +42,9 @@ import {
   workUrl,
 } from './api'
 import type { TransitionInput, WorkComment, WorkDetail, WorkInput, WorkSummary } from './api'
-import WorkEditor from './WorkEditor.vue'
+import type { PendingWorkFile } from './pending'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
+const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -176,11 +179,11 @@ async function openEdit() {
     error.value = errorMessage(cause)
   }
 }
-async function saveEdit(input: WorkInput) {
+async function saveEdit(input: WorkInput, files: PendingWorkFile[]) {
   saving.value = true
   dialogError.value = ''
   try {
-    await updateWork(projectId(), itemId(), input)
+    await updateWorkWithAttachments(projectId(), itemId(), input, files)
     editDialog.value = false
     await load()
   } catch (cause) {
@@ -349,6 +352,18 @@ async function uploadEvidence(event: Event) {
     input.value = ''
   }
 }
+let inlineUploadQueue: Promise<unknown> = Promise.resolve()
+function uploadInlineImage(file: File): Promise<string> {
+  const operation = inlineUploadQueue.then(async () => {
+    if (!detail.value) throw new Error('工作项尚未加载完成')
+    const attachment = await uploadWorkEvidence(projectId(), itemId(), detail.value.item.revision, file)
+    detail.value = await getWork(projectId(), itemId())
+    if (transitionDialog.value) transitionForm.revision = detail.value.item.revision
+    return workPreviewUrl(projectId(), itemId(), attachment.id)
+  })
+  inlineUploadQueue = operation.catch(() => undefined)
+  return operation
+}
 async function loadComments() {
   try {
     const result = await listWorkComments(projectId(), itemId(), commentPage.value)
@@ -466,7 +481,12 @@ watch(
               }}</ElButton>
             </div>
           </div>
-          <p class="project-description">{{ detail.item.description || '暂无说明' }}</p>
+          <div
+            v-if="detail.item.description"
+            class="markdown-preview rich-content"
+            v-html="renderMarkdown(detail.item.description)"
+          ></div>
+          <p v-else class="muted">暂无说明</p>
           <dl class="project-facts">
             <div>
               <dt>状态 / 负责人</dt>
@@ -500,7 +520,7 @@ watch(
             </div>
             <div v-if="detail.item.blocked">
               <dt>阻塞原因</dt>
-              <dd>{{ detail.item.blockReason }}</dd>
+              <dd class="markdown-preview rich-content" v-html="renderMarkdown(detail.item.blockReason)"></dd>
             </div>
             <div v-if="detail.parent">
               <dt>所属需求或任务</dt>
@@ -529,7 +549,12 @@ watch(
           class="detail-panel section-panel"
         >
           <h2>验收标准</h2>
-          <p class="project-description">{{ detail.item.acceptanceCriteria || '暂无单独验收标准' }}</p>
+          <div
+            v-if="detail.item.acceptanceCriteria"
+            class="markdown-preview rich-content"
+            v-html="renderMarkdown(detail.item.acceptanceCriteria)"
+          ></div>
+          <p v-else class="muted">暂无单独验收标准</p>
         </article>
         <article v-if="detail.item.type === 'BUG'" class="detail-panel section-panel">
           <h2>BUG 复现与回归</h2>
@@ -544,15 +569,24 @@ watch(
             </div>
             <div>
               <dt>复现步骤</dt>
-              <dd class="pre-wrap">{{ detail.item.stepsToReproduce }}</dd>
+              <dd
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.stepsToReproduce || '')"
+              ></dd>
             </div>
             <div>
               <dt>预期结果</dt>
-              <dd class="pre-wrap">{{ detail.item.expectedResult }}</dd>
+              <dd
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.expectedResult || '')"
+              ></dd>
             </div>
             <div>
               <dt>实际结果</dt>
-              <dd class="pre-wrap">{{ detail.item.actualResult }}</dd>
+              <dd
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.actualResult || '')"
+              ></dd>
             </div>
             <div v-if="detail.item.frequency">
               <dt>发生频率</dt>
@@ -560,16 +594,29 @@ watch(
             </div>
             <div v-if="detail.item.fixSummary">
               <dt>修复说明 / 版本</dt>
-              <dd class="pre-wrap">{{ detail.item.fixSummary }} · {{ detail.item.fixVersion }}</dd>
+              <dd>
+                <div
+                  class="markdown-preview rich-content"
+                  v-html="renderMarkdown(detail.item.fixSummary || '')"
+                ></div>
+                <span v-if="detail.item.fixVersion" class="muted">版本：{{ detail.item.fixVersion }}</span>
+              </dd>
             </div>
             <div v-if="detail.item.verificationNote">
               <dt>回归记录</dt>
-              <dd class="pre-wrap">{{ detail.item.verificationNote }}</dd>
+              <dd
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.verificationNote)"
+              ></dd>
             </div>
             <div v-if="detail.item.dispositionReason">
               <dt>不处理类别 / 原因</dt>
-              <dd class="pre-wrap">
-                {{ workDispositionLabel(detail.item.dispositionType) }} · {{ detail.item.dispositionReason }}
+              <dd>
+                <span>{{ workDispositionLabel(detail.item.dispositionType) }}</span>
+                <div
+                  class="markdown-preview rich-content"
+                  v-html="renderMarkdown(detail.item.dispositionReason)"
+                ></div>
               </dd>
             </div>
             <div v-if="detail.item.duplicateOf">
@@ -677,7 +724,7 @@ watch(
               <strong>{{ comment.authorName }}</strong
               ><span>{{ new Date(comment.createdAt).toLocaleString('zh-CN') }}</span>
             </div>
-            <p>{{ comment.body }}</p>
+            <div class="markdown-preview rich-content" v-html="renderMarkdown(comment.body)"></div>
             <ElButton v-if="!archived()" text type="primary" @click="reply(comment)">回复</ElButton>
           </div>
         </div>
@@ -693,12 +740,13 @@ watch(
         <div v-if="!archived()" class="comment-compose">
           <h3>{{ replyTo ? `回复 ${replyTo.authorName}` : '添加反馈' }}</h3>
           <ElButton v-if="replyTo" text @click="replyTo = null">取消回复</ElButton
-          ><ElInput
+          ><RichTextEditor
             v-model="commentForm.body"
-            type="textarea"
-            :rows="4"
-            maxlength="10000"
+            label="添加反馈"
+            compact
             placeholder="反馈复现、实现或回归结果"
+            :disabled="saving"
+            :image-upload="uploadInlineImage"
           />
           <div class="comment-compose-actions">
             <ElSelect
@@ -725,8 +773,13 @@ watch(
             ><span v-if="entry.toStatus && entry.fromStatus !== entry.toStatus"
               >{{ entry.fromStatus ? workStatusLabel(entry.fromStatus) : '创建' }} →
               {{ workStatusLabel(entry.toStatus) }}</span
-            ><span v-if="entry.note">{{ entry.note }}</span
-            ><small>{{ new Date(entry.createdAt).toLocaleString('zh-CN') }}</small>
+            >
+            <div
+              v-if="entry.note"
+              class="markdown-preview rich-content"
+              v-html="renderMarkdown(entry.note)"
+            ></div>
+            <small>{{ new Date(entry.createdAt).toLocaleString('zh-CN') }}</small>
           </div>
         </div>
       </article>
@@ -768,20 +821,32 @@ watch(
         class="form-alert"
       />
       <p class="muted">状态流转会记录操作者和原因；回退、重开与取消须说明原因。</p>
-      <ElInput
+      <RichTextEditor
         v-model="transitionForm.note"
-        type="textarea"
-        :rows="2"
+        label="流转说明"
+        compact
         placeholder="流转说明或退回原因"
+        :disabled="saving"
+        :image-upload="uploadInlineImage"
       /><template v-if="detail?.item.type === 'BUG' && transitionForm.toStatus === 'VERIFYING'"
         ><p>修复说明</p>
-        <ElInput v-model="transitionForm.fixSummary" type="textarea" :rows="3" />
+        <RichTextEditor
+          v-model="transitionForm.fixSummary"
+          label="修复说明"
+          compact
+          :disabled="saving"
+          :image-upload="uploadInlineImage" />
         <p>修复版本</p>
         <ElInput v-model="transitionForm.fixVersion" placeholder="可验证的构建或版本" /></template
       ><template
         v-if="detail?.item.type === 'BUG' && ['CLOSED', 'REOPENED'].includes(transitionForm.toStatus)"
         ><p>测试回归记录</p>
-        <ElInput v-model="transitionForm.verificationNote" type="textarea" :rows="3" /></template
+        <RichTextEditor
+          v-model="transitionForm.verificationNote"
+          label="测试回归记录"
+          compact
+          :disabled="saving"
+          :image-upload="uploadInlineImage" /></template
       ><template v-if="transitionForm.toStatus === 'WONT_FIX'"
         ><p>不处理类别</p>
         <ElSelect v-model="transitionForm.dispositionType" placeholder="请选择不处理类别"
@@ -790,7 +855,12 @@ watch(
             label="无法复现" /><ElOption value="OTHER" label="其他"
         /></ElSelect>
         <p>不处理原因</p>
-        <ElInput v-model="transitionForm.dispositionReason" type="textarea" :rows="3" />
+        <RichTextEditor
+          v-model="transitionForm.dispositionReason"
+          label="不处理原因"
+          compact
+          :disabled="saving"
+          :image-upload="uploadInlineImage" />
         <template v-if="transitionForm.dispositionType === 'DUPLICATE'"
           ><p>关联原 BUG</p>
           <ElSelect v-model="transitionForm.duplicateOf" filterable placeholder="选择原 BUG"
@@ -815,12 +885,14 @@ watch(
         :closable="false"
         show-icon
         class="form-alert"
-      /><ElInput
+      /><RichTextEditor
         v-if="blockForm.blocked"
         v-model="blockForm.reason"
-        type="textarea"
-        :rows="3"
+        label="阻塞原因"
+        compact
         placeholder="阻塞原因"
+        :disabled="saving"
+        :image-upload="uploadInlineImage"
       /><template #footer
         ><ElButton @click="blockedDialog = false">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveBlocked">保存</ElButton></template

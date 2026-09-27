@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElOption, ElSelect } from 'element-plus'
+import RichTextEditor from '../../shared/RichTextEditor.vue'
 import type { AccountOption } from '../accounts/api'
 import type { Subsystem } from '../projects/api'
 import type { WorkInput, WorkSummary } from './api'
 import { workTypeLabel } from './api'
+import type { PendingWorkFile } from './pending'
 
 const props = defineProps<{
   initial: WorkInput
@@ -14,16 +16,58 @@ const props = defineProps<{
   busy: boolean
   mode: 'create' | 'edit'
 }>()
-const emit = defineEmits<{ submit: [input: WorkInput]; scopeChanged: [subsystemId: string | null] }>()
+const emit = defineEmits<{
+  submit: [input: WorkInput, files: PendingWorkFile[]]
+  scopeChanged: [subsystemId: string | null]
+}>()
 const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
 const dateText = ref(props.initial.targetDate || '')
 const estimateText = ref<string | number>(
   props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
 )
 const error = ref('')
+const pendingFiles = ref<PendingWorkFile[]>([])
+const fileInput = ref<HTMLInputElement | null>(null)
+function clearPending() {
+  for (const entry of pendingFiles.value) if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
+  pendingFiles.value = []
+}
+function canQueue(file: File): boolean {
+  if (!file.size || file.size > 20 * 1024 * 1024) {
+    error.value = '单个附件必须小于 20 MiB'
+    return false
+  }
+  if (
+    pendingFiles.value.length >= 8 ||
+    pendingFiles.value.reduce((size, entry) => size + entry.file.size, file.size) > 20 * 1024 * 1024
+  ) {
+    error.value = '一次最多选择 8 个文件，合计不能超过 20 MiB'
+    return false
+  }
+  return true
+}
+async function queueImage(file: File): Promise<string> {
+  if (!canQueue(file)) throw new Error(error.value)
+  const url = URL.createObjectURL(file)
+  pendingFiles.value.push({ id: globalThis.crypto.randomUUID(), file, inline: true, previewUrl: url })
+  return url
+}
+function queueAttachments(event: Event) {
+  const input = event.target as HTMLInputElement
+  for (const file of input.files || []) {
+    if (!canQueue(file)) break
+    pendingFiles.value.push({ id: globalThis.crypto.randomUUID(), file, inline: false, previewUrl: null })
+  }
+  input.value = ''
+}
+function removeAttachment(id: string) {
+  pendingFiles.value = pendingFiles.value.filter((entry) => entry.id !== id)
+}
+onBeforeUnmount(clearPending)
 watch(
   () => props.initial,
   (value) => {
+    clearPending()
     Object.assign(form, { ...value, collaboratorIds: [...value.collaboratorIds] })
     dateText.value = value.targetDate || ''
     estimateText.value = value.estimatedHours == null ? '' : String(value.estimatedHours)
@@ -74,16 +118,20 @@ function submit() {
     error.value = '估算工时不正确'
     return
   }
-  emit('submit', {
-    ...form,
-    subsystemId: form.subsystemId || null,
-    ownerId: form.ownerId || null,
-    reviewerId: form.reviewerId || null,
-    parentId: form.parentId || null,
-    targetDate: dateText.value || null,
-    estimatedHours: hours,
-    collaboratorIds: [...form.collaboratorIds],
-  })
+  emit(
+    'submit',
+    {
+      ...form,
+      subsystemId: form.subsystemId || null,
+      ownerId: form.ownerId || null,
+      reviewerId: form.reviewerId || null,
+      parentId: form.parentId || null,
+      targetDate: dateText.value || null,
+      estimatedHours: hours,
+      collaboratorIds: [...form.collaboratorIds],
+    },
+    [...pendingFiles.value],
+  )
 }
 </script>
 <template>
@@ -109,19 +157,18 @@ function submit() {
       </div>
       <ElFormItem label="标题"><ElInput v-model="form.title" maxlength="200" :disabled="busy" /></ElFormItem
       ><ElFormItem label="描述"
-        ><ElInput
+        ><RichTextEditor
           v-model="form.description"
-          type="textarea"
-          :rows="4"
-          maxlength="20000"
-          :disabled="busy" /></ElFormItem
-      ><ElFormItem v-if="form.type !== 'BUG'" label="验收标准"
-        ><ElInput
-          v-model="form.acceptanceCriteria"
-          type="textarea"
-          :rows="3"
-          maxlength="10000"
+          label="描述"
           :disabled="busy"
+          :image-upload="queueImage" /></ElFormItem
+      ><ElFormItem v-if="form.type !== 'BUG'" label="验收标准"
+        ><RichTextEditor
+          v-model="form.acceptanceCriteria"
+          label="验收标准"
+          compact
+          :disabled="busy"
+          :image-upload="queueImage"
       /></ElFormItem>
       <div class="work-form-grid">
         <ElFormItem label="子系统"
@@ -218,26 +265,29 @@ function submit() {
             placeholder="未知可填“未知”"
             :disabled="busy" /></ElFormItem
         ><ElFormItem label="复现步骤"
-          ><ElInput
+          ><RichTextEditor
             v-model="form.stepsToReproduce"
-            type="textarea"
-            :rows="3"
-            maxlength="10000"
-            :disabled="busy" /></ElFormItem
-        ><ElFormItem label="预期结果"
-          ><ElInput
+            label="复现步骤"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+        /></ElFormItem>
+        <ElFormItem label="预期结果"
+          ><RichTextEditor
             v-model="form.expectedResult"
-            type="textarea"
-            :rows="2"
-            maxlength="10000"
-            :disabled="busy" /></ElFormItem
-        ><ElFormItem label="实际结果"
-          ><ElInput
+            label="预期结果"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+        /></ElFormItem>
+        <ElFormItem label="实际结果"
+          ><RichTextEditor
             v-model="form.actualResult"
-            type="textarea"
-            :rows="2"
-            maxlength="10000"
-            :disabled="busy" /></ElFormItem
+            label="实际结果"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+        /></ElFormItem>
         ><ElFormItem label="发生频率"
           ><ElInput
             v-model="form.frequency"
@@ -245,6 +295,28 @@ function submit() {
             placeholder="例如：每次、偶发、未知"
             :disabled="busy" /></ElFormItem
       ></template>
+      <div class="rich-attachments">
+        <input
+          ref="fileInput"
+          class="visually-hidden"
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,application/pdf,video/mp4,.txt,.log"
+          @change="queueAttachments"
+        />
+        <ElButton :disabled="busy" @click="fileInput?.click()">添加附件</ElButton>
+        <p class="field-help">可添加图片、PDF、MP4 或 UTF-8 日志；一次最多 8 个文件、合计 20 MiB。</p>
+        <div v-if="pendingFiles.some((entry) => !entry.inline)" class="attachment-list">
+          <div
+            v-for="entry in pendingFiles.filter((item) => !item.inline)"
+            :key="entry.id"
+            class="attachment-link"
+          >
+            <span>{{ entry.file.name }}</span>
+            <ElButton text type="danger" :disabled="busy" @click="removeAttachment(entry.id)">移除</ElButton>
+          </div>
+        </div>
+      </div>
       <ElButton type="primary" native-type="submit" :loading="busy">{{
         mode === 'create' ? '创建工作项' : '保存修改'
       }}</ElButton>

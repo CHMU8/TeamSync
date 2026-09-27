@@ -5,6 +5,7 @@ import com.teamsync.shared.api.PageResult;
 import com.teamsync.shared.security.AccountPrincipal;
 import com.teamsync.workitem.application.WorkService;
 import com.teamsync.workitem.application.WorkAttachmentService;
+import com.teamsync.workitem.application.WorkComposeService;
 import com.teamsync.workitem.application.WorkDiscussionService;
 import com.teamsync.identity.application.IdentityService;
 import jakarta.validation.Valid;
@@ -28,8 +29,10 @@ public class WorkController {
     private final WorkService work;
     private final WorkDiscussionService discussion;
     private final WorkAttachmentService attachments;
-    public WorkController(WorkService work, WorkDiscussionService discussion, WorkAttachmentService attachments) {
-        this.work = work; this.discussion = discussion; this.attachments = attachments;
+    private final WorkComposeService composer;
+    public WorkController(WorkService work, WorkDiscussionService discussion, WorkAttachmentService attachments,
+            WorkComposeService composer) {
+        this.work = work; this.discussion = discussion; this.attachments = attachments; this.composer = composer;
     }
     @GetMapping
     public ApiResponse<PageResult<WorkService.WorkSummary>> list(@AuthenticationPrincipal AccountPrincipal user,
@@ -51,6 +54,15 @@ public class WorkController {
         return ResponseEntity.created(URI.create("/api/v1/projects/" + projectId + "/work-items/" + result.item().id()))
                 .body(ApiResponse.of(result));
     }
+    @PostMapping(value = "/with-attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<WorkService.WorkDetail>> createWithAttachments(
+            @AuthenticationPrincipal AccountPrincipal user, @PathVariable String projectId,
+            @RequestPart("payload") WorkComposeService.Payload payload,
+            @RequestPart("files") List<MultipartFile> files) {
+        var result = composer.create(user.id(), projectId, payload, files);
+        return ResponseEntity.created(URI.create("/api/v1/projects/" + projectId + "/work-items/" + result.item().id()))
+                .body(ApiResponse.of(result));
+    }
     @GetMapping("/{itemId}")
     public ApiResponse<WorkService.WorkDetail> detail(@AuthenticationPrincipal AccountPrincipal user,
             @PathVariable String projectId, @PathVariable String itemId) {
@@ -60,6 +72,13 @@ public class WorkController {
     public ApiResponse<WorkService.WorkDetail> update(@AuthenticationPrincipal AccountPrincipal user,
             @PathVariable String projectId, @PathVariable String itemId, @RequestBody WorkService.WorkInput input) {
         return ApiResponse.of(work.update(user.id(), projectId, itemId, input));
+    }
+    @PutMapping(value = "/{itemId}/with-attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<WorkService.WorkDetail> updateWithAttachments(@AuthenticationPrincipal AccountPrincipal user,
+            @PathVariable String projectId, @PathVariable String itemId,
+            @RequestPart("payload") WorkComposeService.Payload payload,
+            @RequestPart("files") List<MultipartFile> files) {
+        return ApiResponse.of(composer.update(user.id(), projectId, itemId, payload, files));
     }
     @PostMapping("/{itemId}/transition")
     public ApiResponse<WorkService.WorkDetail> transition(@AuthenticationPrincipal AccountPrincipal user,
