@@ -4,6 +4,7 @@ import com.teamsync.identity.persistence.UserAccount;
 import com.teamsync.identity.persistence.UserAccountMapper;
 import com.teamsync.shared.api.BusinessException;
 import com.teamsync.shared.security.AccountPrincipal;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -68,21 +69,20 @@ public class IdentityService implements UserDetailsService {
     @Transactional
     public ManagedAccount create(String actorId, String username, String displayName, String password) {
         requirePlatformAdminForWrite(actorId);
-        String normalized = normalizeUsername(username);
-        if (!normalized.matches("[a-z0-9][a-z0-9._-]{2,63}")) invalid("USERNAME_INVALID", "用户名格式不正确");
-        validateDisplayName(displayName);
-        validatePassword(password);
-        UserAccount account = new UserAccount();
-        account.setId(UUID.randomUUID().toString());
-        account.setUsername(normalized);
-        account.setDisplayName(displayName.trim());
-        account.setPasswordHash(passwords.encode(password));
-        account.setEnabled(true);
-        account.setPlatformAdmin(false);
-        account.setCreatedAt(Instant.now());
-        accounts.insert(account);
+        UserAccount account = newAccount(username, displayName, password);
+        insertNew(account);
         audit(actorId, account.getId(), "ACCOUNT_CREATED");
         return ManagedAccount.from(account);
+    }
+    @Transactional
+    public AccountView register(String username, String displayName, String password) {
+        serializePermissionChange();
+        if (accounts.countEnabledAdmins() == 0)
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "REGISTRATION_UNAVAILABLE", "注册暂不可用，请联系管理员");
+        UserAccount account = newAccount(username, displayName, password);
+        insertNew(account);
+        audit(account.getId(), account.getId(), "ACCOUNT_REGISTERED");
+        return new AccountView(account.getId(), account.getUsername(), account.getDisplayName(), false);
     }
     @Transactional
     public ManagedAccount rename(String actorId, String targetId, String displayName) {
@@ -168,12 +168,37 @@ public class IdentityService implements UserDetailsService {
     private void audit(String actorId, String targetId, String action) {
         accounts.audit(UUID.randomUUID().toString(), actorId, targetId, action, Instant.now());
     }
+    private UserAccount newAccount(String username, String displayName, String password) {
+        String normalized = normalizeUsername(username);
+        if (!normalized.matches("[a-z0-9]{3,64}"))
+            invalid("USERNAME_INVALID", "用户名需为 3 至 64 位字母或数字");
+        validateDisplayName(displayName);
+        validatePassword(password);
+        if (accounts.findByUsername(normalized) != null)
+            throw new BusinessException(HttpStatus.CONFLICT, "USERNAME_TAKEN", "用户名已被使用");
+        UserAccount account = new UserAccount();
+        account.setId(UUID.randomUUID().toString());
+        account.setUsername(normalized);
+        account.setDisplayName(displayName.trim());
+        account.setPasswordHash(passwords.encode(password));
+        account.setEnabled(true);
+        account.setPlatformAdmin(false);
+        account.setCreatedAt(Instant.now());
+        return account;
+    }
+    private void insertNew(UserAccount account) {
+        try {
+            accounts.insert(account);
+        } catch (DuplicateKeyException ex) {
+            throw new BusinessException(HttpStatus.CONFLICT, "USERNAME_TAKEN", "用户名已被使用");
+        }
+    }
     private static void validateDisplayName(String value) {
         if (value == null || value.isBlank() || value.trim().length() > 100) invalid("DISPLAY_NAME_INVALID", "姓名应为 1 至 100 个字符");
     }
     private static void validatePassword(String value) {
-        if (value == null || value.length() < 12 || value.getBytes(StandardCharsets.UTF_8).length > 72)
-            invalid("PASSWORD_INVALID", "密码至少 12 个字符，且不超过 72 字节");
+        if (value == null || value.length() < 6 || value.getBytes(StandardCharsets.UTF_8).length > 72)
+            invalid("PASSWORD_INVALID", "密码至少 6 个字符，且不超过 72 字节");
     }
     private static void invalid(String code, String message) {
         throw new BusinessException(HttpStatus.BAD_REQUEST, code, message);
@@ -181,8 +206,8 @@ public class IdentityService implements UserDetailsService {
     @Transactional
     public void bootstrap(String username, String password, String displayName) {
         String normalized = normalizeUsername(username);
-        if (!normalized.matches("[a-z0-9][a-z0-9._-]{2,63}") || password == null || password.length() < 12 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72 || displayName == null || displayName.isBlank() || displayName.length() > 100) {
-            throw new IllegalArgumentException("Bootstrap requires a valid username, display name, and a password of 12-72 characters");
+        if (!normalized.matches("[a-z0-9]{3,64}") || password == null || password.length() < 6 || password.getBytes(StandardCharsets.UTF_8).length > 72 || displayName == null || displayName.isBlank() || displayName.length() > 100) {
+            throw new IllegalArgumentException("Bootstrap requires a valid username, display name, and a password of 6-72 characters");
         }
         if (accounts.lockBootstrap() == null) throw new IllegalStateException("Database migrations have not initialized the bootstrap lock");
         if (accounts.countAccounts() != 0) return;

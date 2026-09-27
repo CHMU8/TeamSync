@@ -39,8 +39,9 @@ public class SecurityConfiguration {
             @Value("${teamsync.web.enabled:false}") boolean standalone) throws Exception {
         http.authorizeHttpRequests(auth -> {
                 if (standalone) auth.requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**",
-                        "/favicon.ico", "/login", "/projects", "/projects/**", "/boards/projects",
+                        "/favicon.ico", "/login", "/register", "/projects", "/projects/**", "/boards/projects",
                         "/work-items/mine", "/inbox", "/users", "/settings/password").permitAll();
+                auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll();
                 auth.requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/login", "/api/v1/system/info", "/actuator/health", "/actuator/health/**", "/error").permitAll()
                         .anyRequest().authenticated();
             })

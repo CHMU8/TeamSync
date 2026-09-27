@@ -13,6 +13,12 @@ export function createAppRouter(pinia: Pinia) {
         meta: { public: true, title: '登录' },
       },
       {
+        path: '/register',
+        name: 'register',
+        component: () => import('../features/auth/RegisterPage.vue'),
+        meta: { public: true, title: '注册' },
+      },
+      {
         path: '/',
         component: () => import('../layouts/AppShell.vue'),
         children: [

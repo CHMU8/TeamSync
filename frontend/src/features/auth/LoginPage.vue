@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
 import { useAuthStore } from './store'
+import AuthStory from './AuthStory.vue'
 import { errorMessage } from '../../shared/http'
 
 const auth = useAuthStore()
@@ -11,7 +12,13 @@ const router = useRouter()
 const form = reactive({ username: '', password: '' })
 const busy = ref(false)
 const error = ref(route.query.unavailable ? '暂时无法连接服务，请稍后重试' : '')
-const notice = ref(route.query.passwordChanged ? '密码已更新，请使用新密码登录。' : '')
+const notice = ref(
+  route.query.registered
+    ? '注册成功，请登录。加入项目后即可开始协作。'
+    : route.query.passwordChanged
+      ? '密码已更新，请使用新密码登录。'
+      : '',
+)
 async function submit() {
   if (busy.value) return
   if (!form.username.trim() || !form.password) {
@@ -33,23 +40,12 @@ async function submit() {
 
 <template>
   <main class="login-page">
-    <section class="login-story">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">合</span><span>合拍 <small>TeamSync</small></span>
-      </div>
-      <div class="story-body">
-        <span class="eyebrow">让团队更合拍</span>
-        <h1>让信息同步，<br />让协作向前。</h1>
-        <p>把需求、设计、研发与测试连接在同一个项目空间，让每一份交付都有清晰的依据。</p>
-        <div class="role-ribbon"><span>产品</span><span>设计</span><span>研发</span><span>测试</span></div>
-      </div>
-      <span class="story-footer">合拍团队协作平台</span>
-    </section>
+    <AuthStory />
     <section class="login-form-section">
       <div class="login-card">
         <span class="eyebrow">欢迎回来</span>
         <h2>登录你的工作空间</h2>
-        <p class="muted">使用团队分配的账号继续协作。</p>
+        <p class="muted">使用你的账号继续协作。</p>
         <ElAlert
           v-if="notice"
           :title="notice"
@@ -84,7 +80,7 @@ async function submit() {
             >进入工作空间</ElButton
           >
         </ElForm>
-        <p class="login-help">还没有账号？请联系平台管理员。</p>
+        <p class="login-help">还没有账号？<RouterLink to="/register">立即注册</RouterLink></p>
       </div>
     </section>
   </main>

@@ -169,6 +169,16 @@ h2 {
   font-size: 12px;
   margin-top: 26px;
 }
+.login-help a {
+  color: #425fd0;
+  font-weight: 600;
+}
+.register-card .el-form {
+  margin-top: 24px;
+}
+.register-card .el-form-item {
+  margin-bottom: 16px;
+}
 .form-alert {
   margin: 20px 0;
 }

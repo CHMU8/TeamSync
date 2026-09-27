@@ -4,6 +4,7 @@ import com.teamsync.identity.application.IdentityService;
 import com.teamsync.shared.api.ApiResponse;
 import com.teamsync.shared.security.AccountPrincipal;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -24,6 +25,11 @@ public class SessionController {
     public ResponseEntity<ApiResponse<CsrfView>> csrf(CsrfToken token) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.of(new CsrfView(token.getHeaderName(), token.getToken())));
     }
+    @PostMapping("/register")
+    public ResponseEntity<ApiResponse<IdentityService.AccountView>> register(@Valid @RequestBody Registration request) {
+        var account = identities.register(request.username(), request.displayName(), request.password());
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.of(account));
+    }
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<IdentityService.AccountView>> me(@AuthenticationPrincipal AccountPrincipal principal) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.of(identities.view(principal.id())));
@@ -35,5 +41,6 @@ public class SessionController {
         return ResponseEntity.noContent().build();
     }
     public record CsrfView(String headerName, String token) {}
+    public record Registration(@NotBlank String username, @NotBlank String displayName, @NotBlank String password) {}
     public record PasswordChange(@NotBlank String currentPassword, @NotBlank String newPassword) {}
 }

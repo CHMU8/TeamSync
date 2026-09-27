@@ -17,8 +17,8 @@ async function save() {
     error.value = '两次输入的新密码不一致'
     return
   }
-  if (form.newPassword.length < 12 || new globalThis.TextEncoder().encode(form.newPassword).length > 72) {
-    error.value = '新密码至少 12 个字符，且不超过 72 字节'
+  if (form.newPassword.length < 6 || new globalThis.TextEncoder().encode(form.newPassword).length > 72) {
+    error.value = '新密码至少 6 位，且不超过 72 字节'
     return
   }
   busy.value = true

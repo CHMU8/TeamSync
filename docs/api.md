@@ -1,6 +1,6 @@
 # 第一阶段 API 契约
 
-所有接口位于 `/api/v1`。成功读取和普通写入使用 `{ "data": ... }`；登录、退出、改密、重置密码和删除成员成功返回 HTTP 204。失败返回适当的 HTTP 状态，以及 `code`、`message`、`requestId`、`fields`，不暴露数据库异常正文。除登录、CSRF 和系统信息外均需登录；POST、PUT、DELETE 必须携带 CSRF 请求头。
+所有接口位于 `/api/v1`。成功读取和普通写入使用 `{ "data": ... }`；登录、退出、改密、重置密码和删除成员成功返回 HTTP 204。失败返回适当的 HTTP 状态，以及 `code`、`message`、`requestId`、`fields`，不暴露数据库异常正文。除注册、登录、CSRF 和系统信息外均需登录；POST、PUT、DELETE 必须携带 CSRF 请求头。
 
 ## 账号
 
@@ -9,6 +9,7 @@
 | GET  | `/system/info`               | 产品名称与 API 版本，不含服务器或数据库配置                          |
 | GET  | `/auth/csrf`                 | 返回 `headerName`、`token`                                           |
 | POST | `/auth/login`                | URL 编码表单 `username/password`，需 CSRF                            |
+| POST | `/auth/register`             | 访客提交 `username/displayName/password` 自助注册普通账号，需 CSRF   |
 | GET  | `/auth/me`                   | 当前用户 `id/username/displayName/platformAdmin`                     |
 | POST | `/auth/logout`               | 注销当前会话                                                         |
 | POST | `/auth/change-password`      | 本人提供 `currentPassword/newPassword`；成功后所有旧会话失效         |
@@ -19,7 +20,7 @@
 | PUT  | `/users/{id}/platform-admin` | 平台管理员设置 `platformAdmin`，不能撤销自己的权限                   |
 | POST | `/users/{id}/reset-password` | 平台管理员设置 `password`；目标账号旧会话失效                        |
 
-用户名统一转为小写，要求 3—64 位字母、数字、点、下划线或短横线；首位为字母或数字。新密码至少 12 个字符且 UTF-8 不超过 72 字节。账号列表与创建响应不包含密码或哈希；至少保留一个可用的平台管理员。六个短密码开发账号仅由显式开发初始化命令提供，不用于正式账号创建。
+新用户名统一转为小写，只接受 3—64 位字母或数字；已有账号的用户名不作批量改写。新密码至少 6 位，纯数字可以使用，UTF-8 编码不超过 72 字节。注册成功返回 201 和不含密码的账号摘要；用户名重复返回 409。新注册用户无平台管理员权限，也不会自动加入任何项目，需由项目经理或管理员添加到项目。空库尚无可用平台管理员时，自助注册暂不可用，先执行首个管理员初始化。账号列表与创建响应不包含密码或哈希；至少保留一个可用的平台管理员。
 
 ## 项目和成员
 

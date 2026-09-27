@@ -64,8 +64,8 @@ watch(dialog, (value) => {
 })
 async function save() {
   if (saving.value) return
-  if (dialog.value === 'create' && !/^[a-z0-9][a-z0-9._-]{2,63}$/.test(form.username.trim().toLowerCase())) {
-    saveError.value = '用户名需为 3 至 64 位字母、数字、点、下划线或短横线'
+  if (dialog.value === 'create' && !/^[a-z0-9]{3,64}$/.test(form.username.trim().toLowerCase())) {
+    saveError.value = '用户名需为 3 至 64 位字母或数字'
     return
   }
   if (dialog.value !== 'reset' && !form.displayName.trim()) {
@@ -74,9 +74,9 @@ async function save() {
   }
   if (
     dialog.value !== 'rename' &&
-    (form.password.length < 12 || new globalThis.TextEncoder().encode(form.password).length > 72)
+    (form.password.length < 6 || new globalThis.TextEncoder().encode(form.password).length > 72)
   ) {
-    saveError.value = '密码至少 12 个字符，且不超过 72 字节'
+    saveError.value = '密码至少 6 位，且不超过 72 字节'
     return
   }
   saving.value = true
@@ -219,7 +219,7 @@ onMounted(load)
             autocomplete="new-password"
             :disabled="saving"
           />
-          <p class="field-help">至少 12 个字符，最多 72 字节。请通过合适渠道交给本人。</p></ElFormItem
+          <p class="field-help">至少 6 位，可以只用数字。请通过合适渠道交给本人。</p></ElFormItem
         >
       </ElForm>
       <template #footer

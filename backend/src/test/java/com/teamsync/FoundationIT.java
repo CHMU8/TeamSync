@@ -169,6 +169,34 @@ class FoundationIT {
         assertThat(logout.statusCode()).isEqualTo(204);
         assertThat(request(client, "GET", "/api/v1/auth/me", null, null, null).statusCode()).isEqualTo(401);
     }
+    @Test void registrationRequiresCsrfAndCreatesOnlyAnUnassignedMember() throws Exception {
+        String username = "Reg" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        var guest = client();
+        String body = JSON.writeValueAsString(Map.of("username", username, "displayName", "新同事", "password", "123456"));
+        assertThat(request(guest, "POST", "/api/v1/auth/register", body, "application/json", null).statusCode()).isEqualTo(403);
+        var invalidName = request(guest, "POST", "/api/v1/auth/register",
+                JSON.writeValueAsString(Map.of("username", "bad_name", "displayName", "新同事", "password", "123456")),
+                "application/json", csrf(guest));
+        assertThat(invalidName.statusCode()).isEqualTo(400);
+        assertThat(JSON.readTree(invalidName.body()).get("code").asText()).isEqualTo("USERNAME_INVALID");
+        var shortPassword = request(guest, "POST", "/api/v1/auth/register",
+                JSON.writeValueAsString(Map.of("username", username, "displayName", "新同事", "password", "12345")),
+                "application/json", csrf(guest));
+        assertThat(shortPassword.statusCode()).isEqualTo(400);
+        var created = request(guest, "POST", "/api/v1/auth/register", body, "application/json", csrf(guest));
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201);
+        assertThat(data(created).get("username").asText()).isEqualTo(username.toLowerCase());
+        assertThat(data(created).get("platformAdmin").asBoolean()).isFalse();
+        assertThat(created.body()).doesNotContain("password", "$2a$", "$2b$");
+        assertThat(request(guest, "GET", "/api/v1/auth/me", null, null, null).statusCode()).isEqualTo(401);
+        var duplicate = request(guest, "POST", "/api/v1/auth/register", body, "application/json", csrf(guest));
+        assertThat(duplicate.statusCode()).isEqualTo(409);
+        assertThat(JSON.readTree(duplicate.body()).get("code").asText()).isEqualTo("USERNAME_TAKEN");
+        var member = login(username.toLowerCase(), "123456");
+        assertThat(data(request(member, "GET", "/api/v1/projects", null, null, null)).get("total").asInt()).isZero();
+        assertThat(request(member, "GET", "/api/v1/users", null, null, null).statusCode()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_account_audit WHERE action='ACCOUNT_REGISTERED' AND target_id=(SELECT id FROM ts_user WHERE username=?)", Long.class, username.toLowerCase())).isEqualTo(1);
+    }
     @Test void projectCreationCommitsMembershipRoleAndAuditTogether() throws Exception {
         var client = login("platform");
         JsonNode project = createProject(client);
@@ -230,7 +258,7 @@ class FoundationIT {
     @Test void normalStartupDoesNotEnableDevelopmentAccounts() {
         assertThat(context.getBeansOfType(DevelopmentAccounts.class)).isEmpty();
         assertThat(context.containsBean("developmentAccountsRunner")).isFalse();
-        assertThatThrownBy(() -> identities.bootstrap("admin", "123456", "管理员"))
+        assertThatThrownBy(() -> identities.bootstrap("admin", "12345", "管理员"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
     @Test void developmentAccountsInitializeAtomicallyAndPreserveLaterChanges() throws Exception {
