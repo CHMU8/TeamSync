@@ -330,6 +330,7 @@ public class WorkService {
     }
     private static boolean canEdit(String actorId, WorkRow row, List<String> roles) {
         return roles.contains("MANAGER") || actorId.equals(row.ownerId())
+                || (row.type().equals("TASK") && actorId.equals(row.reporterId()))
                 || (row.type().equals("REQUIREMENT") && roles.contains("PRODUCT"))
                 || (row.type().equals("BUG") && actorId.equals(row.reporterId())
                     && Set.of("NEW", "TRIAGE", "REOPENED").contains(row.status()));
@@ -337,7 +338,7 @@ public class WorkService {
     private static boolean canAssign(String actorId, List<String> roles, String type) {
         return roles.contains("MANAGER")
                 || (type.equals("REQUIREMENT") && roles.contains("PRODUCT"))
-                || (type.equals("TASK") && (roles.contains("PRODUCT") || roles.contains("DEVELOPMENT")))
+                || (type.equals("TASK") && !roles.isEmpty())
                 || (type.equals("BUG") && (roles.contains("TEST") || roles.contains("DEVELOPMENT")));
     }
     private List<String> allowedTransitions(String actorId, WorkRow row) {

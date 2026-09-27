@@ -871,6 +871,34 @@ class FoundationIT {
         var outsider = login("member");
         assertThat(request(outsider, "GET", base + "/eligible-members", null, null, null).statusCode()).isEqualTo(404);
     }
+    @Test void everyBusinessRoleCanAssignAndLaterReassignItsOwnReportedTask() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        String base = "/api/v1/projects/" + project + "/work-items";
+        for (String role : java.util.List.of("PRODUCT", "DESIGN", "DEVELOPMENT", "TEST", "MANAGER")) {
+            String reporterId = account("assign" + UUID.randomUUID().toString().substring(0, 8), false);
+            var added = request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                    JSON.writeValueAsString(Map.of("userId", reporterId, "roles", java.util.List.of(role))),
+                    "application/json", csrf(manager));
+            assertThat(added.statusCode()).as(role).isEqualTo(201);
+            var reporter = login(accounts.selectById(reporterId).getUsername());
+            var created = request(reporter, "POST", base,
+                    JSON.writeValueAsString(Map.of("type", "TASK", "title", role + " 指派任务",
+                            "description", "交给项目经理", "priority", 2,
+                            "ownerId", adminId, "reviewerId", adminId)),
+                    "application/json", csrf(reporter));
+            assertThat(created.statusCode()).as(role).withFailMessage(created.body()).isEqualTo(201);
+            String itemId = data(created).get("item").get("id").asText();
+            assertThat(data(created).get("item").get("ownerId").asText()).isEqualTo(adminId);
+            var reassigned = request(reporter, "PUT", base + "/" + itemId,
+                    JSON.writeValueAsString(Map.of("type", "TASK", "title", role + " 指派任务",
+                            "description", "由发起人继续处理", "priority", 2,
+                            "ownerId", reporterId, "reviewerId", adminId, "revision", 0)),
+                    "application/json", csrf(reporter));
+            assertThat(reassigned.statusCode()).as(role).withFailMessage(reassigned.body()).isEqualTo(200);
+            assertThat(data(reassigned).get("item").get("ownerId").asText()).isEqualTo(reporterId);
+        }
+    }
     @Test void richWorkCreationAndEditingSaveImagesAtomically() throws Exception {
         var manager = login("platform");
         String project = createProject(manager).get("id").asText();
