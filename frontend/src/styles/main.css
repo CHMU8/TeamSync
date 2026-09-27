@@ -625,6 +625,16 @@ h2 {
   padding: 0;
   background: none;
 }
+.markdown-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.markdown-preview .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 .markdown-preview a,
 .version-note a {
   color: #425fd0;
@@ -642,6 +652,40 @@ h2 {
   padding: 18px;
   max-height: 500px;
   overflow: auto;
+}
+.rich-content [data-line] {
+  cursor: inherit;
+}
+.project-facts dd.rich-content {
+  display: block;
+  min-width: 0;
+}
+.rich-editor {
+  width: 100%;
+  border: 1px solid #dfe5ef;
+  border-radius: 10px;
+  background: #fff;
+}
+.rich-editor-surface {
+  min-height: 220px;
+}
+.rich-editor-compact .rich-editor-surface {
+  min-height: 140px;
+}
+.rich-editor .milkdown {
+  min-height: inherit;
+}
+.rich-editor > .field-help {
+  margin: 0;
+  padding: 9px 16px 12px;
+  border-top: 1px solid #edf0f5;
+  background: #fafbff;
+}
+.rich-attachments {
+  margin: 6px 0 22px;
+}
+.rich-attachments .field-help {
+  margin: 8px 0 10px;
 }
 .version-note,
 .external-link-box {
