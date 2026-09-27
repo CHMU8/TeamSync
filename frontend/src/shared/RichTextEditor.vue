@@ -26,6 +26,7 @@ let crepe: Crepe | null = null
 let active = true
 let created = false
 let toolbarObserver: MutationObserver | null = null
+let editorContent: HTMLElement | null = null
 const toolbarLabels = [
   '加粗',
   '斜体',
@@ -63,6 +64,21 @@ function labelToolbar() {
       button.setAttribute('aria-label', label)
     }
   })
+}
+function preferPastedImageFile(event: ClipboardEvent) {
+  const clipboard = event.clipboardData
+  if (!clipboard?.getData('text/html')) return
+  const images = Array.from(clipboard.files).filter((file) =>
+    ['image/png', 'image/jpeg', 'image/webp'].includes(file.type),
+  )
+  if (!images.length) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const files = new DataTransfer()
+  for (const file of images) files.items.add(file)
+  editorContent?.dispatchEvent(
+    new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: files }),
+  )
 }
 
 onMounted(async () => {
@@ -123,6 +139,8 @@ onMounted(async () => {
     created = true
     instance.setReadonly(props.disabled)
     const content = host.value?.querySelector<HTMLElement>('.ProseMirror')
+    editorContent = content || null
+    editorContent?.addEventListener('paste', preferPastedImageFile, true)
     content?.setAttribute('aria-label', props.label || props.placeholder)
     content?.setAttribute('aria-multiline', 'true')
     if (instance.getMarkdown() !== props.modelValue)
@@ -149,6 +167,8 @@ watch(
 )
 onBeforeUnmount(() => {
   active = false
+  editorContent?.removeEventListener('paste', preferPastedImageFile, true)
+  editorContent = null
   toolbarObserver?.disconnect()
   if (created) crepe?.destroy()
   crepe = null
