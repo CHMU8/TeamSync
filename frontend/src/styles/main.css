@@ -975,6 +975,36 @@ h2 {
   align-items: center;
   gap: 20px;
 }
+.planning-view-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0 18px;
+}
+.planning-view-bar > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+.planning-view-bar strong {
+  color: #26364e;
+  font-size: 13px;
+}
+.planning-view-bar span {
+  color: #8190a4;
+  font-size: 12px;
+}
+.planning-view-toggle {
+  display: flex;
+  padding: 3px;
+  border: 1px solid #dfe8f1;
+  border-radius: 11px;
+  background: #f3f7fb;
+}
+.planning-view-toggle .el-button {
+  margin: 0 !important;
+  border: 0;
+}
 .planning-entry-form {
   display: grid;
   grid-template-columns: minmax(210px, 2fr) minmax(155px, 1fr) minmax(145px, 1fr) minmax(120px, 1fr) auto;

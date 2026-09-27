@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -28,8 +28,10 @@ import {
   updateScheduleSettings,
 } from './api'
 import type { Allocation, CapacityDay, ScheduleSettings, WeekSchedule } from './api'
+import ScheduleGantt from './ScheduleGantt.vue'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const projectId = () => String(route.params.id)
 function dateString(date: Date) {
@@ -47,13 +49,16 @@ function addDays(value: string, days: number) {
 }
 const weekStart = ref(mondayOf(new Date()))
 const dates = computed(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart.value, index)))
+const ganttDates = computed(() => Array.from({ length: 28 }, (_, index) => addDays(weekStart.value, index)))
 const project = ref<ProjectDetail | null>(null)
 const members = ref<ProjectMember[]>([])
 const schedule = ref<WeekSchedule | null>(null)
+const ganttSchedules = ref<WeekSchedule[]>([])
 const capacity = ref<CapacityDay[]>([])
 const tasks = ref<WorkSummary[]>([])
 const settings = ref<ScheduleSettings | null>(null)
 const tab = ref<'draft' | 'published' | 'capacity'>('published')
+const viewMode = ref<'gantt' | 'list'>('gantt')
 const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
@@ -76,6 +81,9 @@ const settingsForm = reactive({ weekdayHours: 8, weekendHours: 0, revision: 0 })
 const canManage = computed(() => schedule.value?.canManage && project.value?.project.status !== 'ARCHIVED')
 const selectedRows = computed(
   () => (tab.value === 'draft' ? schedule.value?.draft : schedule.value?.published) || [],
+)
+const ganttAllocations = computed(() =>
+  ganttSchedules.value.flatMap((week) => (tab.value === 'draft' ? week.draft : week.published)),
 )
 const activeTasks = computed(() =>
   tasks.value.filter(
@@ -108,14 +116,18 @@ async function load() {
       listMembers(projectId()),
     ])
     const manager = currentSchedule.canManage
-    const [currentCapacity, currentTasks, currentSettings] = await Promise.all([
+    const [currentCapacity, currentTasks, currentSettings, followingWeeks] = await Promise.all([
       manager ? getCapacity(projectId(), weekStart.value) : Promise.resolve([] as CapacityDay[]),
       manager ? listAllWork(projectId()) : Promise.resolve([] as WorkSummary[]),
       auth.user?.platformAdmin ? getScheduleSettings() : Promise.resolve(null),
+      viewMode.value === 'gantt'
+        ? Promise.all([1, 2, 3].map((week) => getSchedule(projectId(), addDays(weekStart.value, week * 7))))
+        : Promise.resolve([] as WeekSchedule[]),
     ])
     if (current !== requestId) return
     project.value = currentProject
     schedule.value = currentSchedule
+    ganttSchedules.value = [currentSchedule, ...followingWeeks]
     members.value = currentMembers
     capacity.value = currentCapacity
     tasks.value = currentTasks
@@ -127,7 +139,21 @@ async function load() {
     if (current === requestId) busy.value = false
   }
 }
-watch([() => route.params.id, weekStart], load, { immediate: true })
+watch([() => route.params.id, weekStart, viewMode], load, { immediate: true })
+async function selectGanttAllocation(row: Allocation) {
+  if (!canManage.value) {
+    await router.push(workUrl(projectId(), row.itemId))
+    return
+  }
+  tab.value = 'draft'
+  allocationForm.itemId = row.itemId
+  allocationForm.userId = row.userId
+  allocationForm.workDate = row.workDate
+  allocationForm.hours = row.hours
+  weekStart.value = mondayOf(new Date(`${row.workDate}T12:00:00`))
+  await nextTick()
+  document.getElementById('schedule-entry')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
 function chooseTask(id: string) {
   allocationForm.itemId = id
   const item = activeTasks.value.find((candidate) => candidate.id === id)
@@ -309,7 +335,21 @@ async function saveSettings() {
         class="form-alert"
       />
       <template v-if="tab !== 'capacity'">
-        <article v-if="tab === 'draft' && canManage" class="detail-panel section-panel">
+        <div class="planning-view-bar">
+          <div>
+            <strong>计划视图</strong>
+            <span>{{ viewMode === 'gantt' ? '当前周起连续四周' : '当前一周的逐日明细' }}</span>
+          </div>
+          <div class="planning-view-toggle" role="group" aria-label="计划视图">
+            <ElButton :type="viewMode === 'gantt' ? 'primary' : 'default'" @click="viewMode = 'gantt'"
+              >甘特图</ElButton
+            >
+            <ElButton :type="viewMode === 'list' ? 'primary' : 'default'" @click="viewMode = 'list'"
+              >明细列表</ElButton
+            >
+          </div>
+        </div>
+        <article v-if="tab === 'draft' && canManage" id="schedule-entry" class="detail-panel section-panel">
           <div class="section-title">
             <div>
               <h2>安排每日投入</h2>
@@ -347,7 +387,16 @@ async function saveSettings() {
             <ElButton type="primary" :loading="saving" @click="saveAllocation">保存草案</ElButton>
           </div>
         </article>
-        <article class="detail-panel section-panel">
+        <ScheduleGantt
+          v-if="viewMode === 'gantt'"
+          :project-id="projectId()"
+          :dates="ganttDates"
+          :allocations="ganttAllocations"
+          :can-edit="!!canManage"
+          :member-name="memberName"
+          @select="selectGanttAllocation"
+        />
+        <article v-else class="detail-panel section-panel">
           <div class="section-title">
             <h2>{{ tab === 'draft' ? '本周草案' : '本周正式排期' }}</h2>
             <ElTag effect="plain">{{ selectedRows.length }} 条投入</ElTag>
