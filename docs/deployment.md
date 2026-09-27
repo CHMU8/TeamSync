@@ -51,6 +51,8 @@ ssh -N -L 127.0.0.1:18088:127.0.0.1:18088 dev-server
 
 浏览器打开 `http://127.0.0.1:18088`。团队共享的内网或 HTTPS 入口需要使用实际确认的域名/网关配置；在入口确定前保持回环监听。
 
+如需直接用公网 IP 试用，仍保持应用只监听回环地址，并在 Nginx 为该 IP 配置 HTTPS 反向代理及 HTTP 到 HTTPS 的跳转。证书须包含 IP 地址并配置自动续期；IP 证书可能只有约 6 天有效期，见 [Let's Encrypt 的 IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot/)。代理需要为 `TEAMSYNC_SESSION` 设置 `Secure`、`HttpOnly` 和 `SameSite=Lax`；不要把应用的明文 HTTP 端口直接开放到公网。入口配置完成后，用浏览器和实际账号验收登录、资料发布、附件及权限隔离。
+
 ## 容器部署配方
 
 发布包中的 `compose.yml` 使用已构建的 JAR 和静态文件，只构建运行镜像；源码仓库的同名文件则会在镜像内构建源码。两者都要求显式配置数据库和已存在的附件目录。示例配置在 `infra/deploy.env.example`。
