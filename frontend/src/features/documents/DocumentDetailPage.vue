@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
@@ -35,6 +36,7 @@ const selectedLine = ref<number | null>(null)
 const busy = ref(true)
 const acting = ref(false)
 const error = ref('')
+useVisibleErrors(error)
 const archived = computed(() => project.value?.project.status === 'ARCHIVED')
 const manager = computed(() => project.value?.roles.includes('MANAGER') || false)
 const shownVersion = computed(() =>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -44,6 +45,7 @@ const uploadedFiles = ref<string[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 const error = ref('')
 const dialogError = ref('')
+useVisibleErrors(error, dialogError)
 const transitionDialog = ref(false)
 const selectedCard = ref<BoardCard | null>(null)
 const draggedCard = ref<BoardCard | null>(null)
@@ -247,7 +249,12 @@ function changeDisposition(value: string) {
       </ElSelect>
       <ElSelect v-model="filters.ownerId" filterable placeholder="全部负责人">
         <ElOption value="" label="全部负责人" />
-        <ElOption v-for="person in members" :key="person.id" :value="person.id" :label="person.displayName" />
+        <ElOption
+          v-for="person in members"
+          :key="person.id"
+          :value="person.id"
+          :label="`${person.displayName} (${person.username})`"
+        />
       </ElSelect>
       <ElSelect v-model="filters.targetVersion" filterable placeholder="全部目标版本">
         <ElOption value="" label="全部目标版本" />

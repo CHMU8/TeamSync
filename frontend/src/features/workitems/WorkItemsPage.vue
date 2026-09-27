@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -45,6 +46,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const saveError = ref('')
+useVisibleErrors(error, saveError)
 const dialog = ref(false)
 const form = ref<WorkInput>(emptyWorkInput())
 const filters = reactive({ type: '', status: '', ownerId: '' })
@@ -174,7 +176,7 @@ watch(filters, () => {
           v-for="member in projectMembers"
           :key="member.id"
           :value="member.id"
-          :label="member.displayName"
+          :label="`${member.displayName} (${member.username})`"
       /></ElSelect>
     </div>
     <div v-if="error" class="state-card">

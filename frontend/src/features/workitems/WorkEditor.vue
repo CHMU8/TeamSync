@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElOption, ElSelect } from 'element-plus'
 import RichTextEditor from '../../shared/RichTextEditor.vue'
@@ -26,6 +27,7 @@ const estimateText = ref<string | number>(
   props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
 )
 const error = ref('')
+useVisibleErrors(error)
 const pendingFiles = ref<PendingWorkFile[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 function clearPending() {
@@ -136,7 +138,6 @@ function submit() {
 </script>
 <template>
   <div>
-    <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElForm label-position="top" @submit.prevent="submit"
       ><div class="work-form-grid">
         <ElFormItem label="类型"
@@ -193,19 +194,24 @@ function submit() {
       </div>
       <div class="work-form-grid">
         <ElFormItem label="主负责人"
-          ><ElSelect v-model="form.ownerId" clearable :disabled="busy" placeholder="暂不指派"
+          ><ElSelect v-model="form.ownerId" filterable clearable :disabled="busy" placeholder="搜索姓名或账号"
             ><ElOption
               v-for="member in members"
               :key="member.id"
               :value="member.id"
-              :label="member.displayName" /></ElSelect></ElFormItem
+              :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem
         ><ElFormItem :label="form.type === 'BUG' ? '回归验证人' : '验收人'"
-          ><ElSelect v-model="form.reviewerId" clearable :disabled="busy" placeholder="暂不指定"
+          ><ElSelect
+            v-model="form.reviewerId"
+            filterable
+            clearable
+            :disabled="busy"
+            placeholder="搜索姓名或账号"
             ><ElOption
               v-for="member in members"
               :key="member.id"
               :value="member.id"
-              :label="member.displayName" /></ElSelect
+              :label="`${member.displayName} (${member.username})`" /></ElSelect
         ></ElFormItem>
       </div>
       <ElFormItem label="协作者"
@@ -220,7 +226,7 @@ function submit() {
             v-for="member in members"
             :key="member.id"
             :value="member.id"
-            :label="member.displayName" /></ElSelect
+            :label="`${member.displayName} (${member.username})`" /></ElSelect
       ></ElFormItem>
       <div class="work-form-grid">
         <ElFormItem label="目标日期"
@@ -317,6 +323,14 @@ function submit() {
           </div>
         </div>
       </div>
+      <ElAlert
+        v-if="error"
+        :title="error"
+        type="error"
+        :closable="false"
+        show-icon
+        class="work-submit-error"
+      />
       <ElButton type="primary" native-type="submit" :loading="busy">{{
         mode === 'create' ? '创建工作项' : '保存修改'
       }}</ElButton>

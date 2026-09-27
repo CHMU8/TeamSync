@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, reactive, ref } from 'vue'
 import {
   ElAlert,
@@ -24,6 +25,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const dialogError = ref('')
+useVisibleErrors(error, dialogError)
 const editing = ref<PortfolioCard | null>(null)
 const editDialog = ref(false)
 const editForm = reactive({ priority: 2, targetDate: '' })

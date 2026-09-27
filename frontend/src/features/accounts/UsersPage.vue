@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
@@ -26,6 +27,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const saveError = ref('')
+useVisibleErrors(error, saveError)
 const dialog = ref<'create' | 'rename' | 'reset' | ''>('')
 const dialogOpen = computed({
   get: () => dialog.value !== '',

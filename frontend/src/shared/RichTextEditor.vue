@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from './useVisibleErrors'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElAlert } from 'element-plus'
 import { Crepe } from '@milkdown/crepe'
@@ -24,6 +25,7 @@ const props = withDefaults(
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const host = ref<HTMLElement | null>(null)
 const error = ref('')
+useVisibleErrors(error)
 const tooLong = computed(() => !!props.maxLength && props.modelValue.length > props.maxLength)
 let crepe: Crepe | null = null
 let active = true

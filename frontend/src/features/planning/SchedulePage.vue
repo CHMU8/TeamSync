@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -65,6 +66,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const formError = ref('')
+useVisibleErrors(error, formError)
 const publishDialog = ref(false)
 const capacityDialog = ref(false)
 const settingsDialog = ref(false)
@@ -381,7 +383,7 @@ async function saveSettings() {
                 v-for="member in shownPeople"
                 :key="member.id"
                 :value="member.id"
-                :label="member.displayName"
+                :label="`${member.displayName} (${member.username})`"
               />
             </ElSelect>
             <ElSelect v-model="allocationForm.workDate" placeholder="日期">

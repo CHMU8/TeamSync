@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElOption, ElPagination, ElSelect, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
@@ -24,6 +25,7 @@ const page = ref(1)
 const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
+useVisibleErrors(error)
 const replyTo = ref<Comment | null>(null)
 const form = reactive({
   body: '',

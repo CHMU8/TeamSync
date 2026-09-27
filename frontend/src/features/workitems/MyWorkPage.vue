@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
@@ -10,6 +11,7 @@ const total = ref(0)
 const page = ref(1)
 const busy = ref(true)
 const error = ref('')
+useVisibleErrors(error)
 let requestId = 0
 async function load() {
   const current = ++requestId

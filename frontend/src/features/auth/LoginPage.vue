@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
@@ -12,6 +13,7 @@ const router = useRouter()
 const form = reactive({ username: '', password: '' })
 const busy = ref(false)
 const error = ref(route.query.unavailable ? '暂时无法连接服务，请稍后重试' : '')
+useVisibleErrors(error)
 const notice = ref(
   route.query.registered
     ? '注册成功，请登录。加入项目后即可开始协作。'

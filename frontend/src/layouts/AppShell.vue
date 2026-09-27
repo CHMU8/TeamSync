@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../shared/useVisibleErrors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElAvatar, ElButton } from 'element-plus'
@@ -10,6 +11,7 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const error = ref('')
+useVisibleErrors(error)
 const busy = ref(false)
 const openTodos = ref(0)
 let timer: ReturnType<typeof globalThis.setInterval> | undefined

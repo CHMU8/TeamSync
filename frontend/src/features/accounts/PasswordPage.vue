@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
@@ -11,6 +12,7 @@ const auth = useAuthStore()
 const form = reactive({ currentPassword: '', newPassword: '', confirmPassword: '' })
 const busy = ref(false)
 const error = ref('')
+useVisibleErrors(error)
 async function save() {
   if (busy.value) return
   if (form.newPassword !== form.confirmPassword) {

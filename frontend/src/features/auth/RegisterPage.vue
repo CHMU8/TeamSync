@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
@@ -9,6 +10,7 @@ const router = useRouter()
 const form = reactive({ username: '', displayName: '', password: '', confirmPassword: '' })
 const busy = ref(false)
 const error = ref('')
+useVisibleErrors(error)
 
 async function submit() {
   if (busy.value) return

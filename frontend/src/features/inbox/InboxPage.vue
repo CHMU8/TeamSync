@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
@@ -39,6 +40,7 @@ const counts = ref<InboxCounts>({
 })
 const busy = ref(true)
 const error = ref('')
+useVisibleErrors(error)
 const acting = ref('')
 const eventLabel = (value: string) =>
   (({ PUBLISHED: '资料更新', MENTION: '有人 @ 我', REPLY: '讨论回复' }) as Record<string, string>)[value] ||

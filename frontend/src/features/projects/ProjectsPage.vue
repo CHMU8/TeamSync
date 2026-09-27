@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -31,6 +32,7 @@ const error = ref('')
 const dialog = ref(false)
 const saving = ref(false)
 const saveError = ref('')
+useVisibleErrors(error, saveError)
 const form = reactive({ key: '', name: '', description: '', priority: 2 })
 let requestId = 0
 async function load() {

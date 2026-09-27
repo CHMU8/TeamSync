@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -51,6 +52,7 @@ const visibleSubsystems = ref<Subsystem[]>([])
 const managedSubsystems = ref<SubsystemSettings[]>([])
 const error = ref('')
 const saveError = ref('')
+useVisibleErrors(error, saveError)
 const busy = ref(true)
 const saving = ref(false)
 const projectDialog = ref(false)
@@ -516,12 +518,12 @@ watch(() => route.params.id, load, { immediate: true })
               :value="status"
               :label="projectStatusLabel(status)" /></ElSelect></ElFormItem
         ><ElFormItem label="项目负责人"
-          ><ElSelect v-model="projectForm.ownerId" :disabled="saving"
+          ><ElSelect v-model="projectForm.ownerId" filterable :disabled="saving"
             ><ElOption
               v-for="member in members.filter((item) => item.enabled)"
               :key="member.id"
               :value="member.id"
-              :label="member.displayName" /></ElSelect></ElFormItem
+              :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem
       ></ElForm>
       <template #footer
         ><ElButton :disabled="saving" @click="projectDialog = false">取消</ElButton
@@ -553,7 +555,7 @@ watch(() => route.params.id, load, { immediate: true })
               /><ElButton @click="findCandidates">搜索</ElButton>
             </div></ElFormItem
           ><ElFormItem label="选择成员"
-            ><ElSelect v-model="memberForm.userId" placeholder="请先搜索"
+            ><ElSelect v-model="memberForm.userId" filterable placeholder="请先搜索，再输入筛选"
               ><ElOption
                 v-for="candidate in candidates"
                 :key="candidate.id"
@@ -599,12 +601,12 @@ watch(() => route.params.id, load, { immediate: true })
             :max-length="2000"
             :disabled="saving" /></ElFormItem
         ><ElFormItem label="负责人"
-          ><ElSelect v-model="subsystemForm.ownerId" clearable placeholder="暂不指定"
+          ><ElSelect v-model="subsystemForm.ownerId" filterable clearable placeholder="搜索姓名或账号"
             ><ElOption
               v-for="member in members.filter((item) => item.enabled)"
               :key="member.id"
               :value="member.id"
-              :label="member.displayName" /></ElSelect
+              :label="`${member.displayName} (${member.username})`" /></ElSelect
         ></ElFormItem>
         <ElFormItem label="访问范围"
           ><ElSelect v-model="subsystemForm.restricted"

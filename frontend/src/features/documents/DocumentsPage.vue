@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -34,6 +35,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const saveError = ref('')
+useVisibleErrors(error, saveError)
 const dialog = ref(false)
 const form = reactive({ type: 'MARKDOWN' as DocumentType, title: '', subsystemId: '' })
 const apiTemplate = `## 接口用途\n待填写\n\n## 路径与方法\n待填写\n\n## 认证方式\n待填写\n\n## 请求字段与必填规则\n待填写\n\n## 响应结构与错误码\n待填写\n\n## 请求与响应示例\n待填写\n\n## 分页与兼容性\n待填写\n\n## 目标环境与关联任务\n待填写`

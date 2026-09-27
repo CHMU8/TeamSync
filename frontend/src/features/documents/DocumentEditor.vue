@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
@@ -54,6 +55,7 @@ const candidates = ref<AccountOption[]>([])
 const publishing = ref(false)
 const busy = ref(false)
 const error = ref('')
+useVisibleErrors(error)
 const fileInput = ref<HTMLInputElement | null>(null)
 const apiFileInput = ref<HTMLInputElement | null>(null)
 const localRevision = ref(props.draft.revision)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -67,6 +68,7 @@ const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
 const dialogError = ref('')
+useVisibleErrors(error, dialogError)
 const tab = ref<'overview' | 'comments' | 'history'>('overview')
 const editDialog = ref(false)
 const transitionDialog = ref(false)
@@ -759,7 +761,7 @@ watch(
                 v-for="person in eligible.filter((m) => m.id !== auth.user?.id)"
                 :key="person.id"
                 :value="person.id"
-                :label="person.displayName" /></ElSelect
+                :label="`${person.displayName} (${person.username})`" /></ElSelect
             ><ElButton type="primary" :loading="saving" @click="postComment">发表反馈</ElButton>
           </div>
         </div>
