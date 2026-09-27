@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -13,16 +13,18 @@ import {
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import {
+  attachmentPreviewUrl,
   attachmentUrl,
+  getDocument,
   listMentionCandidates,
   publishDocument,
   removeDraftAttachment,
   saveDraft,
   uploadAttachment,
 } from './api'
-import type { DocumentType, Draft } from './api'
+import type { Attachment, DocumentType, Draft, DraftFields } from './api'
 import type { AccountOption } from '../accounts/api'
-import { renderMarkdown } from './markdown'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const props = defineProps<{
   draft: Draft
@@ -54,36 +56,59 @@ const busy = ref(false)
 const error = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const apiFileInput = ref<HTMLInputElement | null>(null)
-const previewHtml = computed(() => renderMarkdown(form.body))
+const localRevision = ref(props.draft.revision)
+const localAttachments = ref<Attachment[]>([...props.draft.attachments])
+const savedFields = ref<DraftFields>({
+  title: props.draft.title,
+  summary: props.draft.summary,
+  body: props.draft.body,
+  linkUrl: props.draft.linkUrl || '',
+  linkKind: props.draft.linkKind,
+  openApiSource: props.draft.openapiJson || '',
+})
+const uploadingImages = ref(0)
 const unsaved = computed(
   () =>
-    form.title !== props.draft.title ||
-    form.summary !== props.draft.summary ||
-    form.body !== props.draft.body ||
-    form.linkUrl !== (props.draft.linkUrl || '') ||
-    form.linkKind !== props.draft.linkKind ||
-    form.openApiSource !== (props.draft.openapiJson || ''),
+    form.title !== savedFields.value.title ||
+    form.summary !== savedFields.value.summary ||
+    form.body !== savedFields.value.body ||
+    form.linkUrl !== savedFields.value.linkUrl ||
+    form.linkKind !== savedFields.value.linkKind ||
+    form.openApiSource !== savedFields.value.openApiSource,
 )
 watch(
   () => props.draft,
   (draft) => {
-    Object.assign(form, {
+    const fields = {
       title: draft.title,
       summary: draft.summary,
       body: draft.body,
       linkUrl: draft.linkUrl || '',
       linkKind: draft.linkKind,
       openApiSource: draft.openapiJson || '',
-    })
+    }
+    Object.assign(form, fields)
+    savedFields.value = fields
+    localRevision.value = draft.revision
+    localAttachments.value = [...draft.attachments]
   },
   { immediate: true },
 )
 async function save() {
-  if (busy.value || props.archived) return
+  if (busy.value || uploadingImages.value || props.archived) return
+  if (form.summary.length > 2000 || form.body.length > 200_000) {
+    error.value = '摘要不能超过 2000 字符，正文不能超过 20 万字符'
+    return
+  }
   busy.value = true
   error.value = ''
   try {
-    await saveDraft(props.projectId, props.documentId, { ...form, revision: props.draft.revision })
+    const result = await saveDraft(props.projectId, props.documentId, {
+      ...form,
+      revision: localRevision.value,
+    })
+    localRevision.value = result.draft!.revision
+    savedFields.value = { ...form }
     ElMessage.success('草稿已保存，不会发送更新通知')
     emit('changed')
   } catch (cause) {
@@ -95,7 +120,7 @@ async function save() {
 async function uploadFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || props.archived) return
+  if (!file || props.archived || uploadingImages.value) return
   if (file.size > 20 * 1024 * 1024) {
     error.value = '单个附件不能超过 20 MiB'
     input.value = ''
@@ -109,7 +134,10 @@ async function uploadFile(event: Event) {
   busy.value = true
   error.value = ''
   try {
-    await uploadAttachment(props.projectId, props.documentId, props.draft.revision, file)
+    await uploadAttachment(props.projectId, props.documentId, localRevision.value, file)
+    const current = await getDocument(props.projectId, props.documentId)
+    localRevision.value = current.draft!.revision
+    localAttachments.value = [...current.draft!.attachments]
     ElMessage.success('附件已加入草稿')
     emit('changed')
   } catch (cause) {
@@ -127,13 +155,40 @@ async function removeFile(id: string) {
   busy.value = true
   error.value = ''
   try {
-    await removeDraftAttachment(props.projectId, props.documentId, props.draft.revision, id)
+    await removeDraftAttachment(props.projectId, props.documentId, localRevision.value, id)
+    const current = await getDocument(props.projectId, props.documentId)
+    localRevision.value = current.draft!.revision
+    localAttachments.value = [...current.draft!.attachments]
     emit('changed')
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
     busy.value = false
   }
+}
+let inlineUploadQueue: Promise<unknown> = Promise.resolve()
+function uploadInlineImage(file: File): Promise<string> {
+  uploadingImages.value += 1
+  const operation = inlineUploadQueue.then(async () => {
+    if (props.archived) throw new Error('归档项目不能上传图片')
+    if (unsaved.value) {
+      const saved = await saveDraft(props.projectId, props.documentId, {
+        ...form,
+        revision: localRevision.value,
+      })
+      localRevision.value = saved.draft!.revision
+      savedFields.value = { ...form }
+    }
+    const attachment = await uploadAttachment(props.projectId, props.documentId, localRevision.value, file)
+    const current = await getDocument(props.projectId, props.documentId)
+    localRevision.value = current.draft!.revision
+    localAttachments.value = [...current.draft!.attachments]
+    return attachmentPreviewUrl(props.projectId, props.documentId, attachment.id)
+  })
+  inlineUploadQueue = operation.catch(() => undefined)
+  return operation.finally(() => {
+    uploadingImages.value -= 1
+  })
 }
 async function importOpenApi(event: Event) {
   const input = event.target as HTMLInputElement
@@ -148,6 +203,7 @@ async function importOpenApi(event: Event) {
   input.value = ''
 }
 async function openPublish() {
+  if (uploadingImages.value) return
   if (unsaved.value) {
     error.value = '请先保存草稿，再正式发布'
     return
@@ -171,9 +227,13 @@ async function openPublish() {
   }
 }
 async function publish() {
-  if (busy.value) return
+  if (busy.value || uploadingImages.value) return
   if (!publishForm.versionLabel.trim() || !publishForm.changeSummary.trim()) {
     error.value = '请填写版本号和变更说明'
+    return
+  }
+  if (publishForm.changeSummary.length > 2000) {
+    error.value = '变更说明不能超过 2000 字符'
     return
   }
   busy.value = true
@@ -181,7 +241,7 @@ async function publish() {
   try {
     await publishDocument(props.projectId, props.documentId, {
       ...publishForm,
-      revision: props.draft.revision,
+      revision: localRevision.value,
     })
     publishing.value = false
     ElMessage.success('正式版本已发布，相关成员已收到通知')
@@ -202,8 +262,12 @@ async function publish() {
         <p class="muted">草稿保存不会通知成员；正式发布后才生成不可覆盖的版本。</p>
       </div>
       <div class="heading-actions">
-        <ElButton :disabled="archived || busy || !unsaved" :loading="busy" @click="save">保存草稿</ElButton
-        ><ElButton type="primary" :disabled="archived || busy || !draftDirty" @click="openPublish"
+        <ElButton :disabled="archived || busy || !!uploadingImages || !unsaved" :loading="busy" @click="save"
+          >保存草稿</ElButton
+        ><ElButton
+          type="primary"
+          :disabled="archived || busy || !!uploadingImages || !draftDirty"
+          @click="openPublish"
           >正式发布</ElButton
         >
       </div>
@@ -222,23 +286,30 @@ async function publish() {
         ><ElInput v-model="form.title" maxlength="200" :disabled="archived || busy"
       /></ElFormItem>
       <ElFormItem label="摘要"
-        ><ElInput
+        ><RichTextEditor
           v-model="form.summary"
-          type="textarea"
-          :rows="2"
-          maxlength="2000"
+          label="资料摘要"
+          compact
+          :max-length="2000"
           :disabled="archived || busy"
+          :image-upload="uploadInlineImage"
       /></ElFormItem>
       <div class="editor-grid">
-        <ElFormItem label="Markdown 正文"
-          ><ElInput v-model="form.body" type="textarea" :rows="16" :disabled="archived || busy" />
-          <p class="field-help">
-            支持标题、列表、引用、代码块、加粗和安全链接。点击正式版段落可关联评论。
-          </p></ElFormItem
+        <ElFormItem label="资料正文"
+          ><RichTextEditor
+            v-model="form.body"
+            label="资料正文"
+            :max-length="200000"
+            :disabled="archived || busy"
+            :image-upload="uploadInlineImage"
+          />
+          <p class="field-help">所见即所得；保存草稿后可正式发布。点击正式版段落可关联评论。</p></ElFormItem
         >
-        <div>
-          <label class="editor-label">预览</label>
-          <div class="markdown-preview editor-preview" v-html="previewHtml"></div>
+        <div class="editor-guide">
+          <span class="eyebrow">写作提示</span>
+          <strong>让每次交付都有清晰依据</strong>
+          <p>可粘贴 Markdown、图片，或用工具栏插入标题、列表、表格和 LaTeX 公式。</p>
+          <p>图片会先保存到本次草稿附件；写完后记得保存正文。</p>
         </div>
       </div>
       <ElFormItem v-if="type === 'PROTOTYPE' || type === 'UI'" label="外部或内网设计链接"
@@ -278,20 +349,26 @@ async function publish() {
             type="file"
             accept="image/png,image/jpeg,image/webp,application/pdf"
             @change="uploadFile"
-          /><ElButton :disabled="archived || busy" @click="fileInput?.click()">上传图片或 PDF</ElButton>
+          /><ElButton :disabled="archived || busy || !!uploadingImages" @click="fileInput?.click()"
+            >上传图片或 PDF</ElButton
+          >
         </div>
       </div>
       <p class="field-help">
         每次正式发布固定当时的附件；新版本如需沿用，请重新上传。单个文件不超过 20 MiB。
       </p>
       <div class="attachment-list">
-        <div v-for="attachment in draft.attachments" :key="attachment.id" class="attachment-link">
+        <div v-for="attachment in localAttachments" :key="attachment.id" class="attachment-link">
           <a :href="attachmentUrl(projectId, documentId, attachment.id)">{{ attachment.fileName }}</a
-          ><ElButton text type="danger" :disabled="archived || busy" @click="removeFile(attachment.id)"
+          ><ElButton
+            text
+            type="danger"
+            :disabled="archived || busy || !!uploadingImages"
+            @click="removeFile(attachment.id)"
             >移除</ElButton
           >
         </div>
-        <p v-if="!draft.attachments.length" class="muted">暂无附件</p>
+        <p v-if="!localAttachments.length" class="muted">暂无附件</p>
       </div>
     </section>
     <ElDialog
@@ -311,12 +388,13 @@ async function publish() {
         ><ElFormItem label="版本号"
           ><ElInput v-model="publishForm.versionLabel" maxlength="64" :disabled="busy" /></ElFormItem
         ><ElFormItem label="本次变更说明"
-          ><ElInput
+          ><RichTextEditor
             v-model="publishForm.changeSummary"
-            type="textarea"
-            :rows="3"
-            maxlength="2000"
-            :disabled="busy" /></ElFormItem
+            label="本次变更说明"
+            compact
+            :max-length="2000"
+            :disabled="busy"
+            :image-upload="uploadInlineImage" /></ElFormItem
         ><ElFormItem label="额外通知成员"
           ><ElSelect
             v-model="publishForm.notifyUserIds"
@@ -344,8 +422,10 @@ async function publish() {
               :value="member.id"
               :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem></ElForm
       ><template #footer
-        ><ElButton :disabled="busy" @click="publishing = false">取消</ElButton
-        ><ElButton type="primary" :loading="busy" @click="publish">发布版本</ElButton></template
+        ><ElButton :disabled="busy || !!uploadingImages" @click="publishing = false">取消</ElButton
+        ><ElButton type="primary" :loading="busy" :disabled="!!uploadingImages" @click="publish"
+          >发布版本</ElButton
+        ></template
       ></ElDialog
     >
   </article>

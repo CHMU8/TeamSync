@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -17,8 +17,10 @@ import {
 } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
+import { renderMarkdown } from '../../shared/markdown'
 import { createProject, listProjects, priorityLabel, projectStatusLabel } from './api'
 import type { Project } from './api'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 const auth = useAuthStore()
 const router = useRouter()
 const projects = ref<Project[]>([])
@@ -56,6 +58,10 @@ async function save() {
   if (saving.value) return
   if (!form.name.trim() || !/^[A-Za-z][A-Za-z0-9]{0,11}$/.test(form.key)) {
     saveError.value = '请填写项目名称，以及以字母开头、最多 12 位的项目代号'
+    return
+  }
+  if (form.description.length > 2000) {
+    saveError.value = '项目说明不能超过 2000 字符'
     return
   }
   saving.value = true
@@ -102,7 +108,18 @@ onMounted(load)
       >
     </div>
     <template v-else
-      ><div class="project-grid">
+      ><div class="workspace-hero">
+        <div>
+          <span class="eyebrow">YOUR WORKSPACE</span>
+          <h2>从想法到交付，保持同一节奏。</h2>
+          <p>在项目中汇合资料、工作项和计划，让每个人都知道下一步。</p>
+        </div>
+        <div class="workspace-hero-stat">
+          <strong>{{ total }}</strong>
+          <span>可参与项目</span>
+        </div>
+      </div>
+      <div class="project-grid">
         <RouterLink
           v-for="project in projects"
           :key="project.id"
@@ -115,7 +132,10 @@ onMounted(load)
             }}</ElTag>
           </div>
           <h2>{{ project.name }}</h2>
-          <p>{{ project.description || '这个项目还没有填写说明。' }}</p>
+          <div
+            class="project-card-description markdown-preview rich-content"
+            v-html="renderMarkdown(project.description || '这个项目还没有填写说明。')"
+          ></div>
           <div class="project-card-foot">
             <span class="status-dot" aria-hidden="true"></span
             ><span>{{ projectStatusLabel(project.status) }}</span
@@ -161,11 +181,11 @@ onMounted(load)
             placeholder="例如：SERVICE"
             :disabled="saving" /></ElFormItem
         ><ElFormItem label="项目说明"
-          ><ElInput
+          ><RichTextEditor
             v-model="form.description"
-            type="textarea"
-            :rows="3"
-            maxlength="2000"
+            label="项目说明"
+            compact
+            :max-length="2000"
             placeholder="说明项目目标与协作范围"
             :disabled="saving" /></ElFormItem
         ><ElFormItem label="项目优先级"

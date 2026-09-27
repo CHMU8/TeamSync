@@ -20,6 +20,7 @@ import { getProject, listSubsystems } from '../projects/api'
 import type { ProjectDetail, Subsystem } from '../projects/api'
 import { createDocument, documentTypeLabel, listDocuments } from './api'
 import type { DocumentSummary, DocumentType } from './api'
+import { renderMarkdown } from './markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -152,7 +153,10 @@ watch(
           }}</ElTag>
         </div>
         <h2>{{ document.title }}</h2>
-        <p>{{ document.summary || '暂无摘要' }}</p>
+        <div
+          class="document-card-summary markdown-preview rich-content"
+          v-html="renderMarkdown(document.summary || '暂无摘要')"
+        ></div>
         <div class="project-card-foot">
           <span>{{
             document.subsystemId

@@ -5,6 +5,7 @@ import { ElAlert, ElAvatar, ElButton } from 'element-plus'
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
 import { getInboxCounts } from '../features/inbox/api'
+import AppIcon from '../shared/AppIcon.vue'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
@@ -49,26 +50,25 @@ async function logout() {
       >
       <p class="sidebar-label">协作空间</p>
       <nav aria-label="主导航">
-        <RouterLink to="/projects" class="nav-item"><span aria-hidden="true">◫</span> 项目空间</RouterLink>
-        <RouterLink to="/boards/projects" class="nav-item"
-          ><span aria-hidden="true">▦</span> 项目看板</RouterLink
-        >
-        <RouterLink to="/work-items/mine" class="nav-item"
-          ><span aria-hidden="true">☷</span> 我的工作项</RouterLink
-        >
+        <RouterLink to="/projects" class="nav-item"><AppIcon name="projects" /> 项目空间</RouterLink>
+        <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>
+        <RouterLink to="/work-items/mine" class="nav-item"><AppIcon name="tasks" /> 我的工作项</RouterLink>
         <RouterLink to="/inbox" class="nav-item"
-          ><span aria-hidden="true">◌</span> 我的待办
+          ><AppIcon name="inbox" /> 我的待办
           <strong v-if="openTodos" class="nav-count">{{ openTodos }}</strong></RouterLink
         >
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
-          ><span aria-hidden="true">♧</span> 成员账号</RouterLink
+          ><AppIcon name="users" /> 成员账号</RouterLink
         >
       </nav>
       <div class="sidebar-foot">信息同步 · 责任清晰 · 交付有序</div>
     </aside>
     <div class="main-frame">
       <header class="topbar">
-        <span>团队协作</span>
+        <span class="topbar-context"
+          ><strong>{{ String(route.meta.title || '团队协作') }}</strong
+          ><small>合拍工作空间</small></span
+        >
         <div class="account-bar">
           <ElAvatar :size="30">{{ Array.from(auth.user?.displayName || '合')[0] }}</ElAvatar
           ><span>{{ auth.user?.displayName }}</span

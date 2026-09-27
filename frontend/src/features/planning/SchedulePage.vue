@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -14,6 +14,7 @@ import {
 } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
+import { renderMarkdown } from '../../shared/markdown'
 import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
 import { listAllWork, workStatusLabel, workUrl } from '../workitems/api'
@@ -29,6 +30,7 @@ import {
 } from './api'
 import type { Allocation, CapacityDay, ScheduleSettings, WeekSchedule } from './api'
 import ScheduleGantt from './ScheduleGantt.vue'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -209,6 +211,10 @@ function openPublish() {
 }
 async function publish() {
   if (!schedule.value) return
+  if (publication.reason.length > 2000 || publication.conflictReason.length > 2000) {
+    formError.value = '发布说明和冲突原因均不能超过 2000 字符'
+    return
+  }
   saving.value = true
   formError.value = ''
   try {
@@ -434,8 +440,17 @@ async function saveSettings() {
             <div v-for="entry in schedule.history" :key="entry.versionNo">
               <strong>v{{ entry.versionNo }}</strong>
               <span>{{ new Date(entry.publishedAt).toLocaleString('zh-CN') }}</span>
-              <span>{{ entry.reason || '首次发布' }}</span>
-              <small v-if="entry.conflictReason">保留冲突：{{ entry.conflictReason }}</small>
+              <div
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(entry.reason || '首次发布')"
+              ></div>
+              <small v-if="entry.conflictReason">
+                保留冲突：
+                <span
+                  class="markdown-preview rich-content"
+                  v-html="renderMarkdown(entry.conflictReason)"
+                ></span>
+              </small>
             </div>
           </div>
         </article>
@@ -500,9 +515,21 @@ async function saveSettings() {
       />
       <p class="muted">发布将替换团队当前看到的完整项目计划，保留此前版本。改期需说明原因。</p>
       <p>发布或变更说明</p>
-      <ElInput v-model="publication.reason" type="textarea" :rows="2" maxlength="2000" />
+      <RichTextEditor
+        v-model="publication.reason"
+        label="发布或变更说明"
+        compact
+        :max-length="2000"
+        :disabled="saving"
+      />
       <p>保留冲突的原因（如有超载、依赖或目标日期冲突）</p>
-      <ElInput v-model="publication.conflictReason" type="textarea" :rows="2" maxlength="2000" />
+      <RichTextEditor
+        v-model="publication.conflictReason"
+        label="保留冲突的原因"
+        compact
+        :max-length="2000"
+        :disabled="saving"
+      />
       <template #footer>
         <ElButton :disabled="saving" @click="publishDialog = false">取消</ElButton>
         <ElButton type="primary" :loading="saving" @click="publish">确认发布</ElButton>

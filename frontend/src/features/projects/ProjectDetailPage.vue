@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -20,6 +20,7 @@ import {
 } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
+import { renderMarkdown } from '../../shared/markdown'
 import {
   addMember,
   archiveProject,
@@ -39,6 +40,7 @@ import {
 } from './api'
 import type { ProjectDetail, ProjectMember, Subsystem, SubsystemChange, SubsystemSettings } from './api'
 import type { AccountOption } from '../accounts/api'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -144,6 +146,10 @@ function editProject() {
 }
 async function saveProject() {
   if (!detail.value || saving.value) return
+  if (projectForm.description.length > 2000) {
+    saveError.value = '项目说明不能超过 2000 字符'
+    return
+  }
   saving.value = true
   saveError.value = ''
   try {
@@ -256,6 +262,10 @@ function editSubsystem(item: SubsystemSettings | null = null) {
 }
 async function saveSubsystem() {
   if (saving.value) return
+  if (subsystemForm.description.length > 2000) {
+    saveError.value = '子系统说明不能超过 2000 字符'
+    return
+  }
   if (!subsystemForm.name.trim()) {
     saveError.value = '请填写子系统名称'
     return
@@ -315,41 +325,52 @@ watch(() => route.params.id, load, { immediate: true })
       >
     </div>
     <template v-else-if="detail">
-      <div class="page-heading">
+      <div class="page-heading project-detail-heading">
         <div>
           <span class="eyebrow">{{ detail.project.projectKey }}</span>
           <h1>{{ detail.project.name }}</h1>
           <p class="muted">项目设置与可访问范围</p>
+          <div class="project-status-strip">
+            <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
+              >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
+            >
+            <ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+          </div>
         </div>
-        <div class="heading-actions">
-          <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
-            >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
-          ><ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
-          <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`"
-            ><ElButton type="primary">发起工作项</ElButton></RouterLink
-          >
-          <RouterLink :to="`/projects/${projectId()}/documents`"
-            ><ElButton>进入资料中心</ElButton></RouterLink
-          >
-          <RouterLink :to="`/projects/${projectId()}/work-items`"
-            ><ElButton>需求、任务与 BUG</ElButton></RouterLink
-          >
-          <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
-          <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
-          <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton
-          ><ElButton
-            v-if="isManager"
-            :type="archived ? 'primary' : 'warning'"
-            :loading="saving"
-            @click="changeArchive"
-            >{{ archived ? '恢复项目' : '归档项目' }}</ElButton
-          >
+        <div class="project-action-bar">
+          <div class="project-action-main">
+            <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`"
+              ><ElButton type="primary">发起工作项</ElButton></RouterLink
+            >
+            <RouterLink :to="`/projects/${projectId()}/documents`"
+              ><ElButton>进入资料中心</ElButton></RouterLink
+            >
+            <RouterLink :to="`/projects/${projectId()}/work-items`"
+              ><ElButton>需求、任务与 BUG</ElButton></RouterLink
+            >
+            <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
+            <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
+          </div>
+          <div v-if="canManage || isManager" class="project-action-admin">
+            <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton>
+            <ElButton
+              v-if="isManager"
+              :type="archived ? 'primary' : 'warning'"
+              plain
+              :loading="saving"
+              @click="changeArchive"
+              >{{ archived ? '恢复项目' : '归档项目' }}</ElButton
+            >
+          </div>
         </div>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
       <article class="detail-panel section-panel">
         <h2>项目说明</h2>
-        <p class="project-description">{{ detail.project.description || '项目负责人尚未填写说明。' }}</p>
+        <div
+          class="project-description markdown-preview rich-content"
+          v-html="renderMarkdown(detail.project.description || '项目负责人尚未填写说明。')"
+        ></div>
         <dl class="project-facts">
           <div>
             <dt>项目负责人</dt>
@@ -427,9 +448,14 @@ watch(() => route.params.id, load, { immediate: true })
                 sub.restricted ? '受限' : '项目成员可见'
               }}</ElTag>
             </div>
-            <p class="muted">
-              {{ sub.accessible ? sub.description || '暂无说明' : '当前账号未获此子系统访问授权' }}
-            </p>
+            <div
+              class="muted markdown-preview rich-content subsystem-description"
+              v-html="
+                renderMarkdown(
+                  sub.accessible ? sub.description || '暂无说明' : '当前账号未获此子系统访问授权',
+                )
+              "
+            ></div>
             <div class="subsystem-foot">
               <span>负责人：{{ memberName(sub.ownerId) }}</span
               ><span v-if="sub.restricted && isManager">已授权 {{ sub.memberIds.length }} 人</span
@@ -463,11 +489,11 @@ watch(() => route.params.id, load, { immediate: true })
         ><ElFormItem label="项目名称"
           ><ElInput v-model="projectForm.name" maxlength="100" :disabled="saving" /></ElFormItem
         ><ElFormItem label="项目说明"
-          ><ElInput
+          ><RichTextEditor
             v-model="projectForm.description"
-            type="textarea"
-            :rows="3"
-            maxlength="2000"
+            label="项目说明"
+            compact
+            :max-length="2000"
             :disabled="saving" /></ElFormItem
         ><ElFormItem label="项目优先级"
           ><ElSelect v-model="projectForm.priority" :disabled="saving"
@@ -566,11 +592,11 @@ watch(() => route.params.id, load, { immediate: true })
         ><ElFormItem label="子系统名称"
           ><ElInput v-model="subsystemForm.name" maxlength="100" :disabled="saving" /></ElFormItem
         ><ElFormItem label="说明"
-          ><ElInput
+          ><RichTextEditor
             v-model="subsystemForm.description"
-            type="textarea"
-            :rows="3"
-            maxlength="2000"
+            label="子系统说明"
+            compact
+            :max-length="2000"
             :disabled="saving" /></ElFormItem
         ><ElFormItem label="负责人"
           ><ElSelect v-model="subsystemForm.ownerId" clearable placeholder="暂不指定"

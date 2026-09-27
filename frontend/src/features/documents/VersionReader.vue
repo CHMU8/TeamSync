@@ -27,11 +27,17 @@ function chooseLine(event: MouseEvent) {
       <div>
         <span class="eyebrow">正式版本 {{ version.versionLabel }}</span>
         <h2>{{ version.title }}</h2>
-        <p class="muted">{{ version.summary || '暂无摘要' }}</p>
+        <div
+          class="muted markdown-preview rich-content document-lead"
+          v-html="renderMarkdown(version.summary || '暂无摘要')"
+        ></div>
       </div>
       <ElTag effect="plain">{{ new Date(version.publishedAt).toLocaleString('zh-CN') }}</ElTag>
     </div>
-    <div class="version-note"><strong>本次变更：</strong>{{ version.changeSummary }}</div>
+    <div class="version-note">
+      <strong>本次变更：</strong>
+      <div class="markdown-preview rich-content" v-html="renderMarkdown(version.changeSummary)"></div>
+    </div>
     <div v-if="version.linkUrl" class="external-link-box">
       <div>
         <ElTag :type="version.linkKind === 'LIVE' ? 'warning' : 'success'" effect="plain">{{

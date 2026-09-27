@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElAlert } from 'element-plus'
 import { Crepe } from '@milkdown/crepe'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
@@ -14,6 +14,7 @@ const props = withDefaults(
     modelValue: string
     disabled?: boolean
     compact?: boolean
+    maxLength?: number
     placeholder?: string
     label?: string
     imageUpload?: (file: File) => Promise<string>
@@ -23,6 +24,7 @@ const props = withDefaults(
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const host = ref<HTMLElement | null>(null)
 const error = ref('')
+const tooLong = computed(() => !!props.maxLength && props.modelValue.length > props.maxLength)
 let crepe: Crepe | null = null
 let active = true
 let created = false
@@ -67,7 +69,7 @@ function labelToolbar() {
   })
 }
 function onPaste(event: ClipboardEvent) {
-  if (editorContent) preferPastedImageFile(event, editorContent)
+  if (editorContent && props.imageUpload) preferPastedImageFile(event, editorContent)
 }
 
 onMounted(async () => {
@@ -165,9 +167,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="rich-editor" :class="{ 'rich-editor-compact': compact }">
+  <div class="rich-editor" :class="{ 'rich-editor-compact': compact, 'rich-editor-no-upload': !imageUpload }">
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+    <ElAlert
+      v-if="tooLong"
+      :title="`内容不能超过 ${props.maxLength} 个字符，当前 ${props.modelValue.length} 个字符`"
+      type="error"
+      :closable="false"
+      show-icon
+      class="form-alert"
+    />
     <div ref="host" class="rich-editor-surface"></div>
-    <p class="field-help">支持 Markdown、直接粘贴图片、LaTeX 公式（如 $E=mc^2$ 或 $$公式$$）。</p>
+    <p v-if="imageUpload" class="field-help">
+      支持 Markdown、直接粘贴图片、LaTeX 公式（如 $E=mc^2$ 或 $$公式$$）。
+    </p>
+    <p v-else class="field-help">支持 Markdown 和 LaTeX 公式（如 $E=mc^2$ 或 $$公式$$）。</p>
   </div>
 </template>

@@ -18,6 +18,7 @@ import type { DocumentDetail, Version } from './api'
 import DocumentEditor from './DocumentEditor.vue'
 import DiscussionPanel from './DiscussionPanel.vue'
 import VersionReader from './VersionReader.vue'
+import { renderMarkdown } from './markdown'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -124,7 +125,10 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
             >{{ documentTypeLabel(detail.document.type) }} · {{ project?.project.projectKey }}</span
           >
           <h1>{{ fixedVersion ? fixedVersion.title : detail.document.title }}</h1>
-          <p class="muted">{{ detail.document.summary || '暂无摘要' }}</p>
+          <div
+            class="muted markdown-preview rich-content document-lead"
+            v-html="renderMarkdown(detail.document.summary || '暂无摘要')"
+          ></div>
         </div>
         <div class="heading-actions">
           <ElTag :type="shownVersion ? 'success' : 'info'" effect="plain">{{
@@ -196,9 +200,12 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
             :key="version.id"
             :to="fixedVersionUrl(projectId(), documentId(), version.id)"
             class="version-row"
-            ><strong>{{ version.versionLabel }}</strong
-            ><span>{{ version.changeSummary }}</span
-            ><small>{{ new Date(version.publishedAt).toLocaleString('zh-CN') }}</small
+            ><strong>{{ version.versionLabel }}</strong>
+            <div
+              class="markdown-preview rich-content version-row-summary"
+              v-html="renderMarkdown(version.changeSummary)"
+            ></div>
+            <small>{{ new Date(version.publishedAt).toLocaleString('zh-CN') }}</small
             ><span>查看 →</span></RouterLink
           >
         </div>

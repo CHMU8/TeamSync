@@ -1,20 +1,12 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
-import {
-  ElAlert,
-  ElButton,
-  ElEmpty,
-  ElInput,
-  ElOption,
-  ElPagination,
-  ElSelect,
-  ElSkeleton,
-  ElTag,
-} from 'element-plus'
+import { defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElOption, ElPagination, ElSelect, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import { renderMarkdown } from '../../shared/markdown'
 import type { AccountOption } from '../accounts/api'
 import { createComment, listComments, listMentionCandidates, resolveComment } from './api'
 import type { Comment } from './api'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const props = defineProps<{
   projectId: string
@@ -100,6 +92,10 @@ async function submit() {
     error.value = '请填写评论内容'
     return
   }
+  if (form.body.length > 10000) {
+    error.value = '评论不能超过 10000 字符'
+    return
+  }
   saving.value = true
   error.value = ''
   try {
@@ -164,7 +160,7 @@ async function setResolved(comment: Comment) {
           ><ElTag v-if="comment.anchorLine" size="small" effect="plain">第 {{ comment.anchorLine }} 行</ElTag
           ><ElTag v-if="comment.resolved" size="small" type="success" effect="plain">已解决</ElTag>
         </div>
-        <p>{{ comment.body }}</p>
+        <div class="markdown-preview rich-content" v-html="renderMarkdown(comment.body)"></div>
         <div v-if="!archived" class="row-actions">
           <ElButton text type="primary" @click="reply(comment)">回复</ElButton
           ><ElButton
@@ -191,11 +187,11 @@ async function setResolved(comment: Comment) {
         <ElTag effect="plain">{{ replyTo ? '回复讨论' : `关联第 ${form.anchorLine} 行` }}</ElTag
         ><ElButton text @click="replyTo ? cancelReply() : (form.anchorLine = null)">取消关联</ElButton>
       </div>
-      <ElInput
+      <RichTextEditor
         v-model="form.body"
-        type="textarea"
-        :rows="4"
-        maxlength="10000"
+        label="评论内容"
+        compact
+        :max-length="10000"
         placeholder="写下问题、影响或确认结果"
         :disabled="saving"
       />
