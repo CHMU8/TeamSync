@@ -3,6 +3,9 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -122,6 +125,30 @@ class OperationsSafetyTest(unittest.TestCase):
         (directory / 'backend/teamsync.jar').write_text('changed')
         with self.assertRaisesRegex(ValueError, '校验失败'):
             release.verify_release(directory)
+
+    def test_deployment_check_does_not_create_files_inside_release(self):
+        directory = self.root / 'release'
+        source = Path(__file__).parent
+        checksums = {}
+        for name in ['backend/teamsync.jar', 'frontend/index.html', 'compose.yml']:
+            file = directory / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(name)
+            checksums[name] = ops.digest_file(file)
+        for name in ['deploy-release.py', 'ops.py', 'verify-release.py']:
+            file = directory / 'scripts' / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / name, file)
+            checksums[f'scripts/{name}'] = ops.digest_file(file)
+        manifest = {'schemaVersion': 1, 'gitCommit': 'a' * 40, 'tag': 'a' * 12,
+                    'dirty': False, 'files': checksums}
+        (directory / 'release.json').write_text(json.dumps(manifest))
+        result = subprocess.run([sys.executable, str(directory / 'scripts/deploy-release.py'), 'check',
+                                 '--config', str(self.root / 'missing-deploy.json'), '--release', str(directory)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('missing-deploy.json', result.stderr)
+        release.verify_release(directory)
 
     def test_deployment_refuses_migration_target_override_and_backup_mismatch(self):
         root = self.root / 'service'

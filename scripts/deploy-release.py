@@ -18,6 +18,8 @@ import time
 import urllib.request
 import urllib.parse
 import uuid
+
+sys.dont_write_bytecode = True
 import ops
 
 spec = importlib.util.spec_from_file_location('verify_release', Path(__file__).with_name('verify-release.py'))
