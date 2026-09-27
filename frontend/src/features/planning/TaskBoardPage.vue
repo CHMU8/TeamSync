@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ElAlert,
@@ -15,10 +15,20 @@ import {
 import { errorMessage } from '../../shared/http'
 import { getProject, listMembers, listSubsystems, priorityLabel } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
-import { listAllWork, transitionWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
+import {
+  getWork,
+  listAllWork,
+  transitionWork,
+  uploadWorkEvidence,
+  workPreviewUrl,
+  workStatusLabel,
+  workTypeLabel,
+  workUrl,
+} from '../workitems/api'
 import type { TransitionInput, WorkSummary } from '../workitems/api'
 import { getTaskBoard } from './board-api'
 import type { BoardCard, TaskBoard } from './board-api'
+const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
 const projectId = () => String(route.params.id)
@@ -29,6 +39,9 @@ const allItems = ref<WorkSummary[]>([])
 const board = ref<TaskBoard | null>(null)
 const busy = ref(true)
 const saving = ref(false)
+const uploading = ref(0)
+const uploadedFiles = ref<string[]>([])
+const fileInput = ref<HTMLInputElement | null>(null)
 const error = ref('')
 const dialogError = ref('')
 const transitionDialog = ref(false)
@@ -130,10 +143,11 @@ function openTransition(card: BoardCard, nextStatus = '') {
     duplicateOf: null,
   })
   dialogError.value = ''
+  uploadedFiles.value = []
   transitionDialog.value = true
 }
 async function applyTransition() {
-  if (!selectedCard.value || !transitionForm.toStatus) return
+  if (!selectedCard.value || !transitionForm.toStatus || uploading.value) return
   saving.value = true
   dialogError.value = ''
   try {
@@ -145,6 +159,42 @@ async function applyTransition() {
     dialogError.value = errorMessage(cause)
   } finally {
     saving.value = false
+  }
+}
+let uploadQueue: Promise<unknown> = Promise.resolve()
+function uploadToSelected(file: File): Promise<string> {
+  const card = selectedCard.value
+  if (!card) return Promise.reject(new Error('请先选择工作项'))
+  if (!file.size || file.size > 20 * 1024 * 1024) return Promise.reject(new Error('单个附件必须小于 20 MiB'))
+  uploading.value += 1
+  const operation = uploadQueue.then(async () => {
+    const attachment = await uploadWorkEvidence(projectId(), card.id, card.revision, file)
+    const current = await getWork(projectId(), card.id)
+    card.revision = current.item.revision
+    if (selectedCard.value?.id === card.id) {
+      transitionForm.revision = card.revision
+      uploadedFiles.value.push(file.name)
+    }
+    return workPreviewUrl(projectId(), card.id, attachment.id)
+  })
+  uploadQueue = operation.catch(() => undefined)
+  return operation.finally(() => {
+    uploading.value -= 1
+  })
+}
+async function uploadAttachments(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (files.length > 8 || files.reduce((size, file) => size + file.size, 0) > 20 * 1024 * 1024) {
+    dialogError.value = '一次最多选择 8 个文件，合计不能超过 20 MiB'
+    return
+  }
+  dialogError.value = ''
+  try {
+    for (const file of files) await uploadToSelected(file)
+  } catch (cause) {
+    dialogError.value = errorMessage(cause)
   }
 }
 function dropOn(targetColumn: string) {
@@ -269,7 +319,7 @@ function changeDisposition(value: string) {
       v-model="transitionDialog"
       :title="`${selectedCard?.itemKey || ''} · 状态流转`"
       width="min(570px, 94vw)"
-      :close-on-click-modal="!saving"
+      :close-on-click-modal="!saving && !uploading"
     >
       <ElAlert
         v-if="dialogError"
@@ -289,10 +339,22 @@ function changeDisposition(value: string) {
         />
       </ElSelect>
       <p class="muted">回退、重开或取消时须填写原因；修复与回归还需填写对应记录。</p>
-      <ElInput v-model="transitionForm.note" type="textarea" :rows="2" placeholder="流转说明或原因" />
+      <RichTextEditor
+        v-model="transitionForm.note"
+        label="流转说明或原因"
+        compact
+        :disabled="saving || !!uploading"
+        :image-upload="uploadToSelected"
+      />
       <template v-if="selectedCard?.type === 'BUG' && transitionForm.toStatus === 'VERIFYING'">
         <p>修复说明</p>
-        <ElInput v-model="transitionForm.fixSummary" type="textarea" :rows="3" />
+        <RichTextEditor
+          v-model="transitionForm.fixSummary"
+          label="修复说明"
+          compact
+          :disabled="saving || !!uploading"
+          :image-upload="uploadToSelected"
+        />
         <p>修复版本</p>
         <ElInput v-model="transitionForm.fixVersion" placeholder="可验证的构建或版本" />
       </template>
@@ -300,7 +362,13 @@ function changeDisposition(value: string) {
         v-if="selectedCard?.type === 'BUG' && ['CLOSED', 'REOPENED'].includes(transitionForm.toStatus)"
       >
         <p>测试回归记录</p>
-        <ElInput v-model="transitionForm.verificationNote" type="textarea" :rows="3" />
+        <RichTextEditor
+          v-model="transitionForm.verificationNote"
+          label="测试回归记录"
+          compact
+          :disabled="saving || !!uploading"
+          :image-upload="uploadToSelected"
+        />
       </template>
       <template v-if="transitionForm.toStatus === 'WONT_FIX'">
         <p>不处理类别</p>
@@ -315,7 +383,13 @@ function changeDisposition(value: string) {
           <ElOption value="OTHER" label="其他" />
         </ElSelect>
         <p>不处理原因</p>
-        <ElInput v-model="transitionForm.dispositionReason" type="textarea" :rows="3" />
+        <RichTextEditor
+          v-model="transitionForm.dispositionReason"
+          label="不处理原因"
+          compact
+          :disabled="saving || !!uploading"
+          :image-upload="uploadToSelected"
+        />
         <template v-if="transitionForm.dispositionType === 'DUPLICATE'">
           <p>关联原 BUG</p>
           <ElSelect v-model="transitionForm.duplicateOf" filterable placeholder="选择原 BUG">
@@ -328,9 +402,24 @@ function changeDisposition(value: string) {
           </ElSelect>
         </template>
       </template>
+      <div class="rich-attachments">
+        <input
+          ref="fileInput"
+          class="visually-hidden"
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,application/pdf,video/mp4,.txt,.log"
+          @change="uploadAttachments"
+        />
+        <ElButton :disabled="saving || !!uploading" @click="fileInput?.click()">添加附件</ElButton>
+        <p class="field-help">附件会立即保存到工作项；每次最多 8 个，合计不超过 20 MiB。</p>
+        <p v-if="uploadedFiles.length" class="field-help">已保存：{{ uploadedFiles.join('、') }}</p>
+      </div>
       <template #footer>
-        <ElButton :disabled="saving" @click="transitionDialog = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="applyTransition">确认流转</ElButton>
+        <ElButton :disabled="saving || !!uploading" @click="transitionDialog = false">取消</ElButton>
+        <ElButton type="primary" :loading="saving" :disabled="!!uploading" @click="applyTransition"
+          >确认流转</ElButton
+        >
       </template>
     </ElDialog>
   </section>
