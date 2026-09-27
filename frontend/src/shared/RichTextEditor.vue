@@ -4,6 +4,7 @@ import { ElAlert } from 'element-plus'
 import { Crepe } from '@milkdown/crepe'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
+import { preferPastedImageFile } from './image-paste'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import 'katex/dist/katex.min.css'
@@ -65,20 +66,8 @@ function labelToolbar() {
     }
   })
 }
-function preferPastedImageFile(event: ClipboardEvent) {
-  const clipboard = event.clipboardData
-  if (!clipboard?.getData('text/html')) return
-  const images = Array.from(clipboard.files).filter((file) =>
-    ['image/png', 'image/jpeg', 'image/webp'].includes(file.type),
-  )
-  if (!images.length) return
-  event.preventDefault()
-  event.stopImmediatePropagation()
-  const files = new DataTransfer()
-  for (const file of images) files.items.add(file)
-  editorContent?.dispatchEvent(
-    new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: files }),
-  )
+function onPaste(event: ClipboardEvent) {
+  if (editorContent) preferPastedImageFile(event, editorContent)
 }
 
 onMounted(async () => {
@@ -140,7 +129,7 @@ onMounted(async () => {
     instance.setReadonly(props.disabled)
     const content = host.value?.querySelector<HTMLElement>('.ProseMirror')
     editorContent = content || null
-    editorContent?.addEventListener('paste', preferPastedImageFile, true)
+    editorContent?.addEventListener('paste', onPaste, true)
     content?.setAttribute('aria-label', props.label || props.placeholder)
     content?.setAttribute('aria-multiline', 'true')
     if (instance.getMarkdown() !== props.modelValue)
@@ -167,7 +156,7 @@ watch(
 )
 onBeforeUnmount(() => {
   active = false
-  editorContent?.removeEventListener('paste', preferPastedImageFile, true)
+  editorContent?.removeEventListener('paste', onPaste, true)
   editorContent = null
   toolbarObserver?.disconnect()
   if (created) crepe?.destroy()
