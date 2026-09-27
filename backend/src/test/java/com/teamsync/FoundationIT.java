@@ -802,6 +802,57 @@ class FoundationIT {
         assertThat(data(request(developer, "GET", "/api/v1/inbox/work-notifications", null, null, null))
                 .get("total").asInt()).isZero();
     }
+    @Test void developerCanInitiateAndAssignTasksAndBugsWithinTheirProject() throws Exception {
+        var manager = login("platform");
+        String project = createProject(manager).get("id").asText();
+        String initiatorId = account("dev" + UUID.randomUUID().toString().substring(0, 8), false);
+        String assigneeId = account("dev" + UUID.randomUUID().toString().substring(0, 8), false);
+        String testerId = account("test" + UUID.randomUUID().toString().substring(0, 8), false);
+        for (var entry : Map.of(initiatorId, "DEVELOPMENT", assigneeId, "DEVELOPMENT", testerId, "TEST").entrySet()) {
+            var added = request(manager, "POST", "/api/v1/projects/" + project + "/members",
+                    JSON.writeValueAsString(Map.of("userId", entry.getKey(), "roles", java.util.List.of(entry.getValue()))),
+                    "application/json", csrf(manager));
+            assertThat(added.statusCode()).withFailMessage(added.body()).isEqualTo(201);
+        }
+        var initiator = login(accounts.selectById(initiatorId).getUsername());
+        var assignee = login(accounts.selectById(assigneeId).getUsername());
+        String base = "/api/v1/projects/" + project + "/work-items";
+        var eligible = request(initiator, "GET", base + "/eligible-members", null, null, null);
+        assertThat(eligible.statusCode()).isEqualTo(200);
+        assertThat(eligible.body()).contains(assigneeId, testerId);
+        var task = request(initiator, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "TASK", "title", "实现接口限流",
+                        "description", "补充接口请求限流逻辑", "priority", 2,
+                        "ownerId", assigneeId, "reviewerId", testerId,
+                        "collaboratorIds", java.util.List.of(initiatorId))), "application/json", csrf(initiator));
+        assertThat(task.statusCode()).withFailMessage(task.body()).isEqualTo(201);
+        assertThat(data(task).get("item").get("reporterId").asText()).isEqualTo(initiatorId);
+        assertThat(data(task).get("item").get("ownerId").asText()).isEqualTo(assigneeId);
+        assertThat(data(task).get("item").get("reviewerId").asText()).isEqualTo(testerId);
+        assertThat(data(request(assignee, "GET", "/api/v1/work-items/mine", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(data(request(assignee, "GET", "/api/v1/inbox/work-notifications", null, null, null))
+                .get("total").asInt()).isGreaterThanOrEqualTo(1);
+        var bugFields = new java.util.LinkedHashMap<String, Object>();
+        bugFields.put("type", "BUG"); bugFields.put("title", "接口重复响应");
+        bugFields.put("description", "高并发请求返回重复记录"); bugFields.put("priority", 2);
+        bugFields.put("severity", "MAJOR"); bugFields.put("ownerId", assigneeId);
+        bugFields.put("reviewerId", testerId); bugFields.put("environment", "开发环境");
+        bugFields.put("stepsToReproduce", "连续提交两次请求");
+        bugFields.put("expectedResult", "只返回一条记录"); bugFields.put("actualResult", "返回两条记录");
+        var bug = request(initiator, "POST", base, JSON.writeValueAsString(bugFields),
+                "application/json", csrf(initiator));
+        assertThat(bug.statusCode()).withFailMessage(bug.body()).isEqualTo(201);
+        assertThat(data(bug).get("item").get("ownerId").asText()).isEqualTo(assigneeId);
+        assertThat(data(bug).get("item").get("reviewerId").asText()).isEqualTo(testerId);
+        var requirement = request(initiator, "POST", base,
+                JSON.writeValueAsString(Map.of("type", "REQUIREMENT", "title", "研发提出需求",
+                        "description", "仅用于验证角色边界", "acceptanceCriteria", "已检查权限", "priority", 2)),
+                "application/json", csrf(initiator));
+        assertThat(requirement.statusCode()).isEqualTo(403);
+        var outsider = login("member");
+        assertThat(request(outsider, "GET", base + "/eligible-members", null, null, null).statusCode()).isEqualTo(404);
+    }
     @Test void workItemsPinDocumentVersionsRejectDependencyCyclesAndProtectEvidence() throws Exception {
         var manager = login("platform");
         String project = createProject(manager).get("id").asText();

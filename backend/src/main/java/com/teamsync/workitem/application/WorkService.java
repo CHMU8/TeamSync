@@ -335,8 +335,10 @@ public class WorkService {
                     && Set.of("NEW", "TRIAGE", "REOPENED").contains(row.status()));
     }
     private static boolean canAssign(String actorId, List<String> roles, String type) {
-        return roles.contains("MANAGER") || (!type.equals("BUG") && roles.contains("PRODUCT"))
-                || (type.equals("BUG") && roles.contains("TEST"));
+        return roles.contains("MANAGER")
+                || (type.equals("REQUIREMENT") && roles.contains("PRODUCT"))
+                || (type.equals("TASK") && (roles.contains("PRODUCT") || roles.contains("DEVELOPMENT")))
+                || (type.equals("BUG") && (roles.contains("TEST") || roles.contains("DEVELOPMENT")));
     }
     private List<String> allowedTransitions(String actorId, WorkRow row) {
         return allowedTransitionsFor(actorId, row, projects.detail(actorId, row.projectId()).roles());

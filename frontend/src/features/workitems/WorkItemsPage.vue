@@ -112,8 +112,8 @@ watch(
   async () => {
     page.value = 1
     await load()
-    if (route.query.create === 'TASK' && typeof route.query.parentId === 'string') {
-      await openCreate('TASK', route.query.parentId)
+    if (route.query.create === 'TASK') {
+      await openCreate('TASK', typeof route.query.parentId === 'string' ? route.query.parentId : null)
     }
   },
   { immediate: true },

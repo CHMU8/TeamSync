@@ -325,8 +325,11 @@ watch(() => route.params.id, load, { immediate: true })
           <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
             >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
           ><ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+          <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`"
+            ><ElButton type="primary">发起工作项</ElButton></RouterLink
+          >
           <RouterLink :to="`/projects/${projectId()}/documents`"
-            ><ElButton type="primary">进入资料中心</ElButton></RouterLink
+            ><ElButton>进入资料中心</ElButton></RouterLink
           >
           <RouterLink :to="`/projects/${projectId()}/work-items`"
             ><ElButton>需求、任务与 BUG</ElButton></RouterLink
