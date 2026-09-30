@@ -7,6 +7,7 @@ import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
 import { getInboxCounts } from '../features/inbox/api'
 import AppIcon from '../shared/AppIcon.vue'
+import ProjectSidebarTree from '../features/projects/ProjectSidebarTree.vue'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
@@ -51,6 +52,7 @@ async function logout() {
         ><span>合拍 <small>TeamSync</small></span></RouterLink
       >
       <p class="sidebar-label">协作空间</p>
+      <ProjectSidebarTree />
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><AppIcon name="projects" /> 项目空间</RouterLink>
         <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>

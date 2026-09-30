@@ -12,9 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,6 +34,13 @@ public class ProjectService {
                 projects.countVisible(userId), page, size);
     }
     @Transactional(readOnly = true)
+    public List<ProjectTreeEntry> tree(String userId) {
+        identities.view(userId);
+        Set<String> creatable = new HashSet<>(projects.creatableParentIds(userId));
+        return projects.treeVisible(userId).stream()
+                .map(row -> new ProjectTreeEntry(ProjectView.from(row), creatable.contains(row.id()))).toList();
+    }
+    @Transactional(readOnly = true)
     public ProjectDetail detail(String userId, String projectId) {
         identities.view(userId);
         ProjectRow project = projects.findVisible(projectId, userId);
@@ -41,17 +48,37 @@ public class ProjectService {
         return new ProjectDetail(ProjectView.from(project), projects.roles(projectId, userId));
     }
     @Transactional
-    public ProjectDetail create(String userId, String projectKey, String name, String description, int priority) {
-        identities.requirePlatformAdminForWrite(userId);
+    public ProjectDetail create(String userId, String parentId, String name, String description, Integer priority) {
+        identities.serializePermissionChange();
+        ProjectRow parent = null;
+        if (parentId == null) identities.requirePlatformAdmin(userId);
+        else parent = requireManager(userId, parentId, true);
+        int initialPriority = priority == null ? 2 : priority;
+        if (initialPriority < 0 || initialPriority > 3)
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "PRIORITY_INVALID", "项目优先级不正确");
+        String normalizedName = name.trim();
+        String baseKey = ProjectKeys.initials(normalizedName);
+        String projectKey = baseKey;
+        for (int sequence = 2; projects.countKey(projectKey) != 0; sequence++)
+            projectKey = ProjectKeys.candidate(baseKey, sequence);
         Instant now = Instant.now();
-        ProjectRow project = new ProjectRow(UUID.randomUUID().toString(), projectKey.toUpperCase(Locale.ROOT),
-                name.trim(), description == null ? "" : description.trim(), priority, "PLANNING", userId,
+        ProjectRow project = new ProjectRow(UUID.randomUUID().toString(), parentId, projectKey,
+                normalizedName, description == null ? "" : description.trim(), initialPriority, "PLANNING", userId,
                 null, now, 0);
         projects.insert(project);
-        projects.addMember(project.id(), userId, now);
-        projects.addRole(project.id(), userId, "MANAGER");
+        if (parent == null) {
+            projects.addMember(project.id(), userId, now);
+            projects.addRole(project.id(), userId, "MANAGER");
+        } else {
+            for (var member : projects.members(parentId)) {
+                if (!member.enabled()) continue;
+                projects.addMember(project.id(), member.id(), now);
+                for (String role : projects.roles(parentId, member.id()))
+                    projects.addRole(project.id(), member.id(), role);
+            }
+        }
         projects.recordCreated(UUID.randomUUID().toString(), project.id(), userId, now);
-        return new ProjectDetail(ProjectView.from(project), List.of("MANAGER"));
+        return detail(userId, project.id());
     }
     @Transactional
     public ProjectDetail update(String actorId, String projectId, String name, String description, int priority,
@@ -72,6 +99,7 @@ public class ProjectService {
     public ProjectDetail archive(String actorId, String projectId, long revision) {
         ProjectRow project = requireManager(actorId, projectId, true);
         requireRevision(project, revision);
+        if (projects.countActiveChildren(projectId) > 0) throw conflict("请先归档当前项目下的子项目");
         if (projects.archiveProject(projectId, revision) != 1) throw conflict("项目已归档或状态已变化");
         projects.cancelProjectTodos(projectId);
         audit(projectId, actorId, "PROJECT_ARCHIVED", projectId);
@@ -81,6 +109,8 @@ public class ProjectService {
     public ProjectDetail restore(String actorId, String projectId, long revision) {
         ProjectRow project = requireManager(actorId, projectId, false);
         requireRevision(project, revision);
+        if (project.parentId() != null && projects.lockProject(project.parentId()).status().equals("ARCHIVED"))
+            throw conflict("请先恢复上级项目");
         if (projects.restoreProject(projectId, revision) != 1) throw conflict("项目尚未归档或状态已变化");
         audit(projectId, actorId, "PROJECT_RESTORED", projectId);
         return detail(actorId, projectId);
@@ -249,6 +279,7 @@ public class ProjectService {
     private static BusinessException stale() { return new BusinessException(HttpStatus.CONFLICT, "STALE_PROJECT", "项目信息已变化，请刷新后重试"); }
     private static BusinessException conflict(String message) { return new BusinessException(HttpStatus.CONFLICT, "PROJECT_CONFLICT", message); }
     public record ProjectDetail(ProjectView project, List<String> roles) {}
+    public record ProjectTreeEntry(ProjectView project, boolean canCreateChild) {}
     public record ProjectMember(String id, String username, String displayName, boolean enabled, List<String> roles) {}
     public record SubsystemView(String id, String projectId, String name, String description, String ownerId,
                                 boolean restricted) {

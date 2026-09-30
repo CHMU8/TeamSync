@@ -18,7 +18,7 @@ import { errorMessage } from '../../shared/http'
 import { renderMarkdown } from '../../shared/markdown'
 import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
-import { listAllWork, workStatusLabel, workUrl } from '../workitems/api'
+import { listAllWork, workStatusLabel, workStatusType, workUrl } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
 import {
   editDraft,
@@ -422,7 +422,13 @@ async function saveSettings() {
               <span class="planning-date">{{ formatDate(row.workDate) }}</span>
               <RouterLink :to="workUrl(projectId(), row.itemId)">
                 <strong>{{ row.itemKey }} · {{ row.title }}</strong>
-                <small>{{ workStatusLabel(row.status) }}</small>
+                <ElTag
+                  :type="workStatusType(row.status)"
+                  :class="`work-status--${row.status.toLowerCase()} planning-status-tag`"
+                  effect="light"
+                  size="small"
+                  >{{ workStatusLabel(row.status) }}</ElTag
+                >
               </RouterLink>
               <span>{{ memberName(row.userId) }}</span>
               <strong>{{ row.hours }} 小时</strong>

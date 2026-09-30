@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElOption, ElSelect } from 'element-plus'
 import RichTextEditor from '../../shared/RichTextEditor.vue'
 import type { AccountOption } from '../accounts/api'
@@ -22,6 +22,8 @@ const emit = defineEmits<{
   scopeChanged: [subsystemId: string | null]
 }>()
 const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
+const showExtra = ref(props.mode === 'edit' || Boolean(props.initial.parentId))
+const taskBasic = computed(() => form.type === 'TASK' && props.mode === 'create' && !showExtra.value)
 const dateText = ref(props.initial.targetDate || '')
 const estimateText = ref<string | number>(
   props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
@@ -71,6 +73,7 @@ watch(
   (value) => {
     clearPending()
     Object.assign(form, { ...value, collaboratorIds: [...value.collaboratorIds] })
+    showExtra.value = props.mode === 'edit' || Boolean(value.parentId)
     dateText.value = value.targetDate || ''
     estimateText.value = value.estimatedHours == null ? '' : String(value.estimatedHours)
   },
@@ -163,7 +166,7 @@ function submit() {
           label="描述"
           :disabled="busy"
           :image-upload="queueImage" /></ElFormItem
-      ><ElFormItem v-if="form.type !== 'BUG'" label="验收标准"
+      ><ElFormItem v-if="form.type === 'REQUIREMENT'" label="验收标准"
         ><RichTextEditor
           v-model="form.acceptanceCriteria"
           label="验收标准"
@@ -171,7 +174,15 @@ function submit() {
           :disabled="busy"
           :image-upload="queueImage"
       /></ElFormItem>
-      <div class="work-form-grid">
+      <ElButton
+        v-if="form.type === 'TASK' && mode === 'create'"
+        text
+        type="primary"
+        class="work-more-toggle"
+        @click="showExtra = !showExtra"
+        >{{ showExtra ? '收起更多设置' : '展开更多设置（验收人、排期等）' }}</ElButton
+      >
+      <div v-if="!taskBasic" class="work-form-grid">
         <ElFormItem label="子系统"
           ><ElSelect v-model="form.subsystemId" :disabled="busy || mode === 'edit'"
             ><ElOption value="" label="项目公共区" /><ElOption
@@ -200,7 +211,7 @@ function submit() {
               :key="member.id"
               :value="member.id"
               :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem
-        ><ElFormItem :label="form.type === 'BUG' ? '回归验证人' : '验收人'"
+        ><ElFormItem v-if="!taskBasic" :label="form.type === 'BUG' ? '回归验证人' : '验收人'"
           ><ElSelect
             v-model="form.reviewerId"
             filterable
@@ -214,7 +225,7 @@ function submit() {
               :label="`${member.displayName} (${member.username})`" /></ElSelect
         ></ElFormItem>
       </div>
-      <ElFormItem label="协作者"
+      <ElFormItem v-if="!taskBasic" label="协作者"
         ><ElSelect
           v-model="form.collaboratorIds"
           multiple
@@ -228,7 +239,7 @@ function submit() {
             :value="member.id"
             :label="`${member.displayName} (${member.username})`" /></ElSelect
       ></ElFormItem>
-      <div class="work-form-grid">
+      <div v-if="!taskBasic" class="work-form-grid">
         <ElFormItem label="目标日期"
           ><input v-model="dateText" type="date" class="plain-input" :disabled="busy" /></ElFormItem
         ><ElFormItem label="估算工时"
@@ -242,7 +253,7 @@ function submit() {
             :disabled="busy"
         /></ElFormItem>
       </div>
-      <ElFormItem label="目标版本"
+      <ElFormItem v-if="!taskBasic" label="目标版本"
         ><ElInput
           v-model="form.targetVersion"
           maxlength="64"

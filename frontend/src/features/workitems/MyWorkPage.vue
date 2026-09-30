@@ -3,7 +3,7 @@ import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { listMine, workStatusLabel, workTypeLabel, workUrl } from './api'
+import { listMine, workStatusLabel, workStatusType, workTypeLabel, workUrl } from './api'
 import type { WorkSummary } from './api'
 
 const items = ref<WorkSummary[]>([])
@@ -59,7 +59,12 @@ onMounted(load)
           <span class="project-key">{{ item.itemKey }}</span
           ><ElTag effect="plain">{{ workTypeLabel(item.type) }}</ElTag
           ><ElTag v-if="item.blocked" type="danger" effect="plain">阻塞</ElTag
-          ><ElTag type="info" effect="plain">{{ workStatusLabel(item.status) }}</ElTag>
+          ><ElTag
+            :type="workStatusType(item.status)"
+            :class="`work-status--${item.status.toLowerCase()}`"
+            effect="light"
+            >{{ workStatusLabel(item.status) }}</ElTag
+          >
         </div>
         <h2>{{ item.title }}</h2>
         <div class="work-card-foot">

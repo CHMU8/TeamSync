@@ -26,13 +26,17 @@ public class ProjectController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.of(projects.list(user.id(), page, size));
     }
+    @GetMapping("/tree")
+    public ApiResponse<List<ProjectService.ProjectTreeEntry>> tree(@AuthenticationPrincipal AccountPrincipal user) {
+        return ApiResponse.of(projects.tree(user.id()));
+    }
     @GetMapping("/{projectId}")
     public ApiResponse<ProjectService.ProjectDetail> detail(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String projectId) {
         return ApiResponse.of(projects.detail(user.id(), projectId));
     }
     @PostMapping
     public ResponseEntity<ApiResponse<ProjectService.ProjectDetail>> create(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody CreateProject request) {
-        var result = projects.create(user.id(), request.key(), request.name(), request.description(), request.priority());
+        var result = projects.create(user.id(), request.parentId(), request.name(), request.description(), request.priority());
         return ResponseEntity.created(URI.create("/api/v1/projects/" + result.project().id())).body(ApiResponse.of(result));
     }
     @PutMapping("/{projectId}")
@@ -106,10 +110,10 @@ public class ProjectController {
                 request.name(), request.description(), request.ownerId(), request.restricted(), request.memberIds()));
     }
     public record CreateProject(
-            @NotBlank @Pattern(regexp = "[A-Za-z][A-Za-z0-9]{0,11}", message = "代号应以字母开头，最多 12 位字母或数字") String key,
+            String parentId,
             @NotBlank @Size(max = 100) String name,
             @Size(max = 2000) String description,
-            @NotNull @Min(0) @Max(3) Integer priority) {}
+            @Min(0) @Max(3) Integer priority) {}
     public record UpdateProject(@NotBlank @Size(max = 100) String name, @Size(max = 2000) String description,
             @NotNull @Min(0) @Max(3) Integer priority, @NotBlank String status, @NotBlank String ownerId,
             LocalDate targetDate, @NotNull @Min(0) Long revision) {}

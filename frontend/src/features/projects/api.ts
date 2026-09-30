@@ -1,7 +1,8 @@
-import { get, post, put, remove } from '../../shared/http'
+import { ApiError, get, post, put, remove } from '../../shared/http'
 import type { AccountOption } from '../accounts/api'
 export interface Project {
   id: string
+  parentId: string | null
   projectKey: string
   name: string
   description: string
@@ -22,11 +23,17 @@ export interface ProjectDetail {
   project: Project
   roles: string[]
 }
+export interface ProjectTreeEntry {
+  project: Project
+  canCreateChild: boolean
+}
+export interface ProjectTreeSnapshot {
+  entries: ProjectTreeEntry[]
+  legacy: boolean
+}
 export interface CreateProject {
-  key: string
   name: string
-  description: string
-  priority: number
+  parentId?: string | null
 }
 export interface ProjectMember {
   id: string
@@ -55,6 +62,47 @@ export interface SubsystemChange {
   memberIds: string[]
 }
 export const listProjects = (page = 1) => get<Page<Project>>(`/projects?page=${page}&size=12`)
+const treeFormatError = () =>
+  new ApiError(200, 'PROJECT_TREE_INVALID', '项目目录数据格式不正确，请确认前后端版本一致')
+
+function projectFromTree(value: unknown): { project: Project; legacy: boolean } {
+  if (typeof value !== 'object' || value === null) throw treeFormatError()
+  const row = value as Record<string, unknown>
+  if (
+    typeof row.id !== 'string' ||
+    typeof row.name !== 'string' ||
+    typeof row.projectKey !== 'string' ||
+    typeof row.status !== 'string' ||
+    (row.parentId != null && typeof row.parentId !== 'string')
+  )
+    throw treeFormatError()
+  return {
+    project: { ...(row as unknown as Project), parentId: (row.parentId as string | null) ?? null },
+    legacy: !('parentId' in row),
+  }
+}
+
+export function parseProjectTree(value: unknown): ProjectTreeSnapshot {
+  if (!Array.isArray(value)) throw treeFormatError()
+  let legacy = false
+  const entries = value.map((item: unknown) => {
+    if (typeof item !== 'object' || item === null) throw treeFormatError()
+    const row = item as Record<string, unknown>
+    if ('project' in row) {
+      const parsed = projectFromTree(row.project)
+      if (parsed.legacy || typeof row.canCreateChild !== 'boolean') legacy = true
+      return { project: parsed.project, canCreateChild: row.canCreateChild === true }
+    }
+    const parsed = projectFromTree(row)
+    legacy = true
+    return { project: parsed.project, canCreateChild: false }
+  })
+  return { entries, legacy }
+}
+
+export const listProjectTreeSnapshot = async () => parseProjectTree(await get<unknown>('/projects/tree'))
+export const listProjectTree = async () =>
+  (await listProjectTreeSnapshot()).entries.map((entry) => entry.project)
 export const getProject = (id: string) => get<ProjectDetail>(`/projects/${encodeURIComponent(id)}`)
 export const createProject = (body: CreateProject) => post<ProjectDetail>('/projects', body)
 const projectPath = (id: string) => `/projects/${encodeURIComponent(id)}`
@@ -104,3 +152,13 @@ export const projectStatusLabel = (status: string) =>
       ARCHIVED: '已归档',
     }) as Record<string, string>
   )[status] || status
+export const projectStatusType = (status: string) =>
+  (
+    ({
+      PLANNING: 'info',
+      ACTIVE: 'primary',
+      PAUSED: 'warning',
+      COMPLETED: 'success',
+      ARCHIVED: 'info',
+    }) as Record<string, 'primary' | 'success' | 'warning' | 'info'>
+  )[status] || 'info'

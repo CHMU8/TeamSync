@@ -27,8 +27,9 @@
 | 方法   | 路径                                       | 权限与行为                                                       |
 | ------ | ------------------------------------------ | ---------------------------------------------------------------- |
 | GET    | `/projects?page=1&size=20`                 | 当前用户参与的项目；`size` 不超过 100                            |
+| GET    | `/projects/tree`                           | 当前用户可访问的完整项目目录及每个节点的下级创建权限             |
 | GET    | `/projects/{id}`                           | 可访问的项目及本人角色；非成员与不存在均返回 404                 |
-| POST   | `/projects`                                | 平台管理员创建项目，自动加入并获得 `MANAGER` 角色                |
+| POST   | `/projects`                                | 创建根项目或子项目；按名称自动生成唯一编号                       |
 | PUT    | `/projects/{id}`                           | 项目经理编辑 `name/description/priority/status/ownerId/revision` |
 | POST   | `/projects/{id}/archive`                   | 项目经理提交 `revision`，归档项目并保留原状态                    |
 | POST   | `/projects/{id}/restore`                   | 项目经理提交 `revision`，恢复归档前状态                          |
@@ -38,9 +39,11 @@
 | PUT    | `/projects/{id}/members/{userId}/roles`    | 项目经理提交 `roles` 替换角色集合                                |
 | DELETE | `/projects/{id}/members/{userId}`          | 项目经理移出成员，受限授权同步撤销                               |
 
-创建项目字段：`key`（字母开头，最多 12 位字母或数字）、`name`（非空，最多 100 字）、`description`（可选，最多 2000 字）、`priority`（整数 0—3）。代号统一转为大写，重复返回 409。项目列表每项包含字符串 `id`、`projectKey`、`name`、`description`、`priority`、`status`、`ownerId`、`createdAt`、`revision`。更新必须提供当前 `revision`，过期返回 409。
+创建项目只需 `name`（非空，最多 100 字）；可选 `parentId`、`description`（最多 2000 字）和 `priority`（整数 0—3，默认 2）。无 `parentId` 时仅平台管理员可创建根项目；有 `parentId` 时须为父项目经理，且父项目未归档。编号由名称首字母生成大写缩写，重号自动追加数字，最多 12 位。子项目复制父项目创建当时的启用成员及角色，此后独立维护权限。项目列表每项包含字符串 `id`、`parentId`、`projectKey`、`name`、`description`、`priority`、`status`、`ownerId`、`createdAt`、`revision`。更新必须提供当前 `revision`，过期返回 409。
 
-状态可设置为 `PLANNING/ACTIVE/PAUSED/COMPLETED`；`ARCHIVED` 通过独立归档接口进入。归档后项目仍可读，但成员、子系统和项目设置不可写。负责人必须是可用项目成员；移出负责人前要先转交。项目至少保留一名可用经理。项目角色为 `PRODUCT/DESIGN/DEVELOPMENT/TEST/MANAGER`，一个成员可有多个。
+`/projects/tree` 返回数组，每项为 `{project, canCreateChild}`。左侧项目树依据 `parentId` 展开，只有可创建下级的节点显示“＋”；创建弹窗展示从根到父项目的路径，顶层创建单独标明“项目目录顶层”。
+
+状态可设置为 `PLANNING/ACTIVE/PAUSED/COMPLETED`；`ARCHIVED` 通过独立归档接口进入。有未归档子项目时不能归档父项目。归档后项目仍可读，但成员、子系统和项目设置不可写。负责人必须是可用项目成员；移出负责人前要先转交。项目至少保留一名可用经理。项目角色为 `PRODUCT/DESIGN/DEVELOPMENT/TEST/MANAGER`，一个成员可有多个。
 
 ## 子系统
 

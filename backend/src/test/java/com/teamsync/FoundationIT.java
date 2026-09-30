@@ -222,9 +222,74 @@ class FoundationIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_project_member WHERE project_id=? AND user_id=?", Long.class, id, adminId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT role_code FROM ts_project_role WHERE project_id=? AND user_id=?", String.class, id, adminId)).isEqualTo("MANAGER");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_audit_event WHERE project_id=?", Long.class, id)).isEqualTo(1);
-        var duplicate = request(client, "POST", "/api/v1/projects", JSON.writeValueAsString(Map.of("key", project.get("projectKey").asText(), "name", "重复项目", "priority", 2)), "application/json", csrf(client));
-        assertThat(duplicate.statusCode()).isEqualTo(409);
+        var duplicate = request(client, "POST", "/api/v1/projects", JSON.writeValueAsString(Map.of("name", "集成测试项目")), "application/json", csrf(client));
+        assertThat(duplicate.statusCode()).isEqualTo(201);
+        assertThat(data(duplicate).get("project").get("projectKey").asText()).isNotEqualTo(project.get("projectKey").asText());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ts_project WHERE project_key=?", Long.class, project.get("projectKey").asText())).isEqualTo(1);
+    }
+    @Test void projectTreeSupportsNestedCreationAutomaticKeysAndInheritedMembers() throws Exception {
+        var admin = login("platform");
+        var rootResponse = request(admin, "POST", "/api/v1/projects",
+                JSON.writeValueAsString(Map.of("name", "浙工业")), "application/json", csrf(admin));
+        assertThat(rootResponse.statusCode()).withFailMessage(rootResponse.body()).isEqualTo(201);
+        var root = data(rootResponse).get("project");
+        String rootId = root.get("id").asText();
+        assertThat(root.get("projectKey").asText()).isEqualTo("ZGY");
+        assertThat(root.get("parentId").isNull()).isTrue();
+        projects.addMember(rootId, memberId, Instant.now());
+        projects.addRole(rootId, memberId, "MANAGER");
+        var manager = login("member");
+        var phaseResponse = request(manager, "POST", "/api/v1/projects",
+                JSON.writeValueAsString(Map.of("name", "一期", "parentId", rootId)), "application/json", csrf(manager));
+        assertThat(phaseResponse.statusCode()).withFailMessage(phaseResponse.body()).isEqualTo(201);
+        var phase = data(phaseResponse).get("project");
+        String phaseId = phase.get("id").asText();
+        assertThat(phase.get("parentId").asText()).isEqualTo(rootId);
+        assertThat(phase.get("projectKey").asText()).isEqualTo("YQ");
+        assertThat(phase.get("ownerId").asText()).isEqualTo(memberId);
+        assertThat(projects.countMember(phaseId, adminId)).isEqualTo(1);
+        assertThat(projects.roles(phaseId, adminId)).contains("MANAGER");
+        var systemResponse = request(manager, "POST", "/api/v1/projects",
+                JSON.writeValueAsString(Map.of("name", "A系统", "parentId", phaseId)), "application/json", csrf(manager));
+        assertThat(systemResponse.statusCode()).withFailMessage(systemResponse.body()).isEqualTo(201);
+        var system = data(systemResponse).get("project");
+        assertThat(system.get("parentId").asText()).isEqualTo(phaseId);
+        assertThat(system.get("projectKey").asText()).isEqualTo("AXT");
+        var repeated = request(manager, "POST", "/api/v1/projects",
+                JSON.writeValueAsString(Map.of("name", "A系统", "parentId", phaseId)), "application/json", csrf(manager));
+        assertThat(data(repeated).get("project").get("projectKey").asText()).isEqualTo("AXT2");
+        var tree = data(request(manager, "GET", "/api/v1/projects/tree", null, null, null));
+        assertThat(tree.toString()).contains(rootId, phaseId, system.get("id").asText());
+        for (JsonNode entry : tree) {
+            String id = entry.get("project").get("id").asText();
+            if (id.equals(rootId) || id.equals(phaseId))
+                assertThat(entry.get("canCreateChild").asBoolean()).isTrue();
+        }
+        var outsider = login("otheradmin");
+        assertThat(request(outsider, "GET", "/api/v1/projects/" + phaseId, null, null, null).statusCode()).isEqualTo(404);
+        var rejected = request(outsider, "POST", "/api/v1/projects",
+                JSON.writeValueAsString(Map.of("name", "越权子项目", "parentId", phaseId)), "application/json", csrf(outsider));
+        assertThat(rejected.statusCode()).isEqualTo(404);
+        var parentArchive = request(admin, "POST", "/api/v1/projects/" + rootId + "/archive",
+                JSON.writeValueAsString(Map.of("revision", 0)), "application/json", csrf(admin));
+        assertThat(parentArchive.statusCode()).isEqualTo(409);
+        for (String childId : new String[]{system.get("id").asText(), data(repeated).get("project").get("id").asText()}) {
+            assertThat(request(manager, "POST", "/api/v1/projects/" + childId + "/archive",
+                    JSON.writeValueAsString(Map.of("revision", 0)), "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        }
+        assertThat(request(manager, "POST", "/api/v1/projects/" + phaseId + "/archive",
+                JSON.writeValueAsString(Map.of("revision", 0)), "application/json", csrf(manager)).statusCode()).isEqualTo(200);
+        assertThat(request(admin, "POST", "/api/v1/projects/" + rootId + "/archive",
+                JSON.writeValueAsString(Map.of("revision", 0)), "application/json", csrf(admin)).statusCode()).isEqualTo(200);
+        var archivedTree = data(request(manager, "GET", "/api/v1/projects/tree", null, null, null));
+        for (JsonNode entry : archivedTree) {
+            if (entry.get("project").get("id").asText().equals(rootId))
+                assertThat(entry.get("canCreateChild").asBoolean()).isFalse();
+        }
+        assertThat(request(manager, "POST", "/api/v1/projects/" + phaseId + "/restore",
+                JSON.writeValueAsString(Map.of("revision", 1)), "application/json", csrf(manager)).statusCode()).isEqualTo(409);
+        assertThat(request(admin, "POST", "/api/v1/projects/" + rootId + "/restore",
+                JSON.writeValueAsString(Map.of("revision", 1)), "application/json", csrf(admin)).statusCode()).isEqualTo(200);
     }
     @Test void platformAdminDoesNotBypassProjectIsolation() throws Exception {
         JsonNode project = createProject(login("platform"));

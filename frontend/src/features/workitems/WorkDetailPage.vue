@@ -39,6 +39,7 @@ import {
   workPreviewUrl,
   workSeverityLabel,
   workStatusLabel,
+  workStatusType,
   workTypeLabel,
   workUrl,
 } from './api'
@@ -69,7 +70,6 @@ const saving = ref(false)
 const error = ref('')
 const dialogError = ref('')
 useVisibleErrors(error, dialogError)
-const tab = ref<'overview' | 'comments' | 'history'>('overview')
 const editDialog = ref(false)
 const transitionDialog = ref(false)
 const linkDialog = ref(false)
@@ -119,10 +119,12 @@ async function load() {
       listSubsystems(projectId()),
       listWorkComments(projectId(), itemId(), commentPage.value),
     ])
+    const people = await eligibleWorkMembers(projectId(), currentDetail.item.subsystemId)
     if (current === requestId) {
       detail.value = currentDetail
       project.value = currentProject
       members.value = currentMembers
+      eligible.value = people
       subsystems.value = scopes
       comments.value = discussion.items
       commentTotal.value = discussion.total
@@ -412,15 +414,6 @@ watch(
   },
   { immediate: true },
 )
-watch(tab, async (value) => {
-  if (value === 'comments' && detail.value) {
-    try {
-      eligible.value = await eligibleWorkMembers(projectId(), detail.value.item.subsystemId)
-    } catch (cause) {
-      error.value = errorMessage(cause)
-    }
-  }
-})
 watch(
   () => [commentForm.body, commentForm.mentionUserIds.join(',')],
   () => {
@@ -446,9 +439,12 @@ watch(
         </div>
         <div class="heading-actions">
           <ElTag effect="plain">{{ priorityLabel(detail.item.priority) }}</ElTag
-          ><ElTag :type="detail.item.blocked ? 'danger' : 'info'" effect="plain">{{
-            detail.item.blocked ? '阻塞' : workStatusLabel(detail.item.status)
-          }}</ElTag
+          ><ElTag
+            :type="workStatusType(detail.item.status)"
+            :class="`work-status--${detail.item.status.toLowerCase()}`"
+            effect="light"
+            >{{ workStatusLabel(detail.item.status) }}</ElTag
+          ><ElTag v-if="detail.item.blocked" type="danger" effect="light">阻塞</ElTag
           ><ElButton v-if="detail.canEdit" @click="openEdit">编辑</ElButton>
           <RouterLink
             v-if="detail.item.type === 'REQUIREMENT' && detail.canCoordinate"
@@ -458,262 +454,269 @@ watch(
         </div>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
-      <div class="document-tabs">
-        <ElButton :type="tab === 'overview' ? 'primary' : 'default'" @click="tab = 'overview'">详情</ElButton
-        ><ElButton :type="tab === 'comments' ? 'primary' : 'default'" @click="tab = 'comments'"
-          >反馈讨论 · {{ commentTotal }}</ElButton
-        ><ElButton :type="tab === 'history' ? 'primary' : 'default'" @click="tab = 'history'"
-          >操作历史</ElButton
-        >
-      </div>
-      <template v-if="tab === 'overview'"
-        ><article class="detail-panel section-panel">
-          <div class="section-title">
-            <h2>工作项信息</h2>
-            <div v-if="!archived()" class="heading-actions">
-              <ElButton
-                v-for="status in detail.allowedTransitions"
-                :key="status"
-                type="primary"
-                plain
-                @click="openTransition(status)"
-                >{{ status === 'CANCELLED' ? '取消工作项' : workStatusLabel(status) }}</ElButton
-              ><ElButton v-if="detail.canEdit" @click="openBlocked">{{
-                detail.item.blocked ? '解除阻塞' : '标记阻塞'
-              }}</ElButton>
-            </div>
+      <article class="detail-panel section-panel">
+        <div class="section-title">
+          <h2>工作项信息</h2>
+          <div v-if="!archived()" class="heading-actions">
+            <ElButton
+              v-for="status in detail.allowedTransitions"
+              :key="status"
+              type="primary"
+              plain
+              @click="openTransition(status)"
+              >{{ status === 'CANCELLED' ? '取消工作项' : workStatusLabel(status) }}</ElButton
+            ><ElButton v-if="detail.canEdit" @click="openBlocked">{{
+              detail.item.blocked ? '解除阻塞' : '标记阻塞'
+            }}</ElButton>
           </div>
-          <div
-            v-if="detail.item.description"
-            class="markdown-preview rich-content"
-            v-html="renderMarkdown(detail.item.description)"
-          ></div>
-          <p v-else class="muted">暂无说明</p>
-          <dl class="project-facts">
-            <div>
-              <dt>状态 / 负责人</dt>
-              <dd>{{ workStatusLabel(detail.item.status) }} · {{ nameOf(detail.item.ownerId) }}</dd>
-            </div>
-            <div>
-              <dt>{{ detail.item.type === 'BUG' ? '验证人' : '验收人' }}</dt>
-              <dd>{{ nameOf(detail.item.reviewerId) }}</dd>
-            </div>
-            <div>
-              <dt>归属</dt>
-              <dd>
-                {{
-                  detail.item.subsystemId
-                    ? subsystems.find((item) => item.id === detail?.item.subsystemId)?.name || '子系统'
-                    : '项目公共区'
-                }}
-              </dd>
-            </div>
-            <div v-if="detail.item.targetDate">
-              <dt>目标日期</dt>
-              <dd>{{ detail.item.targetDate }}</dd>
-            </div>
-            <div v-if="detail.item.targetVersion">
-              <dt>目标版本</dt>
-              <dd>{{ detail.item.targetVersion }}</dd>
-            </div>
-            <div v-if="detail.item.estimatedHours != null">
-              <dt>估算工时</dt>
-              <dd>{{ detail.item.estimatedHours }} 小时</dd>
-            </div>
-            <div v-if="detail.item.blocked">
-              <dt>阻塞原因</dt>
-              <dd class="markdown-preview rich-content" v-html="renderMarkdown(detail.item.blockReason)"></dd>
-            </div>
-            <div v-if="detail.parent">
-              <dt>所属需求或任务</dt>
-              <dd>
-                <RouterLink :to="workUrl(projectId(), detail.parent.id)">{{
-                  detail.parent.itemKey + ' · ' + detail.parent.title
-                }}</RouterLink>
-              </dd>
-            </div>
-          </dl>
-        </article>
-        <article v-if="detail.children.length" class="detail-panel section-panel">
-          <h2>拆分工作项</h2>
-          <div class="attachment-list">
-            <RouterLink
-              v-for="child in detail.children"
-              :key="child.id"
-              :to="workUrl(projectId(), child.id)"
-              class="attachment-link"
-              >{{ child.itemKey }} · {{ child.title }} · {{ workStatusLabel(child.status) }}</RouterLink
-            >
-          </div>
-        </article>
-        <article
-          v-if="detail.item.type === 'REQUIREMENT' || detail.item.type === 'TASK'"
-          class="detail-panel section-panel"
-        >
-          <h2>验收标准</h2>
-          <div
-            v-if="detail.item.acceptanceCriteria"
-            class="markdown-preview rich-content"
-            v-html="renderMarkdown(detail.item.acceptanceCriteria)"
-          ></div>
-          <p v-else class="muted">暂无单独验收标准</p>
-        </article>
-        <article v-if="detail.item.type === 'BUG'" class="detail-panel section-panel">
-          <h2>BUG 复现与回归</h2>
-          <dl class="project-facts">
-            <div>
-              <dt>严重程度</dt>
-              <dd>{{ workSeverityLabel(detail.item.severity) }}</dd>
-            </div>
-            <div>
-              <dt>发现版本 / 环境</dt>
-              <dd>{{ detail.item.detectedVersion || '未知' }} · {{ detail.item.environment || '未知' }}</dd>
-            </div>
-            <div>
-              <dt>复现步骤</dt>
-              <dd
-                class="markdown-preview rich-content"
-                v-html="renderMarkdown(detail.item.stepsToReproduce || '')"
-              ></dd>
-            </div>
-            <div>
-              <dt>预期结果</dt>
-              <dd
-                class="markdown-preview rich-content"
-                v-html="renderMarkdown(detail.item.expectedResult || '')"
-              ></dd>
-            </div>
-            <div>
-              <dt>实际结果</dt>
-              <dd
-                class="markdown-preview rich-content"
-                v-html="renderMarkdown(detail.item.actualResult || '')"
-              ></dd>
-            </div>
-            <div v-if="detail.item.frequency">
-              <dt>发生频率</dt>
-              <dd>{{ detail.item.frequency }}</dd>
-            </div>
-            <div v-if="detail.item.fixSummary">
-              <dt>修复说明 / 版本</dt>
-              <dd>
-                <div
-                  class="markdown-preview rich-content"
-                  v-html="renderMarkdown(detail.item.fixSummary || '')"
-                ></div>
-                <span v-if="detail.item.fixVersion" class="muted">版本：{{ detail.item.fixVersion }}</span>
-              </dd>
-            </div>
-            <div v-if="detail.item.verificationNote">
-              <dt>回归记录</dt>
-              <dd
-                class="markdown-preview rich-content"
-                v-html="renderMarkdown(detail.item.verificationNote)"
-              ></dd>
-            </div>
-            <div v-if="detail.item.dispositionReason">
-              <dt>不处理类别 / 原因</dt>
-              <dd>
-                <span>{{ workDispositionLabel(detail.item.dispositionType) }}</span>
-                <div
-                  class="markdown-preview rich-content"
-                  v-html="renderMarkdown(detail.item.dispositionReason)"
-                ></div>
-              </dd>
-            </div>
-            <div v-if="detail.item.duplicateOf">
-              <dt>原 BUG</dt>
-              <dd>
-                <RouterLink :to="workUrl(projectId(), detail.item.duplicateOf)">查看原 BUG</RouterLink>
-              </dd>
-            </div>
-          </dl>
-        </article>
-        <article class="detail-panel section-panel">
-          <div class="section-title">
-            <div>
-              <h2>固定资料版本</h2>
-              <p class="muted">引用不会随资料更新自动改到新版。</p>
-            </div>
-            <ElButton v-if="detail.canCoordinate" @click="openLink">关联正式资料</ElButton>
-          </div>
-          <ElEmpty v-if="!detail.documents.length" description="尚未关联资料版本" />
-          <div v-else class="attachment-list">
-            <RouterLink
-              v-for="link in detail.documents"
-              :key="link.versionId"
-              :to="fixedVersionUrl(projectId(), link.documentId, link.versionId)"
-              class="attachment-link"
-              ><strong>{{ link.title }} · {{ link.versionLabel }}</strong
-              ><ElTag v-if="link.newerAvailable" type="warning" effect="plain"
-                >有较新版本，引用仍指向旧版</ElTag
-              ></RouterLink
-            >
-          </div>
-        </article>
-        <article class="detail-panel section-panel">
-          <div class="section-title">
-            <div>
-              <h2>前置依赖</h2>
-              <p class="muted">依赖只允许同项目、同子系统，且不能成环。</p>
-            </div>
-            <ElButton v-if="detail.canCoordinate" @click="openDependency">添加前置项</ElButton>
-          </div>
-          <div v-if="detail.predecessorIds.length" class="inbox-actions">
-            <RouterLink v-for="id in detail.predecessorIds" :key="id" :to="workUrl(projectId(), id)"
-              ><ElButton>{{ id.slice(0, 8) }}…</ElButton></RouterLink
-            >
-          </div>
-          <ElEmpty v-else description="暂无前置依赖" />
-        </article>
-        <article class="detail-panel section-panel">
-          <div class="section-title">
-            <div>
-              <h2>复现材料与附件</h2>
-              <p class="muted">图片、PDF、MP4 或 UTF-8 日志；每个文件不超过 20 MiB。</p>
-            </div>
-            <div
-              v-if="!archived() && !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(detail.item.status)"
-            >
-              <input
-                ref="fileInput"
-                class="visually-hidden"
-                type="file"
-                accept="image/png,image/jpeg,image/webp,application/pdf,video/mp4,.txt,.log"
-                @change="uploadEvidence"
-              /><ElButton :loading="saving" @click="fileInput?.click()">上传材料</ElButton>
-            </div>
-          </div>
-          <ElEmpty v-if="!detail.attachments.length" description="暂无附件" />
-          <div v-else>
-            <div class="image-preview-grid">
-              <a
-                v-for="attachment in detail.attachments.filter((item) => item.mimeType.startsWith('image/'))"
-                :key="attachment.id"
-                :href="workAttachmentUrl(projectId(), itemId(), attachment.id)"
-                class="image-preview-card"
-                ><img
-                  :src="workPreviewUrl(projectId(), itemId(), attachment.id)"
-                  :alt="attachment.fileName"
-                  loading="lazy"
-                /><span>{{ attachment.fileName }} · 下载原图</span></a
+        </div>
+        <div
+          v-if="detail.item.description"
+          class="markdown-preview rich-content"
+          v-html="renderMarkdown(detail.item.description)"
+        ></div>
+        <p v-else class="muted">暂无说明</p>
+        <dl class="project-facts">
+          <div>
+            <dt>状态 / 负责人</dt>
+            <dd>
+              <ElTag
+                :type="workStatusType(detail.item.status)"
+                :class="`work-status--${detail.item.status.toLowerCase()}`"
+                effect="light"
+                size="small"
+                >{{ workStatusLabel(detail.item.status) }}</ElTag
               >
-            </div>
-            <div class="attachment-list">
-              <a
-                v-for="attachment in detail.attachments"
-                :key="attachment.id"
-                :href="workAttachmentUrl(projectId(), itemId(), attachment.id)"
-                class="attachment-link"
-                ><strong>{{ attachment.fileName }}</strong
-                ><span>{{ Math.ceil(attachment.byteSize / 1024) }} KiB · 下载</span></a
-              >
-            </div>
+              · {{ nameOf(detail.item.ownerId) }}
+            </dd>
           </div>
-        </article></template
+          <div>
+            <dt>{{ detail.item.type === 'BUG' ? '验证人' : '验收人' }}</dt>
+            <dd>{{ nameOf(detail.item.reviewerId) }}</dd>
+          </div>
+          <div>
+            <dt>归属</dt>
+            <dd>
+              {{
+                detail.item.subsystemId
+                  ? subsystems.find((item) => item.id === detail?.item.subsystemId)?.name || '子系统'
+                  : '项目公共区'
+              }}
+            </dd>
+          </div>
+          <div v-if="detail.item.targetDate">
+            <dt>目标日期</dt>
+            <dd>{{ detail.item.targetDate }}</dd>
+          </div>
+          <div v-if="detail.item.targetVersion">
+            <dt>目标版本</dt>
+            <dd>{{ detail.item.targetVersion }}</dd>
+          </div>
+          <div v-if="detail.item.estimatedHours != null">
+            <dt>估算工时</dt>
+            <dd>{{ detail.item.estimatedHours }} 小时</dd>
+          </div>
+          <div v-if="detail.item.blocked">
+            <dt>阻塞原因</dt>
+            <dd class="markdown-preview rich-content" v-html="renderMarkdown(detail.item.blockReason)"></dd>
+          </div>
+          <div v-if="detail.parent">
+            <dt>所属需求或任务</dt>
+            <dd>
+              <RouterLink :to="workUrl(projectId(), detail.parent.id)">{{
+                detail.parent.itemKey + ' · ' + detail.parent.title
+              }}</RouterLink>
+            </dd>
+          </div>
+        </dl>
+      </article>
+      <article v-if="detail.children.length" class="detail-panel section-panel">
+        <h2>拆分工作项</h2>
+        <div class="attachment-list">
+          <RouterLink
+            v-for="child in detail.children"
+            :key="child.id"
+            :to="workUrl(projectId(), child.id)"
+            class="attachment-link"
+            >{{ child.itemKey }} · {{ child.title }}
+            <ElTag
+              :type="workStatusType(child.status)"
+              :class="`work-status--${child.status.toLowerCase()}`"
+              effect="light"
+              size="small"
+              >{{ workStatusLabel(child.status) }}</ElTag
+            ></RouterLink
+          >
+        </div>
+      </article>
+      <article
+        v-if="detail.item.type === 'REQUIREMENT' && detail.item.acceptanceCriteria"
+        class="detail-panel section-panel"
       >
-      <article v-else-if="tab === 'comments'" class="detail-panel section-panel">
-        <h2>反馈讨论</h2>
+        <h2>验收标准</h2>
+        <div
+          v-if="detail.item.acceptanceCriteria"
+          class="markdown-preview rich-content"
+          v-html="renderMarkdown(detail.item.acceptanceCriteria)"
+        ></div>
+        <p v-else class="muted">暂无单独验收标准</p>
+      </article>
+      <article v-if="detail.item.type === 'BUG'" class="detail-panel section-panel">
+        <h2>BUG 复现与回归</h2>
+        <dl class="project-facts">
+          <div>
+            <dt>严重程度</dt>
+            <dd>{{ workSeverityLabel(detail.item.severity) }}</dd>
+          </div>
+          <div>
+            <dt>发现版本 / 环境</dt>
+            <dd>{{ detail.item.detectedVersion || '未知' }} · {{ detail.item.environment || '未知' }}</dd>
+          </div>
+          <div>
+            <dt>复现步骤</dt>
+            <dd
+              class="markdown-preview rich-content"
+              v-html="renderMarkdown(detail.item.stepsToReproduce || '')"
+            ></dd>
+          </div>
+          <div>
+            <dt>预期结果</dt>
+            <dd
+              class="markdown-preview rich-content"
+              v-html="renderMarkdown(detail.item.expectedResult || '')"
+            ></dd>
+          </div>
+          <div>
+            <dt>实际结果</dt>
+            <dd
+              class="markdown-preview rich-content"
+              v-html="renderMarkdown(detail.item.actualResult || '')"
+            ></dd>
+          </div>
+          <div v-if="detail.item.frequency">
+            <dt>发生频率</dt>
+            <dd>{{ detail.item.frequency }}</dd>
+          </div>
+          <div v-if="detail.item.fixSummary">
+            <dt>修复说明 / 版本</dt>
+            <dd>
+              <div
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.fixSummary || '')"
+              ></div>
+              <span v-if="detail.item.fixVersion" class="muted">版本：{{ detail.item.fixVersion }}</span>
+            </dd>
+          </div>
+          <div v-if="detail.item.verificationNote">
+            <dt>回归记录</dt>
+            <dd
+              class="markdown-preview rich-content"
+              v-html="renderMarkdown(detail.item.verificationNote)"
+            ></dd>
+          </div>
+          <div v-if="detail.item.dispositionReason">
+            <dt>不处理类别 / 原因</dt>
+            <dd>
+              <span>{{ workDispositionLabel(detail.item.dispositionType) }}</span>
+              <div
+                class="markdown-preview rich-content"
+                v-html="renderMarkdown(detail.item.dispositionReason)"
+              ></div>
+            </dd>
+          </div>
+          <div v-if="detail.item.duplicateOf">
+            <dt>原 BUG</dt>
+            <dd>
+              <RouterLink :to="workUrl(projectId(), detail.item.duplicateOf)">查看原 BUG</RouterLink>
+            </dd>
+          </div>
+        </dl>
+      </article>
+      <article v-if="detail.item.type !== 'TASK'" class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>固定资料版本</h2>
+            <p class="muted">引用不会随资料更新自动改到新版。</p>
+          </div>
+          <ElButton v-if="detail.canCoordinate" @click="openLink">关联正式资料</ElButton>
+        </div>
+        <ElEmpty v-if="!detail.documents.length" description="尚未关联资料版本" />
+        <div v-else class="attachment-list">
+          <RouterLink
+            v-for="link in detail.documents"
+            :key="link.versionId"
+            :to="fixedVersionUrl(projectId(), link.documentId, link.versionId)"
+            class="attachment-link"
+            ><strong>{{ link.title }} · {{ link.versionLabel }}</strong
+            ><ElTag v-if="link.newerAvailable" type="warning" effect="plain"
+              >有较新版本，引用仍指向旧版</ElTag
+            ></RouterLink
+          >
+        </div>
+      </article>
+      <article v-if="detail.item.type !== 'TASK'" class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>前置依赖</h2>
+            <p class="muted">依赖只允许同项目、同子系统，且不能成环。</p>
+          </div>
+          <ElButton v-if="detail.canCoordinate" @click="openDependency">添加前置项</ElButton>
+        </div>
+        <div v-if="detail.predecessorIds.length" class="inbox-actions">
+          <RouterLink v-for="id in detail.predecessorIds" :key="id" :to="workUrl(projectId(), id)"
+            ><ElButton>{{ id.slice(0, 8) }}…</ElButton></RouterLink
+          >
+        </div>
+        <ElEmpty v-else description="暂无前置依赖" />
+      </article>
+      <article class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
+            <h2>{{ detail.item.type === 'BUG' ? '复现材料与附件' : '附件' }}</h2>
+            <p class="muted">图片、PDF、MP4 或 UTF-8 日志；每个文件不超过 20 MiB。</p>
+          </div>
+          <div
+            v-if="!archived() && !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(detail.item.status)"
+          >
+            <input
+              ref="fileInput"
+              class="visually-hidden"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,application/pdf,video/mp4,.txt,.log"
+              @change="uploadEvidence"
+            /><ElButton :loading="saving" @click="fileInput?.click()">上传材料</ElButton>
+          </div>
+        </div>
+        <p v-if="!detail.attachments.length && detail.item.type === 'TASK'" class="muted">暂无附件</p>
+        <ElEmpty v-else-if="!detail.attachments.length" description="暂无附件" />
+        <div v-else>
+          <div class="image-preview-grid">
+            <a
+              v-for="attachment in detail.attachments.filter((item) => item.mimeType.startsWith('image/'))"
+              :key="attachment.id"
+              :href="workAttachmentUrl(projectId(), itemId(), attachment.id)"
+              class="image-preview-card"
+              ><img
+                :src="workPreviewUrl(projectId(), itemId(), attachment.id)"
+                :alt="attachment.fileName"
+                loading="lazy"
+              /><span>{{ attachment.fileName }} · 下载原图</span></a
+            >
+          </div>
+          <div class="attachment-list">
+            <a
+              v-for="attachment in detail.attachments"
+              :key="attachment.id"
+              :href="workAttachmentUrl(projectId(), itemId(), attachment.id)"
+              class="attachment-link"
+              ><strong>{{ attachment.fileName }}</strong
+              ><span>{{ Math.ceil(attachment.byteSize / 1024) }} KiB · 下载</span></a
+            >
+          </div>
+        </div>
+      </article>
+      <article class="detail-panel section-panel" id="work-discussion">
+        <h2>反馈讨论 · {{ commentTotal }}</h2>
         <ElEmpty v-if="!comments.length" description="暂无反馈" />
         <div v-else class="comment-list">
           <div
@@ -766,7 +769,7 @@ watch(
           </div>
         </div>
       </article>
-      <article v-else class="detail-panel section-panel">
+      <article class="detail-panel section-panel">
         <h2>操作历史</h2>
         <div class="work-history">
           <div v-for="entry in detail.history" :key="entry.id" class="work-history-row">

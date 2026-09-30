@@ -7,7 +7,7 @@ import java.util.List;
 @Mapper
 public interface ProjectMapper {
     @Select("""
-        SELECT p.id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
+        SELECT p.id,p.parent_id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
                p.target_date,p.created_at,p.revision FROM ts_project p
         JOIN ts_project_member m ON m.project_id = p.id
         WHERE m.user_id = #{userId}
@@ -15,17 +15,31 @@ public interface ProjectMapper {
         LIMIT #{limit} OFFSET #{offset}
         """)
     List<ProjectRow> listVisible(@Param("userId") String userId, @Param("limit") int limit, @Param("offset") int offset);
+    @Select("""
+        SELECT p.id,p.parent_id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
+               p.target_date,p.created_at,p.revision FROM ts_project p
+        JOIN ts_project_member m ON m.project_id=p.id
+        WHERE m.user_id=#{userId}
+        ORDER BY p.created_at ASC, p.id ASC
+        """)
+    List<ProjectRow> treeVisible(@Param("userId") String userId);
+    @Select("""
+        SELECT r.project_id FROM ts_project_role r
+        JOIN ts_project p ON p.id=r.project_id
+        WHERE r.user_id=#{userId} AND r.role_code='MANAGER' AND p.status<>'ARCHIVED'
+        """)
+    List<String> creatableParentIds(@Param("userId") String userId);
     @Select("SELECT COUNT(*) FROM ts_project_member WHERE user_id = #{userId}")
     long countVisible(@Param("userId") String userId);
     @Select("""
-        SELECT p.id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
+        SELECT p.id,p.parent_id,p.project_key,p.name,p.description,p.priority,p.status,p.owner_id,
                p.target_date,p.created_at,p.revision FROM ts_project p
         JOIN ts_project_member m ON m.project_id = p.id
         WHERE p.id = #{projectId} AND m.user_id = #{userId}
         """)
     ProjectRow findVisible(@Param("projectId") String projectId, @Param("userId") String userId);
     @Select("""
-        SELECT id,project_key,name,description,priority,status,owner_id,target_date,created_at,revision
+        SELECT id,parent_id,project_key,name,description,priority,status,owner_id,target_date,created_at,revision
         FROM ts_project WHERE id = #{projectId} FOR UPDATE
         """)
     ProjectRow lockProject(@Param("projectId") String projectId);
@@ -52,10 +66,14 @@ public interface ProjectMapper {
         """)
     int restoreProject(@Param("projectId") String projectId, @Param("revision") long revision);
     @Insert("""
-        INSERT INTO ts_project (id, project_key, name, description, priority, status, owner_id, target_date, created_at, revision)
-        VALUES (#{id}, #{projectKey}, #{name}, #{description}, #{priority}, #{status}, #{ownerId}, #{targetDate}, #{createdAt}, #{revision})
+        INSERT INTO ts_project (id, parent_id, project_key, name, description, priority, status, owner_id, target_date, created_at, revision)
+        VALUES (#{id}, #{parentId}, #{projectKey}, #{name}, #{description}, #{priority}, #{status}, #{ownerId}, #{targetDate}, #{createdAt}, #{revision})
         """)
     void insert(ProjectRow project);
+    @Select("SELECT COUNT(*) FROM ts_project WHERE project_key=#{projectKey}")
+    long countKey(@Param("projectKey") String projectKey);
+    @Select("SELECT COUNT(*) FROM ts_project WHERE parent_id=#{projectId} AND status<>'ARCHIVED'")
+    long countActiveChildren(@Param("projectId") String projectId);
     @Insert("INSERT INTO ts_project_member (project_id, user_id, joined_at) VALUES (#{projectId}, #{userId}, #{now})")
     void addMember(@Param("projectId") String projectId, @Param("userId") String userId, @Param("now") Instant now);
     @Insert("INSERT INTO ts_project_role (project_id, user_id, role_code) VALUES (#{projectId}, #{userId}, #{role})")

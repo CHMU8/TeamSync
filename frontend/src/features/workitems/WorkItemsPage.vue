@@ -24,6 +24,7 @@ import {
   listAllWork,
   listWork,
   workStatusLabel,
+  workStatusType,
   workTypeLabel,
   workUrl,
 } from './api'
@@ -194,7 +195,12 @@ watch(filters, () => {
           <span class="project-key">{{ item.itemKey }}</span
           ><ElTag effect="plain">{{ workTypeLabel(item.type) }}</ElTag
           ><ElTag v-if="item.blocked" type="danger" effect="plain">阻塞</ElTag
-          ><ElTag type="info" effect="plain">{{ workStatusLabel(item.status) }}</ElTag>
+          ><ElTag
+            :type="workStatusType(item.status)"
+            :class="`work-status--${item.status.toLowerCase()}`"
+            effect="light"
+            >{{ workStatusLabel(item.status) }}</ElTag
+          >
         </div>
         <h2>{{ item.title }}</h2>
         <div class="work-card-foot">

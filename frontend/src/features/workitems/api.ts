@@ -178,6 +178,26 @@ export const workStatusLabel = (status: string) =>
       CANCELLED: '已取消',
     }) as Record<string, string>
   )[status] || status
+export const workStatusType = (status: string) =>
+  (
+    ({
+      DRAFT: 'info',
+      TODO: 'info',
+      NEW: 'info',
+      IN_REVIEW: 'warning',
+      TRIAGE: 'warning',
+      IN_ACCEPTANCE: 'warning',
+      VERIFYING: 'warning',
+      CONFIRMED: 'primary',
+      IN_PROGRESS: 'primary',
+      FIXING: 'primary',
+      DONE: 'success',
+      CLOSED: 'success',
+      REOPENED: 'danger',
+      WONT_FIX: 'info',
+      CANCELLED: 'info',
+    }) as Record<string, 'primary' | 'success' | 'warning' | 'danger' | 'info'>
+  )[status] || 'info'
 export const workSeverityLabel = (value: string | null) =>
   (
     ({

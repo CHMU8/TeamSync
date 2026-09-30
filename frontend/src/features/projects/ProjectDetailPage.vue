@@ -29,9 +29,11 @@ import {
   getProject,
   listManagedSubsystems,
   listMembers,
+  listProjectTree,
   listSubsystems,
   priorityLabel,
   projectStatusLabel,
+  projectStatusType,
   removeMember,
   restoreProject,
   searchCandidates,
@@ -39,7 +41,14 @@ import {
   updateProject,
   updateSubsystem,
 } from './api'
-import type { ProjectDetail, ProjectMember, Subsystem, SubsystemChange, SubsystemSettings } from './api'
+import type {
+  Project,
+  ProjectDetail,
+  ProjectMember,
+  Subsystem,
+  SubsystemChange,
+  SubsystemSettings,
+} from './api'
 import type { AccountOption } from '../accounts/api'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
@@ -47,6 +56,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const detail = ref<ProjectDetail | null>(null)
+const projectTree = ref<Project[]>([])
 const members = ref<ProjectMember[]>([])
 const visibleSubsystems = ref<Subsystem[]>([])
 const managedSubsystems = ref<SubsystemSettings[]>([])
@@ -90,6 +100,12 @@ const roleLabel = (code: string) => roleOptions.find((role) => role.code === cod
 const isManager = computed(() => detail.value?.roles.includes('MANAGER') ?? false)
 const archived = computed(() => detail.value?.project.status === 'ARCHIVED')
 const canManage = computed(() => isManager.value && !archived.value)
+const parentProject = computed(() =>
+  projectTree.value.find((project) => project.id === detail.value?.project.parentId),
+)
+const childProjects = computed(() =>
+  projectTree.value.filter((project) => project.parentId === detail.value?.project.id),
+)
 const visibleIds = computed(() => new Set(visibleSubsystems.value.map((sub) => sub.id)))
 const shownSubsystems = computed(() =>
   isManager.value
@@ -112,16 +128,18 @@ async function load() {
   try {
     const currentDetail = await getProject(projectId())
     const manager = currentDetail.roles.includes('MANAGER')
-    const [currentMembers, currentSubs, managed] = await Promise.all([
+    const [currentMembers, currentSubs, managed, tree] = await Promise.all([
       listMembers(projectId()),
       listSubsystems(projectId()),
       manager ? listManagedSubsystems(projectId()) : Promise.resolve([] as SubsystemSettings[]),
+      listProjectTree(),
     ])
     if (current === requestId) {
       detail.value = currentDetail
       members.value = currentMembers
       visibleSubsystems.value = currentSubs
       managedSubsystems.value = managed
+      projectTree.value = tree
     }
   } catch (cause) {
     if (current === requestId) {
@@ -327,13 +345,20 @@ watch(() => route.params.id, load, { immediate: true })
       >
     </div>
     <template v-else-if="detail">
+      <RouterLink v-if="parentProject" :to="`/projects/${parentProject.id}`" class="back-link"
+        >← 上级项目：{{ parentProject.name }}</RouterLink
+      >
       <div class="page-heading project-detail-heading">
         <div>
           <span class="eyebrow">{{ detail.project.projectKey }}</span>
           <h1>{{ detail.project.name }}</h1>
           <p class="muted">项目设置与可访问范围</p>
           <div class="project-status-strip">
-            <ElTag :type="archived ? 'info' : 'success'" effect="plain" size="large"
+            <ElTag
+              :type="projectStatusType(detail.project.status)"
+              :class="`project-status--${detail.project.status.toLowerCase()}`"
+              effect="light"
+              size="large"
               >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
             >
             <ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
@@ -397,6 +422,35 @@ watch(() => route.params.id, load, { immediate: true })
       <article class="detail-panel section-panel">
         <div class="section-title">
           <div>
+            <h2>子项目</h2>
+            <p class="muted">
+              在左侧项目树的当前项目旁点击“＋”创建下级；子项目会复制父项目当前成员和角色，之后可单独管理。
+            </p>
+          </div>
+        </div>
+        <ElEmpty v-if="!childProjects.length" description="暂无子项目" />
+        <div v-else class="project-children">
+          <RouterLink
+            v-for="child in childProjects"
+            :key="child.id"
+            :to="`/projects/${child.id}`"
+            class="project-child-link"
+          >
+            <strong>{{ child.name }}</strong>
+            <span>{{ child.projectKey }}</span>
+            <ElTag
+              :type="projectStatusType(child.status)"
+              :class="`project-status--${child.status.toLowerCase()}`"
+              effect="light"
+              size="small"
+              >{{ projectStatusLabel(child.status) }}</ElTag
+            >
+          </RouterLink>
+        </div>
+      </article>
+      <article class="detail-panel section-panel">
+        <div class="section-title">
+          <div>
             <h2>项目成员</h2>
             <p class="muted">角色只在本项目生效；移出后访问权立即撤销。</p>
           </div>
@@ -423,7 +477,11 @@ watch(() => route.params.id, load, { immediate: true })
                     roleLabel(role)
                   }}</ElTag>
                 </td>
-                <td>{{ member.enabled ? '可登录' : '已停用' }}</td>
+                <td>
+                  <ElTag :type="member.enabled ? 'success' : 'danger'" effect="light" size="small">{{
+                    member.enabled ? '可登录' : '已停用'
+                  }}</ElTag>
+                </td>
                 <td v-if="canManage" class="row-actions">
                   <ElButton text type="primary" @click="editMember(member)">设置角色</ElButton
                   ><ElButton text type="danger" @click="deleteMember(member)">移出项目</ElButton>

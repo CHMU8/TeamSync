@@ -59,7 +59,7 @@ python3 scripts/verify-local-databases.py --postgres-bin /path/to/postgresql/bin
 
 该工具使用随机本地端口与独立临时目录，只结束自己创建的数据库进程。`--keep-until-enter` 可在测试后保留临时库用于界面检查，按 Enter 后清理。
 
-加 `--recovery --performance` 会保存隔离测试附件、备份数据库及文件、恢复到另一个空库，以受限运行账号启动发布模式并执行 HTTP 和性能检查，同时验证 V4 带数据升级到 V6。需要 `psql/pg_dump/pg_restore` 或 MySQL 对应工具；可用 `--postgres-client-bin` 指定客户端目录。不要将这些参数用于真实业务库。详细流程见 [备份恢复](./backup-restore.md) 和 [性能基线](./performance.md)。
+加 `--recovery --performance` 会保存隔离测试附件、备份数据库及文件、恢复到另一个空库，以受限运行账号启动发布模式并执行 HTTP 和性能检查，同时验证 V4 带数据升级到 V7。需要 `psql/pg_dump/pg_restore` 或 MySQL 对应工具；可用 `--postgres-client-bin` 指定客户端目录。不要将这些参数用于真实业务库。详细流程见 [备份恢复](./backup-restore.md) 和 [性能基线](./performance.md)。
 
 ## 基础工程边界
 

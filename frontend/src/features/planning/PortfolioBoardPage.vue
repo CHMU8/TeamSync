@@ -14,7 +14,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { priorityLabel, projectStatusLabel, updateProject } from '../projects/api'
+import { priorityLabel, projectStatusLabel, projectStatusType, updateProject } from '../projects/api'
 import { getPortfolio } from './board-api'
 import type { PortfolioCard } from './board-api'
 
@@ -108,7 +108,12 @@ onMounted(load)
             <ElTag :type="card.project.priority < 2 ? 'warning' : 'info'" effect="plain">
               {{ priorityLabel(card.project.priority) }}
             </ElTag>
-            <ElTag effect="plain">{{ projectStatusLabel(card.project.status) }}</ElTag>
+            <ElTag
+              :type="projectStatusType(card.project.status)"
+              :class="`project-status--${card.project.status.toLowerCase()}`"
+              effect="light"
+              >{{ projectStatusLabel(card.project.status) }}</ElTag
+            >
           </div>
         </div>
         <p class="muted">

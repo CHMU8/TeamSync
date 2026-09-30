@@ -1,4 +1,4 @@
-"""Verify V4 data survives the V5/V6 upgrade on a fresh, isolated database."""
+"""Verify V4 data survives incremental upgrades through V7 on an isolated database."""
 import hashlib
 import json
 from pathlib import Path
@@ -84,12 +84,14 @@ def upgrade_check(root, work, vendor, connection, binaries, java_home, base_env)
                 raise AssertionError('升级改变了既有表内容: ' + table)
         if database.query(f"SELECT name,description,revision FROM {prefix}ts_project WHERE id='{project}'").decode().strip() != '升级前项目\t保留项目说明\t3':
             raise AssertionError('项目内容在升级后发生变化')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_project WHERE id='{project}' AND parent_id IS NULL").strip()) != 1:
+            raise AssertionError('既有项目升级后必须仍为根项目')
         if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_work_item WHERE id='{item}' AND title='升级前任务' AND target_version IS NULL").strip()) != 1:
             raise AssertionError('既有任务或新增字段默认值不正确')
         if int(database.query(f'SELECT COUNT(*) FROM {prefix}ts_schedule_settings').strip()) != 1:
             raise AssertionError('排期默认设置未正确初始化')
         ops.validate_references(database.references(), ops.file_inventory(files))
-    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 6,
+    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 7,
               'existingDataUnchanged': True, 'fixedVersionAndCommentsPreserved': True,
               'attachmentBindingPreserved': True, 'newScheduleDefaults': True}
     report = root / '.runtime/verification' / vendor / 'upgrade.json'

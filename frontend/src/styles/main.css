@@ -361,6 +361,30 @@ h2 {
   border-radius: 50%;
   background: #879acb;
 }
+.project-children {
+  display: grid;
+  gap: 10px;
+}
+.project-child-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border: 1px solid #e5eaf3;
+  border-radius: 9px;
+  color: #203966;
+}
+.project-child-link:hover {
+  border-color: #9bb2e7;
+  background: #f8faff;
+}
+.project-child-link span {
+  color: #74829a;
+  font-size: 12px;
+}
+.project-child-link .el-tag {
+  margin-left: auto;
+}
 .card-arrow {
   margin-left: auto;
   font-size: 18px;
@@ -1150,6 +1174,9 @@ h2 {
 .planning-allocation-row a strong {
   overflow-wrap: anywhere;
 }
+.planning-allocation-row .planning-status-tag {
+  align-self: flex-start;
+}
 .planning-allocation-row small,
 .planning-history small {
   color: #8490a4;
@@ -1463,7 +1490,7 @@ h2 {
   .work-filters {
     flex-wrap: wrap;
   }
-  .sidebar nav {
+  .sidebar > nav {
     display: flex;
     overflow-x: auto;
   }
@@ -1599,6 +1626,170 @@ h3 {
   color: #9aa8b4;
   letter-spacing: 0.2px;
 }
+.sidebar-projects {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 24px;
+}
+.project-tree-mobile-trigger,
+.project-tree-mobile-close,
+.project-tree-scrim {
+  display: none;
+}
+.project-tree-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--ts-border);
+}
+.project-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 5px 10px;
+}
+.project-tree-head h2 {
+  margin: 0;
+  color: #71869b;
+  font-size: 12px;
+  font-weight: 700;
+}
+.project-tree-empty {
+  padding: 8px 10px;
+  color: #8191a2;
+  font-size: 12px;
+}
+.project-tree-scroll {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 3px;
+}
+.sidebar-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  margin: 2px 0;
+  border-radius: 8px;
+}
+.sidebar-tree-row:hover,
+.sidebar-tree-row.is-active-path {
+  background: #f2f8fb;
+}
+.sidebar-tree-row.is-current {
+  background: #e5f2f9;
+}
+.sidebar-tree-toggle,
+.sidebar-tree-spacer {
+  display: grid;
+  flex: 0 0 17px;
+  place-items: center;
+  width: 17px;
+  height: 25px;
+  padding: 0;
+  border: 0;
+  color: #728aa0;
+  background: transparent;
+  font-size: 14px;
+}
+.sidebar-tree-toggle {
+  cursor: pointer;
+}
+.sidebar-tree-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 30px;
+  color: #3e5872;
+  font-size: 12px;
+}
+.sidebar-tree-row.is-current .sidebar-tree-link {
+  color: #176a9e;
+  font-weight: 700;
+}
+.sidebar-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-tree-status {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7157b6;
+}
+.sidebar-tree-status.project-status--active {
+  background: #2585c3;
+}
+.sidebar-tree-status.project-status--paused {
+  background: #db9a32;
+}
+.sidebar-tree-status.project-status--completed {
+  background: #39a46e;
+}
+.sidebar-tree-status.project-status--archived {
+  background: #9ca8b3;
+}
+.sidebar-tree-add {
+  display: grid;
+  flex: 0 0 25px;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #4d7fac;
+  background: transparent;
+  cursor: pointer;
+  font-size: 19px;
+}
+.sidebar-tree-add:hover,
+.sidebar-tree-add:focus-visible {
+  color: #1469a0;
+  background: #dceff9;
+}
+.project-create-path {
+  margin: 6px 0 18px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  color: #607890;
+  background: #f1f7fb;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.project-create-path strong {
+  color: #225c87;
+}
+.project-landing {
+  max-width: 680px;
+}
+.project-landing-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  color: #2375bc;
+  background: #eaf5fc;
+  font-size: 27px;
+}
+.project-landing p {
+  max-width: 56ch;
+  line-height: 1.8;
+}
 .topbar {
   position: sticky;
   top: 0;
@@ -1663,13 +1854,40 @@ h3 {
   gap: 9px;
   margin-top: 16px;
 }
-.project-status-strip .el-tag {
+.project-status-strip .el-tag:not([class*='project-status--']) {
   border-color: #cde6e3;
   background: #eaf7f4;
 }
-.project-status-strip .el-tag--primary {
+.project-status-strip .el-tag--primary:not([class*='project-status--']) {
   border-color: #d2e6f3;
   background: #eef6fb;
+}
+.el-tag.project-status--planning,
+.el-tag.work-status--todo,
+.el-tag.work-status--new {
+  --el-tag-bg-color: #f0edff;
+  --el-tag-border-color: #d5c9fb;
+  --el-tag-text-color: #654db2;
+}
+.el-tag.project-status--active {
+  --el-tag-bg-color: #e9f4ff;
+  --el-tag-border-color: #b9d9f6;
+  --el-tag-text-color: #2169a8;
+}
+.el-tag.project-status--paused {
+  --el-tag-bg-color: #fff4dc;
+  --el-tag-border-color: #f2d39b;
+  --el-tag-text-color: #99660b;
+}
+.el-tag.project-status--completed {
+  --el-tag-bg-color: #e7f6ec;
+  --el-tag-border-color: #abd9b8;
+  --el-tag-text-color: #21734a;
+}
+.el-tag.project-status--archived {
+  --el-tag-bg-color: #eef0f3;
+  --el-tag-border-color: #cbd2dc;
+  --el-tag-text-color: #5d6b7e;
 }
 .project-action-bar {
   display: flex;
@@ -1940,9 +2158,54 @@ h3 {
     border-right: 0;
     border-bottom: 1px solid var(--ts-border);
   }
-  .sidebar nav {
+  .sidebar > nav {
     flex: 1;
     min-width: 0;
+  }
+  .sidebar-projects {
+    flex: none;
+    margin-top: 0;
+  }
+  .project-tree-mobile-trigger {
+    display: inline-flex;
+    white-space: nowrap;
+  }
+  .project-tree-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    border: 0;
+    background: rgb(18 38 58 / 40%);
+  }
+  .project-tree-panel {
+    display: none;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    width: min(320px, 86vw);
+    height: 100dvh;
+    padding: 22px 14px;
+    border-top: 0;
+    border-right: 1px solid var(--ts-border);
+    background: #fff;
+    box-shadow: 12px 0 30px rgb(20 43 62 / 18%);
+  }
+  .project-tree-panel.is-open {
+    display: flex;
+  }
+  .project-tree-mobile-close {
+    display: block;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    color: #678098;
+    background: transparent;
+    font-size: 22px;
   }
   .nav-item {
     flex-shrink: 0;

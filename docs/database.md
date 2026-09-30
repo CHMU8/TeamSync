@@ -26,6 +26,8 @@ V4 新建工作项、协作者、事件、资料固定版本引用、依赖、�
 
 V5 新建 `ts_schedule_settings`、`ts_capacity_day`、`ts_schedule_plan`、`ts_schedule_draft`、`ts_schedule_version`、`ts_schedule_allocation`、`ts_schedule_notification`；V6 为项目和工作项追加目标日期、目标版本字段及索引。版本和正式分配是历史记录，应用只新增，不覆盖旧版。迁移后核对运行账号对新表的最小读写权限，再启动带 V5/V6 代码的服务。
 
+V7 为 `ts_project` 添加可空的 `parent_id` 自引用外键与索引。既有项目保持根项目；迁移不搬动已有项目或修改成员关系。项目树仍按各项目成员权限读取，子项目创建时复制父项目当前启用成员和角色。
+
 ## MySQL
 
 运行和迁移连接使用同一个 database，字符集使用 utf8mb4。迁移账号可管理该 database 内的表结构；运行账号按业务表授权。不要给运行账号整个 database 的写权限，否则它也能改写 Flyway 历史表。
@@ -37,6 +39,8 @@ V3 新增 `ts_document`、`ts_document_version`、`ts_document_attachment`、`ts
 V4 新增 `ts_work_item`、`ts_work_collaborator`、`ts_work_event`、`ts_work_document`、`ts_work_dependency`、`ts_work_attachment`、`ts_work_comment`、`ts_work_notification`。运行账号按接口实际读写补充 SELECT/INSERT/UPDATE/DELETE，不向 Flyway 元数据表授权。已有 `ts_document` 新增组合唯一约束；升级有真实业务数据的库前应先备份并在副本演练。
 
 V5 新增 `ts_schedule_settings`、`ts_capacity_day`、`ts_schedule_plan`、`ts_schedule_draft`、`ts_schedule_version`、`ts_schedule_allocation`、`ts_schedule_notification`。运行账号对设置、容量、草案与计划表按接口读写授权；对发布版本和历史分配表只需 SELECT/INSERT，不能覆盖已发布记录。V6 给已有项目和工作项表增加字段及索引，不改变表级授权。实际升级前仍应备份并在副本演练。
+
+V7 为 `ts_project` 添加可空的 `parent_id` 自引用外键与索引，不新增业务表；既有项目保持根项目。部署前仍需备份并在副本核对迁移。
 
 MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Spring Session 表名必须与脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 一致。
 

@@ -23,6 +23,7 @@ import {
   uploadWorkEvidence,
   workPreviewUrl,
   workStatusLabel,
+  workStatusType,
   workTypeLabel,
   workUrl,
 } from '../workitems/api'
@@ -308,7 +309,13 @@ function changeDisposition(value: string) {
               card.title
             }}</RouterLink>
             <div class="task-board-tags">
-              <ElTag type="info" effect="plain" size="small">{{ workStatusLabel(card.status) }}</ElTag>
+              <ElTag
+                :type="workStatusType(card.status)"
+                :class="`work-status--${card.status.toLowerCase()}`"
+                effect="light"
+                size="small"
+                >{{ workStatusLabel(card.status) }}</ElTag
+              >
               <ElTag v-if="card.blocked" type="danger" effect="plain" size="small">阻塞</ElTag>
               <span>{{ priorityLabel(card.priority) }}</span>
             </div>
