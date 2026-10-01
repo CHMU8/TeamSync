@@ -66,6 +66,12 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '需求、任务与 BUG' },
           },
           {
+            path: 'projects/:id/subsystems/:subsystemId',
+            name: 'subsystem-detail',
+            component: () => import('../features/workitems/WorkItemsPage.vue'),
+            meta: { title: '子系统' },
+          },
+          {
             path: 'projects/:id/work-items/:itemId',
             name: 'work-item-detail',
             component: () => import('../features/workitems/WorkDetailPage.vue'),
@@ -118,9 +124,9 @@ export function createAppRouter(pinia: Pinia) {
     try {
       await auth.refresh()
     } catch {
-      return { name: 'login', query: { unavailable: '1' } }
+      return { name: 'login', query: { unavailable: '1', redirect: to.fullPath } }
     }
-    if (!auth.user) return { name: 'login' }
+    if (!auth.user) return { name: 'login', query: { redirect: to.fullPath } }
     if (to.meta.platformAdmin && !auth.user.platformAdmin) return { name: 'projects' }
     return true
   })

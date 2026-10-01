@@ -8,6 +8,7 @@ import {
   ElDialog,
   ElEmpty,
   ElInput,
+  ElMessage,
   ElOption,
   ElSelect,
   ElSkeleton,
@@ -18,8 +19,8 @@ import { errorMessage } from '../../shared/http'
 import { renderMarkdown } from '../../shared/markdown'
 import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
-import { listAllWork, workStatusLabel, workStatusType, workUrl } from '../workitems/api'
-import type { WorkSummary } from '../workitems/api'
+import { getWork, listAllWork, workStatusLabel, workStatusType, workUrl } from '../workitems/api'
+import type { WorkDetail, WorkSummary } from '../workitems/api'
 import {
   editDraft,
   getCapacity,
@@ -71,6 +72,15 @@ const publishDialog = ref(false)
 const capacityDialog = ref(false)
 const settingsDialog = ref(false)
 const allocationForm = reactive({ itemId: '', userId: '', workDate: '', hours: 1 })
+const selectedWork = ref<WorkDetail | null>(null)
+const selectingTask = ref(false)
+const allocationDirty = computed(() => Boolean(allocationForm.itemId || allocationForm.userId))
+const allocationPeople = computed(() => {
+  const work = selectedWork.value
+  if (!work || work.item.id !== allocationForm.itemId) return []
+  const ids = new Set([work.item.ownerId, ...work.collaboratorIds])
+  return members.value.filter((member) => member.enabled && ids.has(member.id))
+})
 const publication = reactive({ reason: '', conflictReason: '' })
 const capacityForm = reactive({
   userId: '',
@@ -93,7 +103,11 @@ const activeTasks = computed(() =>
   tasks.value.filter(
     (item) =>
       ['TASK', 'BUG'].includes(item.type) &&
-      !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status),
+      !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status) &&
+      !tasks.value.some(
+        (child) =>
+          child.parentId === item.id && !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(child.status),
+      ),
   ),
 )
 const memberName = (id: string) => members.value.find((member) => member.id === id)?.displayName || '原成员'
@@ -143,6 +157,10 @@ async function load() {
     if (current === requestId) busy.value = false
   }
 }
+watch(
+  () => route.params.id,
+  () => clearAllocation(),
+)
 watch([() => route.params.id, weekStart, viewMode], load, { immediate: true })
 async function selectGanttAllocation(row: Allocation) {
   if (!canManage.value) {
@@ -150,7 +168,7 @@ async function selectGanttAllocation(row: Allocation) {
     return
   }
   tab.value = 'draft'
-  allocationForm.itemId = row.itemId
+  await chooseTask(row.itemId)
   allocationForm.userId = row.userId
   allocationForm.workDate = row.workDate
   allocationForm.hours = row.hours
@@ -158,17 +176,50 @@ async function selectGanttAllocation(row: Allocation) {
   await nextTick()
   document.getElementById('schedule-entry')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
-function chooseTask(id: string) {
+let taskRequestId = 0
+async function chooseTask(id: string) {
+  const current = ++taskRequestId
   allocationForm.itemId = id
-  const item = activeTasks.value.find((candidate) => candidate.id === id)
-  allocationForm.userId = item?.ownerId || ''
+  allocationForm.userId = ''
+  selectedWork.value = null
+  selectingTask.value = true
+  formError.value = ''
+  try {
+    const item = await getWork(projectId(), id)
+    if (current !== taskRequestId) return
+    selectedWork.value = item
+    allocationForm.userId = item.item.ownerId || ''
+    if (!allocationForm.workDate) {
+      const today = dateString(new Date())
+      allocationForm.workDate = dates.value.includes(today) ? today : weekStart.value
+    }
+  } catch (cause) {
+    if (current === taskRequestId) formError.value = errorMessage(cause)
+  } finally {
+    if (current === taskRequestId) selectingTask.value = false
+  }
+}
+function clearAllocation() {
+  taskRequestId += 1
+  selectingTask.value = false
+  selectedWork.value = null
+  Object.assign(allocationForm, { itemId: '', userId: '', workDate: '', hours: 1 })
 }
 async function saveAllocation() {
+  if (saving.value || selectingTask.value) return
   if (!schedule.value || !allocationForm.itemId || !allocationForm.userId || !allocationForm.workDate) {
     formError.value = '请选择工作项、成员和日期'
     return
   }
   const hours = Number(allocationForm.hours)
+  if (!allocationPeople.value.some((member) => member.id === allocationForm.userId)) {
+    formError.value = '请选择此工作项的负责人或协作者；可先在工作项详情中调整协作者'
+    return
+  }
+  if (!dates.value.includes(allocationForm.workDate)) {
+    formError.value = '请选择当前显示周内的日期'
+    return
+  }
   if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
     formError.value = '每日投入须大于 0 且不超过 24 小时'
     return
@@ -177,11 +228,10 @@ async function saveAllocation() {
   formError.value = ''
   try {
     await editDraft(projectId(), { revision: schedule.value.draftRevision, ...allocationForm, hours })
-    allocationForm.itemId = ''
-    allocationForm.userId = ''
-    allocationForm.hours = 1
+    clearAllocation()
     await load()
     tab.value = 'draft'
+    ElMessage.success('草案已保存，发布后团队才能看到')
   } catch (cause) {
     formError.value = errorMessage(cause)
   } finally {
@@ -209,10 +259,23 @@ async function removeAllocation(row: Allocation) {
 }
 function openPublish() {
   formError.value = ''
+  if (saving.value) return
+  if (allocationDirty.value) {
+    formError.value = '编辑区还有未保存的投入，请先保存草案或清空编辑，再发布'
+    tab.value = 'draft'
+    nextTick(() =>
+      document.getElementById('schedule-entry')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    )
+    return
+  }
   publishDialog.value = true
 }
 async function publish() {
-  if (!schedule.value) return
+  if (!schedule.value || saving.value || allocationDirty.value) return
+  if (schedule.value.publishedVersion && !publication.reason.trim()) {
+    formError.value = '调整已发布的排期时，请说明本次变更原因'
+    return
+  }
   if (publication.reason.length > 2000 || publication.conflictReason.length > 2000) {
     formError.value = '发布说明和冲突原因均不能超过 2000 字符'
     return
@@ -369,6 +432,7 @@ async function saveSettings() {
               v-model="allocationForm.itemId"
               filterable
               placeholder="选择工作项"
+              :disabled="saving"
               @change="chooseTask"
             >
               <ElOption
@@ -378,9 +442,15 @@ async function saveSettings() {
                 :label="`${item.itemKey} · ${item.title}`"
               />
             </ElSelect>
-            <ElSelect v-model="allocationForm.userId" filterable placeholder="负责人或协作者">
+            <ElSelect
+              v-model="allocationForm.userId"
+              filterable
+              placeholder="负责人或协作者"
+              :loading="selectingTask"
+              :disabled="saving || selectingTask || !selectedWork"
+            >
               <ElOption
-                v-for="member in shownPeople"
+                v-for="member in allocationPeople"
                 :key="member.id"
                 :value="member.id"
                 :label="`${member.displayName} (${member.username})`"
@@ -392,8 +462,14 @@ async function saveSettings() {
             <ElInput v-model.number="allocationForm.hours" type="number" min="0.25" max="24" step="0.25">
               <template #append>小时</template>
             </ElInput>
-            <ElButton type="primary" :loading="saving" @click="saveAllocation">保存草案</ElButton>
+            <ElButton type="primary" :loading="saving" :disabled="selectingTask" @click="saveAllocation"
+              >保存草案</ElButton
+            >
+            <ElButton v-if="allocationDirty" :disabled="saving" @click="clearAllocation">清空编辑</ElButton>
           </div>
+          <p v-if="selectedWork && !allocationPeople.length" class="field-help">
+            此工作项尚无可排期成员，请先在工作项详情中指定负责人或协作者。
+          </p>
         </article>
         <ScheduleGantt
           v-if="viewMode === 'gantt'"

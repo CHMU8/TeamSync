@@ -28,6 +28,7 @@ import {
   workUrl,
 } from '../workitems/api'
 import type { TransitionInput, WorkSummary } from '../workitems/api'
+import { transitionLabel } from '../workitems/workflow'
 import { getTaskBoard } from './board-api'
 import type { BoardCard, TaskBoard } from './board-api'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
@@ -67,7 +68,7 @@ const columns = [
   { code: 'BACKLOG', label: '待处理', note: '待评审、待分派及尚未开始' },
   { code: 'IN_PROGRESS', label: '进行中', note: '实施或修复中' },
   { code: 'REVIEW', label: '待验收', note: '等待验收或回归' },
-  { code: 'DONE', label: '已完成', note: '完成、关闭或取消' },
+  { code: 'DONE', label: '已结束', note: '已完成、已关闭、已取消或不处理' },
 ] as const
 const versions = computed(() =>
   [
@@ -91,7 +92,7 @@ const itemsIn = (code: string) => {
 }
 const columnOf = (status: string) => {
   if (['IN_PROGRESS', 'FIXING'].includes(status)) return 'IN_PROGRESS'
-  if (['IN_ACCEPTANCE', 'VERIFYING'].includes(status)) return 'REVIEW'
+  if (['IN_ACCEPTANCE', 'VERIFYING', 'READY_TO_DEPLOY'].includes(status)) return 'REVIEW'
   if (['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(status)) return 'DONE'
   return 'BACKLOG'
 }
@@ -205,7 +206,9 @@ function dropOn(targetColumn: string) {
   draggedCard.value = null
   hoverColumn.value = ''
   if (!card || card.column === targetColumn) return
-  const next = card.allowedTransitions.find((status) => columnOf(status) === targetColumn)
+  const next = card.allowedTransitions.find(
+    (status) => !['CANCELLED', 'WONT_FIX'].includes(status) && columnOf(status) === targetColumn,
+  )
   if (!next) {
     error.value = '当前角色和状态不支持直接移至该列，请按工作项允许的状态顺序流转'
     return
@@ -349,7 +352,7 @@ function changeDisposition(value: string) {
           v-for="status in selectedCard?.allowedTransitions || []"
           :key="status"
           :value="status"
-          :label="status === 'CANCELLED' ? '取消工作项' : workStatusLabel(status)"
+          :label="transitionLabel(selectedCard?.status || '', status)"
         />
       </ElSelect>
       <p class="muted">回退、重开或取消时须填写原因；修复与回归还需填写对应记录。</p>
@@ -373,7 +376,11 @@ function changeDisposition(value: string) {
         <ElInput v-model="transitionForm.fixVersion" placeholder="可验证的构建或版本" />
       </template>
       <template
-        v-if="selectedCard?.type === 'BUG' && ['CLOSED', 'REOPENED'].includes(transitionForm.toStatus)"
+        v-if="
+          selectedCard?.type === 'BUG' &&
+          selectedCard.status === 'VERIFYING' &&
+          ['READY_TO_DEPLOY', 'NEW'].includes(transitionForm.toStatus)
+        "
       >
         <p>测试回归记录</p>
         <RichTextEditor

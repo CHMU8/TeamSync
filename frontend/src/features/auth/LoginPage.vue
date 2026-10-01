@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
 import { useAuthStore } from './store'
 import AuthStory from './AuthStory.vue'
+import { loginDestination } from './redirect'
 import { errorMessage } from '../../shared/http'
 
 const auth = useAuthStore()
@@ -31,7 +32,7 @@ async function submit() {
   error.value = ''
   try {
     await auth.login(form.username, form.password)
-    await router.replace('/projects')
+    await router.replace(loginDestination(route.query.redirect))
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -82,7 +83,12 @@ async function submit() {
             >进入工作空间</ElButton
           >
         </ElForm>
-        <p class="login-help">还没有账号？<RouterLink to="/register">立即注册</RouterLink></p>
+        <p class="login-help">
+          还没有账号？<RouterLink
+            :to="{ path: '/register', query: { redirect: loginDestination(route.query.redirect) } }"
+            >立即注册</RouterLink
+          >
+        </p>
       </div>
     </section>
   </main>

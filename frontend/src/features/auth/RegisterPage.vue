@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
 import AuthStory from './AuthStory.vue'
+import { loginDestination } from './redirect'
 import { errorMessage, post } from '../../shared/http'
 
 const router = useRouter()
+const route = useRoute()
 const form = reactive({ username: '', displayName: '', password: '', confirmPassword: '' })
 const busy = ref(false)
 const error = ref('')
@@ -41,7 +43,10 @@ async function submit() {
     })
     form.password = ''
     form.confirmPassword = ''
-    await router.replace({ name: 'login', query: { registered: '1' } })
+    await router.replace({
+      name: 'login',
+      query: { registered: '1', redirect: loginDestination(route.query.redirect) },
+    })
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -110,7 +115,12 @@ async function submit() {
             >注册账号</ElButton
           >
         </ElForm>
-        <p class="login-help">已有账号？<RouterLink to="/login">返回登录</RouterLink></p>
+        <p class="login-help">
+          已有账号？<RouterLink
+            :to="{ path: '/login', query: { redirect: loginDestination(route.query.redirect) } }"
+            >返回登录</RouterLink
+          >
+        </p>
       </div>
     </section>
   </main>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { defineAsyncComponent, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -45,6 +45,7 @@ import {
 } from './api'
 import type { TransitionInput, WorkComment, WorkDetail, WorkInput, WorkSummary } from './api'
 import type { PendingWorkFile } from './pending'
+import { transitionLabel, workHistoryLabel, workNextStep } from './workflow'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 
@@ -53,6 +54,19 @@ const auth = useAuthStore()
 const projectId = () => String(route.params.id)
 const itemId = () => String(route.params.itemId)
 const detail = ref<WorkDetail | null>(null)
+const returnPath = computed(() => {
+  const from = route.query.from
+  const list = `/projects/${projectId()}/work-items`
+  const scope = detail.value?.item.subsystemId
+  const subsystemList = scope ? `/projects/${projectId()}/subsystems/${scope}` : ''
+  return typeof from === 'string' &&
+    (from === '/work-items/mine' ||
+      from === list ||
+      from.startsWith(`${list}?`) ||
+      Boolean(subsystemList && (from === subsystemList || from.startsWith(`${subsystemList}?`))))
+    ? from
+    : subsystemList || list
+})
 const project = ref<ProjectDetail | null>(null)
 const members = ref<ProjectMember[]>([])
 const eligible = ref<AccountOption[]>([])
@@ -71,6 +85,16 @@ const error = ref('')
 const dialogError = ref('')
 useVisibleErrors(error, dialogError)
 const editDialog = ref(false)
+const editor = ref<{ confirmDiscard: () => Promise<boolean>; markSaved: () => void } | null>(null)
+const canLeave = () => !editDialog.value || (!saving.value && (editor.value?.confirmDiscard() ?? true))
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate(async () => {
+  if (!(await canLeave())) return false
+  editDialog.value = false
+})
+async function closeEditor(done: () => void) {
+  if (await canLeave()) done()
+}
 const transitionDialog = ref(false)
 const linkDialog = ref(false)
 const dependencyDialog = ref(false)
@@ -174,6 +198,7 @@ async function openEdit() {
     actualResult: item.actualResult || '',
     frequency: item.frequency || '',
     revision: item.revision,
+    status: item.status,
   }
   dialogError.value = ''
   try {
@@ -188,6 +213,7 @@ async function saveEdit(input: WorkInput, files: PendingWorkFile[]) {
   dialogError.value = ''
   try {
     await updateWorkWithAttachments(projectId(), itemId(), input, files)
+    editor.value?.markSaved()
     editDialog.value = false
     await load()
   } catch (cause) {
@@ -423,7 +449,9 @@ watch(
 </script>
 <template>
   <section>
-    <RouterLink :to="`/projects/${projectId()}/work-items`" class="back-link">← 返回工作项</RouterLink>
+    <RouterLink :to="returnPath" class="back-link"
+      >← {{ returnPath === '/work-items/mine' ? '返回我的工作项' : '返回工作项列表' }}</RouterLink
+    >
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
@@ -461,15 +489,21 @@ watch(
             <ElButton
               v-for="status in detail.allowedTransitions"
               :key="status"
-              type="primary"
-              plain
+              :type="['CANCELLED', 'WONT_FIX'].includes(status) ? 'danger' : 'primary'"
+              :plain="['CANCELLED', 'WONT_FIX'].includes(status)"
               @click="openTransition(status)"
-              >{{ status === 'CANCELLED' ? '取消工作项' : workStatusLabel(status) }}</ElButton
-            ><ElButton v-if="detail.canEdit" @click="openBlocked">{{
-              detail.item.blocked ? '解除阻塞' : '标记阻塞'
-            }}</ElButton>
+              >{{ transitionLabel(detail.item.status, status) }}</ElButton
+            ><ElButton
+              v-if="
+                detail.canEdit &&
+                (detail.item.ownerId === auth.user?.id || project?.roles.includes('MANAGER'))
+              "
+              @click="openBlocked"
+              >{{ detail.item.blocked ? '解除阻塞' : '标记阻塞' }}</ElButton
+            >
           </div>
         </div>
+        <p class="workflow-next-step">{{ workNextStep(detail.item, nameOf(detail.item.reviewerId)) }}</p>
         <div
           v-if="detail.item.description"
           class="markdown-preview rich-content"
@@ -492,7 +526,17 @@ watch(
           </div>
           <div>
             <dt>{{ detail.item.type === 'BUG' ? '验证人' : '验收人' }}</dt>
-            <dd>{{ nameOf(detail.item.reviewerId) }}</dd>
+            <dd>
+              {{
+                detail.item.reviewerId
+                  ? nameOf(detail.item.reviewerId)
+                  : detail.item.type === 'TASK'
+                    ? '项目经理（未单独指定）'
+                    : detail.item.type === 'BUG'
+                      ? '测试或项目经理'
+                      : '产品或项目经理'
+              }}
+            </dd>
           </div>
           <div>
             <dt>归属</dt>
@@ -774,7 +818,7 @@ watch(
         <div class="work-history">
           <div v-for="entry in detail.history" :key="entry.id" class="work-history-row">
             <strong>{{ entry.actorName }}</strong
-            ><span>{{ entry.action }}</span
+            ><span>{{ workHistoryLabel(entry.action) }}</span
             ><span v-if="entry.toStatus && entry.fromStatus !== entry.toStatus"
               >{{ entry.fromStatus ? workStatusLabel(entry.fromStatus) : '创建' }} →
               {{ workStatusLabel(entry.toStatus) }}</span
@@ -793,8 +837,11 @@ watch(
       v-model="editDialog"
       title="编辑工作项"
       width="min(760px, 95vw)"
-      :close-on-click-modal="!saving"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!saving"
       :show-close="!saving"
+      destroy-on-close
+      :before-close="closeEditor"
       ><ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -802,18 +849,24 @@ watch(
         :closable="false"
         show-icon
         class="form-alert" /><WorkEditor
+        ref="editor"
         v-if="editInput"
         :initial="editInput"
         :members="eligible"
         :subsystems="subsystems"
         :parents="parents"
+        :project-members="members"
+        :allowed-types="[editInput.type]"
+        :current-user-id="auth.user?.id"
+        :bug-reporter-id="detail?.item.reporterId"
         :busy="saving"
         mode="edit"
         @submit="saveEdit"
+        @cancel="closeEditor(() => (editDialog = false))"
     /></ElDialog>
     <ElDialog
       v-model="transitionDialog"
-      :title="`流转为：${workStatusLabel(transitionForm.toStatus)}`"
+      :title="transitionLabel(detail?.item.status || '', transitionForm.toStatus)"
       width="min(560px, 92vw)"
       :close-on-click-modal="!saving"
       :show-close="!saving"
@@ -844,7 +897,11 @@ watch(
         <p>修复版本</p>
         <ElInput v-model="transitionForm.fixVersion" placeholder="可验证的构建或版本" /></template
       ><template
-        v-if="detail?.item.type === 'BUG' && ['CLOSED', 'REOPENED'].includes(transitionForm.toStatus)"
+        v-if="
+          detail?.item.type === 'BUG' &&
+          detail.item.status === 'VERIFYING' &&
+          ['READY_TO_DEPLOY', 'NEW'].includes(transitionForm.toStatus)
+        "
         ><p>测试回归记录</p>
         <RichTextEditor
           v-model="transitionForm.verificationNote"

@@ -87,6 +87,7 @@ export interface WorkDetail {
 }
 export interface WorkInput {
   type: WorkType
+  status?: string
   subsystemId: string | null
   title: string
   description: string
@@ -114,6 +115,7 @@ export const emptyWorkInput = (
   parentId: string | null = null,
 ): WorkInput => ({
   type,
+  status: type === 'BUG' ? 'NEW' : undefined,
   subsystemId,
   title: '',
   description: '',
@@ -168,10 +170,11 @@ export const workStatusLabel = (status: string) =>
       IN_ACCEPTANCE: '待验收',
       DONE: '已完成',
       TODO: '待处理',
-      NEW: '新建',
+      NEW: '未修复',
       TRIAGE: '待分派',
       FIXING: '修复中',
-      VERIFYING: '待验证',
+      VERIFYING: '待测试',
+      READY_TO_DEPLOY: '待部署',
       CLOSED: '已关闭',
       REOPENED: '重新打开',
       WONT_FIX: '不处理',
@@ -188,6 +191,7 @@ export const workStatusType = (status: string) =>
       TRIAGE: 'warning',
       IN_ACCEPTANCE: 'warning',
       VERIFYING: 'warning',
+      READY_TO_DEPLOY: 'warning',
       CONFIRMED: 'primary',
       IN_PROGRESS: 'primary',
       FIXING: 'primary',
@@ -218,7 +222,7 @@ export const workDispositionLabel = (value: string | null) =>
   )[value || ''] || '其他'
 export const listWork = (
   projectId: string,
-  filters: { type?: string; status?: string; ownerId?: string },
+  filters: { type?: string; status?: string; ownerId?: string; subsystemId?: string | null },
   page = 1,
   size = 20,
 ) => {
@@ -226,11 +230,12 @@ export const listWork = (
   if (filters.type) query.set('type', filters.type)
   if (filters.status) query.set('status', filters.status)
   if (filters.ownerId) query.set('ownerId', filters.ownerId)
+  if (filters.subsystemId !== undefined) query.set('subsystemId', filters.subsystemId || '')
   return get<Page<WorkSummary>>(`${base(projectId)}?${query.toString()}`)
 }
 export async function listAllWork(
   projectId: string,
-  filters: { type?: string; status?: string; ownerId?: string } = {},
+  filters: { type?: string; status?: string; ownerId?: string; subsystemId?: string | null } = {},
 ): Promise<WorkSummary[]> {
   const items: WorkSummary[] = []
   for (let page = 1; ; page += 1) {

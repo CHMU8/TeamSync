@@ -37,7 +37,7 @@ onMounted(load)
       <div>
         <span class="eyebrow">MY WORK ITEMS</span>
         <h1>我的工作项</h1>
-        <p class="muted">查看我负责的需求和任务，以及等待我回归验证的 BUG。</p>
+        <p class="muted">我负责的工作，以及等待我评审、验收或回归验证的工作项。完成后会自动移出这里。</p>
       </div>
     </div>
     <div v-if="error" class="state-card">
@@ -47,13 +47,15 @@ onMounted(load)
     </div>
     <ElSkeleton v-else-if="busy" :rows="6" animated class="state-card" />
     <div v-else-if="!items.length" class="state-card empty-card">
-      <ElEmpty description="暂无待处理工作项" />
+      <ElEmpty description="暂无需要我跟进的工作项"
+        ><RouterLink to="/projects"><ElButton type="primary">查看参与的项目</ElButton></RouterLink></ElEmpty
+      >
     </div>
     <div v-else class="work-list">
       <RouterLink
         v-for="item in items"
         :key="item.id"
-        :to="workUrl(item.projectId, item.id)"
+        :to="{ path: workUrl(item.projectId, item.id), query: { from: '/work-items/mine' } }"
         class="work-card"
         ><div class="work-card-title">
           <span class="project-key">{{ item.itemKey }}</span
@@ -68,7 +70,7 @@ onMounted(load)
         </div>
         <h2>{{ item.title }}</h2>
         <div class="work-card-foot">
-          <span>{{ item.itemKey.split('-')[0] }}</span
+          <span>{{ item.itemKey.slice(0, item.itemKey.lastIndexOf('-')) }}</span
           ><span v-if="item.targetDate">目标：{{ item.targetDate }}</span
           ><span class="card-arrow">→</span>
         </div></RouterLink

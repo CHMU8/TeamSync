@@ -11,11 +11,21 @@ import (
 var projectRoles = []string{"PRODUCT", "DESIGN", "DEVELOPMENT", "TEST", "MANAGER"}
 var projectStatuses = []string{"PLANNING", "ACTIVE", "PAUSED", "COMPLETED"}
 
-func projectView(p Object) Object {
-	return selected(p, "id", "parent_id", "project_key", "name", "description", "priority", "status", "owner_id", "target_date", "created_at", "revision")
+func (r *Request) projectView(p Object) Object {
+	return r.entityCreatorView(selected(p, "id", "parent_id", "project_key", "name", "description", "priority", "status", "owner_id", "target_date", "created_at", "revision", "creator_id"), p)
 }
-func subsystemView(s Object) Object {
-	return selected(s, "id", "project_id", "name", "description", "owner_id", "restricted")
+func (r *Request) subsystemView(s Object) Object {
+	return r.entityCreatorView(selected(s, "id", "project_id", "name", "description", "owner_id", "restricted", "creator_id", "created_at"), s)
+}
+func (r *Request) entityCreatorView(view, entity Object) Object {
+	view["creatorName"] = nil
+	if creator := entity.String("creator_id"); creator != "" {
+		if user := r.one("SELECT display_name FROM ts_user WHERE id=?", creator); user != nil {
+			view["creatorName"] = user["display_name"]
+		}
+	}
+	view["canDelete"] = r.administrator() || entity.String("creator_id") != "" && entity.String("creator_id") == r.actor()
+	return view
 }
 func projectConflict(message string) { conflict("PROJECT_CONFLICT", message) }
 func (r *Request) assignedRoles(project, user string) []string {
@@ -35,7 +45,7 @@ func (r *Request) project(project string) Object {
 	return p
 }
 func (r *Request) projectDetail(project string) Object {
-	return Object{"project": projectView(r.project(project)), "roles": r.roles(project, r.actor())}
+	return Object{"project": r.projectView(r.project(project)), "roles": r.roles(project, r.actor())}
 }
 func (r *Request) manager(project string, writable bool) Object {
 	p := r.one("SELECT * FROM ts_project WHERE id=? FOR UPDATE", project)
@@ -169,7 +179,7 @@ func projectKey(name string) string {
 	return key
 }
 func (r *Request) subsystemSettings(s Object) Object {
-	return Object{"subsystem": subsystemView(s), "memberIds": r.strings("SELECT user_id FROM ts_subsystem_member WHERE project_id=? AND subsystem_id=? ORDER BY user_id", s.String("project_id"), s.String("id"))}
+	return Object{"subsystem": r.subsystemView(s), "memberIds": r.strings("SELECT user_id FROM ts_subsystem_member WHERE project_id=? AND subsystem_id=? ORDER BY user_id", s.String("project_id"), s.String("id"))}
 }
 func (r *Request) changeSubsystem(create bool) any {
 	project := r.Params["projectId"]
@@ -200,7 +210,7 @@ func (r *Request) changeSubsystem(create bool) any {
 	sid := r.Params["subsystemId"]
 	if create {
 		sid = id()
-		r.exec("INSERT INTO ts_subsystem(id,project_id,name,description,owner_id,restricted) VALUES(?,?,?,?,?,?)", sid, project, name, description, nullable(owner), restricted)
+		r.exec("INSERT INTO ts_subsystem(id,project_id,name,description,owner_id,restricted,creator_id,created_at) VALUES(?,?,?,?,?,?,?,?)", sid, project, name, description, nullable(owner), restricted, r.actor(), now())
 		r.Status = 201
 	} else {
 		if r.one("SELECT id FROM ts_subsystem WHERE project_id=? AND id=?", project, sid) == nil {
@@ -235,14 +245,14 @@ func (a *App) projectRoutes() {
 		page, size := r.page()
 		out := Rows{}
 		for _, p := range r.query("SELECT p.* FROM ts_project p JOIN ts_project_member m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.priority ASC,p.created_at DESC,p.id ASC LIMIT ? OFFSET ?", r.actor(), size, (page-1)*size) {
-			out = append(out, projectView(p))
+			out = append(out, r.projectView(p))
 		}
 		return paged(out, r.count("SELECT COUNT(*) FROM ts_project_member WHERE user_id=?", r.actor()), page, size)
 	})
 	a.route("GET", "/api/v1/projects/tree", false, func(r *Request) any {
 		out := Rows{}
 		for _, p := range r.query("SELECT p.* FROM ts_project p JOIN ts_project_member m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.created_at ASC,p.id ASC", r.actor()) {
-			out = append(out, Object{"project": projectView(p), "canCreateChild": p.String("status") != "ARCHIVED" && contains(r.roles(p.String("id"), r.actor()), "MANAGER")})
+			out = append(out, Object{"project": r.projectView(p), "canCreateChild": p.String("status") != "ARCHIVED" && contains(r.roles(p.String("id"), r.actor()), "MANAGER")})
 		}
 		return out
 	})
@@ -272,7 +282,7 @@ func (a *App) projectRoutes() {
 			key += suffix
 		}
 		pid := id()
-		r.exec("INSERT INTO ts_project(id,parent_id,project_key,name,description,priority,status,owner_id,created_at,revision) VALUES(?,?,?,?,?,?,'PLANNING',?,?,0)", pid, nullable(parent), key, name, description, priority, r.actor(), now())
+		r.exec("INSERT INTO ts_project(id,parent_id,project_key,name,description,priority,status,owner_id,created_at,revision,creator_id) VALUES(?,?,?,?,?,?,'PLANNING',?,?,0,?)", pid, nullable(parent), key, name, description, priority, r.actor(), now(), r.actor())
 		if parent == "" {
 			r.exec("INSERT INTO ts_project_member(project_id,user_id,joined_at) VALUES(?,?,?)", pid, r.actor(), now())
 			r.exec("INSERT INTO ts_project_role(project_id,user_id,role_code) VALUES(?,?,'MANAGER')", pid, r.actor())
@@ -442,7 +452,7 @@ func (a *App) projectRoutes() {
 		out := Rows{}
 		for _, s := range r.query("SELECT * FROM ts_subsystem WHERE project_id=? ORDER BY name ASC", pid) {
 			if r.subsystemFor(pid, s.String("id"), r.actor()) != nil {
-				out = append(out, subsystemView(s))
+				out = append(out, r.subsystemView(s))
 			}
 		}
 		return out
@@ -463,8 +473,9 @@ func (a *App) projectRoutes() {
 		if s == nil {
 			missing()
 		}
-		return subsystemView(s)
+		return r.subsystemView(s)
 	})
 	a.route("POST", "/api/v1/projects/{projectId}/subsystems", false, func(r *Request) any { return r.changeSubsystem(true) })
 	a.route("PUT", "/api/v1/projects/{projectId}/subsystems/{subsystemId}", false, func(r *Request) any { return r.changeSubsystem(false) })
+	a.entityDeletionRoutes()
 }

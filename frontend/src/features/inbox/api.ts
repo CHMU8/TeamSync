@@ -34,6 +34,14 @@ export interface InboxCounts {
   unreadWorkNotifications: number
   unreadScheduleNotifications: number
 }
+export const inboxPendingCount = (counts: InboxCounts) =>
+  counts.openTodos +
+  counts.unreadNotifications +
+  counts.unreadWorkNotifications +
+  counts.unreadScheduleNotifications
+export function announceInboxChange() {
+  globalThis.dispatchEvent(new Event('teamsync:inbox-changed'))
+}
 export interface ScheduleNotification {
   id: string
   projectId: string

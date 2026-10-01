@@ -338,8 +338,8 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 			t.Fatal("UI role retained product review queue")
 		}
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "TEST"}).expect(t, 200)
-		bug := object(admin.call("POST", roleBase+"/work-items", Object{"type": "BUG", "title": "管理员测试缺陷", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "操作步骤", "expectedResult": "正常", "actualResult": "异常", "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
-		admin.call("POST", roleBase+"/work-items/"+bug.String("id")+"/transition", Object{"toStatus": "TRIAGE", "revision": bug["revision"]}).expect(t, 200)
+		bug := object(admin.call("POST", roleBase+"/work-items", Object{"type": "BUG", "status": "VERIFYING", "title": "管理员测试缺陷", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "操作步骤", "expectedResult": "正常", "actualResult": "异常", "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
+		admin.call("POST", roleBase+"/work-items/"+bug.String("id")+"/transition", Object{"toStatus": "READY_TO_DEPLOY", "revision": bug["revision"], "verificationNote": "测试角色回归通过"}).expect(t, 200)
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "MANAGER"}).expect(t, 200)
 		admin.call("GET", roleBase+"/schedule/capacity?weekStart=2026-10-05", nil).expect(t, 200)
 		child := object(admin.call("POST", "/api/v1/projects", Object{"name": "角色视图子项目", "parentId": roleProject}).expect(t, 201).O()["project"]).String("id")
@@ -383,7 +383,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		if err := Migrate(c); err != nil {
 			t.Fatal(err)
 		}
-		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 8 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 7 {
+		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 9 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 8 {
 			t.Fatal("schema history changed")
 		}
 		if err := Bootstrap(c, "shouldnotappear", "unused-password", "不应创建"); err != nil {
@@ -535,13 +535,14 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		input := Object{"type": "BUG", "title": "缺陷修复", "priority": 0, "severity": "MAJOR", "ownerId": users["DEVELOPMENT"], "reviewerId": users["TEST"], "environment": "隔离环境", "stepsToReproduce": "步骤", "expectedResult": "预期", "actualResult": "实际"}
 		w := makeWork(tester, input)
 		developer.call("POST", base+"/"+w.String("id")+"/transition", Object{"revision": w["revision"], "toStatus": "TRIAGE"}).expect(t, 403)
-		w = transition(tester, w, "TRIAGE", nil)
 		w = transition(developer, w, "FIXING", nil)
 		developer.call("POST", base+"/"+w.String("id")+"/transition", Object{"revision": w["revision"], "toStatus": "VERIFYING"}).expect(t, 400)
 		w = transition(developer, w, "VERIFYING", Object{"fixSummary": "修复说明", "fixVersion": "v1"})
-		tester.call("POST", base+"/"+w.String("id")+"/transition", Object{"revision": w["revision"], "toStatus": "CLOSED"}).expect(t, 400)
-		w = transition(tester, w, "CLOSED", Object{"verificationNote": "真实回归记录"})
-		w = transition(tester, w, "REOPENED", Object{"note": "再次复现"})
+		tester.call("POST", base+"/"+w.String("id")+"/transition", Object{"revision": w["revision"], "toStatus": "READY_TO_DEPLOY"}).expect(t, 400)
+		w = transition(tester, w, "READY_TO_DEPLOY", Object{"verificationNote": "真实回归记录"})
+		tester.call("POST", base+"/"+w.String("id")+"/transition", Object{"revision": w["revision"], "toStatus": "CLOSED"}).expect(t, 403)
+		w = transition(developer, w, "CLOSED", nil)
+		w = transition(tester, w, "NEW", Object{"note": "再次复现"})
 		if w.String("verificationNote") == "" {
 			t.Fatal("regression record lost")
 		}
@@ -762,6 +763,9 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 			t.Fatal("archive changed memberships")
 		}
 	})
+	outsideAdmin := newAPIClient(t, server.URL)
+	outsideAdmin.login("otheradmin", password)
+	testEntityWorkflow(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {
 		t.Fatal(err)

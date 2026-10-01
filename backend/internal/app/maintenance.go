@@ -304,7 +304,7 @@ func DevelopmentAccounts(c config.Config, reset bool) error {
 			}
 		}
 		if !initialized {
-			r.exec("INSERT INTO ts_project(id,project_key,name,description,priority,status,owner_id,created_at,revision) VALUES(?,'TSDEV','TeamSync 开发项目','供开发环境登录与角色联调使用的初始项目。',2,'PLANNING',?,?,0)", DevelopmentProjectID, users[0], now())
+			r.exec("INSERT INTO ts_project(id,project_key,name,description,priority,status,owner_id,created_at,revision,creator_id) VALUES(?,'TSDEV','TeamSync 开发项目','供开发环境登录与角色联调使用的初始项目。',2,'PLANNING',?,?,0,?)", DevelopmentProjectID, users[0], now(), users[0])
 			for i, user := range users {
 				r.exec("INSERT INTO ts_project_member(project_id,user_id,joined_at) VALUES(?,?,?)", DevelopmentProjectID, user, now())
 				r.exec("INSERT INTO ts_project_role(project_id,user_id,role_code) VALUES(?,?,?)", DevelopmentProjectID, user, specs[i].Role)

@@ -1,23 +1,122 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { useAuthStore } from '../auth/store'
+import { errorMessage } from '../../shared/http'
+import { listProjectTree, priorityLabel, projectStatusLabel, projectStatusType } from './api'
+import type { Project } from './api'
+import EntityDeleteButton from './EntityDeleteButton.vue'
+
+const auth = useAuthStore()
+const projects = ref<Project[]>([])
+const query = ref('')
+const status = ref('OPEN')
+const busy = ref(true)
+const error = ref('')
+const visible = computed(() =>
+  projects.value.filter((project) => {
+    const text = query.value.trim().toLocaleLowerCase()
+    return (
+      (!text || `${project.name} ${project.projectKey}`.toLocaleLowerCase().includes(text)) &&
+      (status.value === 'ALL' ||
+        (status.value === 'OPEN'
+          ? !['ARCHIVED', 'COMPLETED'].includes(project.status)
+          : project.status === status.value))
+    )
+  }),
+)
+const parentName = (project: Project) => projects.value.find((entry) => entry.id === project.parentId)?.name
+async function load() {
+  busy.value = true
+  error.value = ''
+  try {
+    projects.value = await listProjectTree()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    busy.value = false
+  }
+}
+function clearFilters() {
+  query.value = ''
+  status.value = 'ALL'
+}
+onMounted(load)
+</script>
+
 <template>
   <section>
     <div class="page-heading">
       <div>
         <span class="eyebrow">PROJECT SPACE</span>
         <h1>项目空间</h1>
-        <p class="muted">项目按层级组织，选择具体项目后再开展协作。</p>
+        <p class="muted">先处理待办工作，或选择项目查看任务、资料和排期。左侧目录保留完整项目层级。</p>
       </div>
-      <RouterLink to="/boards/projects"><ElButton>项目优先级看板</ElButton></RouterLink>
+      <div class="heading-actions">
+        <RouterLink to="/work-items/mine"><ElButton type="primary">处理我的工作</ElButton></RouterLink>
+        <RouterLink to="/boards/projects"><ElButton>项目优先级看板</ElButton></RouterLink>
+      </div>
     </div>
-    <article class="detail-panel section-panel project-landing">
-      <span class="project-landing-icon" aria-hidden="true">▤</span>
-      <h2>从项目目录开始</h2>
-      <p>在左侧展开项目树，选择要处理的项目。需要新建时，点击对应项目旁的“＋”，新项目就会建在该项目下面。</p>
-      <p class="muted">创建顶层项目请使用项目目录标题旁的“＋ 顶层”。手机上先打开顶部的“项目目录”。</p>
-      <p class="muted">如果左侧提示服务端版本较旧，请先重启或更新后端服务。</p>
-    </article>
+    <div v-if="error" class="state-card">
+      <ElAlert :title="error" type="error" :closable="false" show-icon />
+      <ElButton @click="load">重新加载</ElButton>
+    </div>
+    <ElSkeleton v-else-if="busy" :rows="6" animated class="state-card" />
+    <div v-else-if="!projects.length" class="state-card empty-card">
+      <ElEmpty
+        :description="
+          auth.user?.platformAdmin
+            ? '还没有项目，请从项目目录的“＋ 顶层”创建第一个项目'
+            : '你还未加入项目，请联系项目经理将你加入项目并分配角色'
+        "
+      />
+      <p class="muted">加入项目后，就能查看资料、接收任务并参与协作。</p>
+    </div>
+    <template v-else>
+      <div class="detail-panel section-panel project-search">
+        <ElInput v-model="query" clearable placeholder="搜索项目名称或编号" aria-label="搜索项目" />
+        <ElSelect v-model="status" aria-label="项目状态">
+          <ElOption value="OPEN" label="未结束的项目" />
+          <ElOption value="ALL" label="全部项目" />
+          <ElOption value="COMPLETED" label="已完成" />
+          <ElOption value="ARCHIVED" label="已归档" />
+        </ElSelect>
+        <span class="muted">{{ visible.length }} 个项目</span>
+      </div>
+      <ElEmpty v-if="!visible.length" description="没有符合条件的项目"
+        ><ElButton @click="clearFilters">查看全部项目</ElButton></ElEmpty
+      >
+      <div v-else class="project-grid">
+        <article v-for="project in visible" :key="project.id" class="project-card">
+          <div class="project-card-top">
+            <span class="project-key">{{ project.projectKey }}</span
+            ><ElTag :type="projectStatusType(project.status)" effect="light">{{
+              projectStatusLabel(project.status)
+            }}</ElTag>
+          </div>
+          <RouterLink :to="`/projects/${project.id}`"
+            ><h2>{{ project.name }}</h2></RouterLink
+          >
+          <p v-if="parentName(project)" class="muted">上级项目：{{ parentName(project) }}</p>
+          <p class="muted">创建者：{{ project.creatorName || '待核验' }}</p>
+          <p>
+            {{ priorityLabel(project.priority)
+            }}<span v-if="project.targetDate"> · 目标 {{ project.targetDate }}</span>
+          </p>
+          <div class="project-quick-links">
+            <RouterLink :to="`/projects/${project.id}/work-items`">工作项 →</RouterLink>
+            <RouterLink :to="`/projects/${project.id}/documents`">资料</RouterLink>
+            <RouterLink :to="`/projects/${project.id}/schedule`">排期</RouterLink>
+            <EntityDeleteButton
+              v-if="project.canDelete"
+              :project-id="project.id"
+              :kind="project.parentId ? '子项目' : '项目'"
+              text
+              @deleted="load"
+            />
+          </div>
+        </article>
+      </div>
+    </template>
   </section>
 </template>
-
-<script setup lang="ts">
-import { ElButton } from 'element-plus'
-</script>

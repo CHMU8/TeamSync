@@ -73,6 +73,11 @@ function labelToolbar() {
 function onPaste(event: ClipboardEvent) {
   if (editorContent && props.imageUpload) preferPastedImageFile(event, editorContent)
 }
+function syncLatestMarkdown() {
+  if (!active || !created || !crepe) return
+  const value = crepe.getMarkdown()
+  if (value !== props.modelValue) emit('update:modelValue', value)
+}
 
 onMounted(async () => {
   if (!host.value) return
@@ -119,6 +124,9 @@ onMounted(async () => {
     context.update(uploadConfig.key, (previous) => ({ ...previous, enableHtmlFileUploader: true }))
   })
   instance.on((listener) => {
+    // The regular update listener is debounced. Flush before a Save click can
+    // validate or submit the previous model value.
+    listener.blur(syncLatestMarkdown)
     listener.markdownUpdated((_context, value) => {
       if (value !== props.modelValue) emit('update:modelValue', value)
     })

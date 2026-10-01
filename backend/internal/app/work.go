@@ -8,6 +8,7 @@ import (
 )
 
 var workTypes = []string{"REQUIREMENT", "TASK", "BUG"}
+var bugStatuses = []string{"NEW", "FIXING", "VERIFYING", "READY_TO_DEPLOY", "CLOSED"}
 var terminal = []string{"DONE", "CLOSED", "CANCELLED", "WONT_FIX"}
 var workSummaryFields = []string{"id", "project_id", "subsystem_id", "item_key", "type", "title", "status", "priority", "severity", "owner_id", "reviewer_id", "parent_id", "blocked", "target_date", "target_version", "revision", "updated_at"}
 var workFields = []string{"id", "project_id", "subsystem_id", "item_key", "type", "title", "description", "acceptance_criteria", "status", "priority", "severity", "owner_id", "reviewer_id", "reporter_id", "parent_id", "duplicate_of", "target_date", "target_version", "estimated_hours", "blocked", "block_reason", "detected_version", "environment", "steps_to_reproduce", "expected_result", "actual_result", "frequency", "fix_summary", "fix_version", "verification_note", "disposition_type", "disposition_reason", "revision", "created_at", "updated_at", "status_changed_at"}
@@ -47,7 +48,7 @@ func canCoordinate(actor string, w Object, roles []string) bool {
 	return contains(roles, "MANAGER") || actor == w.String("owner_id") || (w.String("type") == "REQUIREMENT" && contains(roles, "PRODUCT"))
 }
 func canEditWork(actor string, w Object, roles []string) bool {
-	return canCoordinate(actor, w, roles) || (w.String("type") == "TASK" && actor == w.String("reporter_id")) || (w.String("type") == "BUG" && actor == w.String("reporter_id") && contains([]string{"NEW", "TRIAGE", "REOPENED"}, w.String("status")))
+	return canCoordinate(actor, w, roles) || (contains([]string{"TASK", "BUG"}, w.String("type")) && actor == w.String("reporter_id"))
 }
 func canAssign(roles []string, kind string) bool {
 	return contains(roles, "MANAGER") || (kind == "REQUIREMENT" && contains(roles, "PRODUCT")) || (kind == "TASK" && len(roles) > 0) || (kind == "BUG" && has(roles, "TEST", "DEVELOPMENT"))
@@ -96,16 +97,9 @@ func allowedTransitions(actor string, w Object, roles []string) []string {
 		}
 	case "BUG":
 		switch w.String("status") {
-		case "NEW":
-			if tester || manager {
-				out = append(out, "TRIAGE", "WONT_FIX")
-			}
-		case "TRIAGE":
+		case "NEW", "TRIAGE", "REOPENED":
 			if owner || manager {
 				out = append(out, "FIXING")
-			}
-			if tester || manager {
-				out = append(out, "WONT_FIX")
 			}
 		case "FIXING":
 			if owner || manager {
@@ -113,19 +107,19 @@ func allowedTransitions(actor string, w Object, roles []string) []string {
 			}
 		case "VERIFYING":
 			if tester || manager {
-				out = append(out, "CLOSED", "REOPENED")
+				out = append(out, "READY_TO_DEPLOY", "NEW")
 			}
-		case "REOPENED":
+		case "READY_TO_DEPLOY":
 			if owner || manager {
-				out = append(out, "FIXING")
+				out = append(out, "CLOSED")
 			}
 		case "WONT_FIX", "CLOSED":
 			if tester || manager {
-				out = append(out, "REOPENED")
+				out = append(out, "NEW")
 			}
 		}
 	}
-	if manager && !contains(terminal, w.String("status")) {
+	if manager && w.String("type") != "BUG" && !contains(terminal, w.String("status")) {
 		out = append(out, "CANCELLED")
 	}
 	return out
@@ -178,9 +172,6 @@ func (r *Request) normalizeWork(project string, b Object, current Object) Object
 		invalid("DESCRIPTION_REQUIRED", "请填写工作项说明")
 	}
 	criteria := trim(b.Text("acceptanceCriteria"), 10000)
-	if kind == "REQUIREMENT" && criteria == "" {
-		invalid("CRITERIA_REQUIRED", "需求必须填写验收标准")
-	}
 	if b["priority"] == nil || b.Int("priority") < 0 || b.Int("priority") > 3 {
 		invalid("PRIORITY_INVALID", "优先级应为 P0 至 P3")
 	}
@@ -227,7 +218,7 @@ func (r *Request) normalizeWork(project string, b Object, current Object) Object
 	if b["ownerId"] == nil && current == nil && kind != "BUG" {
 		owner = r.actor()
 	}
-	if b["reviewerId"] == nil && current == nil && kind == "BUG" && contains(roles, "TEST") {
+	if b["reviewerId"] == nil && current == nil && kind == "BUG" {
 		reviewer = r.actor()
 	}
 	if (b["ownerId"] != nil || owner != "") && !contains(eligible, owner) {
@@ -240,8 +231,12 @@ func (r *Request) normalizeWork(project string, b Object, current Object) Object
 		if owner != "" && !has(memberRoles[owner], "DEVELOPMENT", "MANAGER") {
 			invalid("OWNER_ROLE_INVALID", "BUG 修复负责人须具备研发或经理角色")
 		}
-		if reviewer != "" && !has(memberRoles[reviewer], "TEST", "MANAGER") {
-			invalid("REVIEWER_ROLE_INVALID", "BUG 验证人须具备测试或经理角色")
+		reporter := r.actor()
+		if current != nil {
+			reporter = current.String("reporter_id")
+		}
+		if reviewer != "" && reviewer != reporter && !has(memberRoles[reviewer], "TEST", "MANAGER") {
+			invalid("REVIEWER_ROLE_INVALID", "BUG 验证人须为报告人、测试或经理")
 		}
 	}
 	if kind == "REQUIREMENT" {
@@ -353,6 +348,14 @@ func (r *Request) createWork(project string, b Object) Object {
 	if kind == "TASK" {
 		status = "TODO"
 	}
+	if kind == "BUG" && b["status"] != nil {
+		status = b.Text("status")
+		if !contains(bugStatuses, status) {
+			invalid("BUG_STATUS_INVALID", "请选择未修复、修复中、待测试、待部署或已关闭")
+		}
+	} else if kind != "BUG" && b["status"] != nil && b.Text("status") != status {
+		invalid("STATUS_INVALID", "需求和任务使用默认初始状态")
+	}
 	w["id"], w["project_id"], w["subsystem_id"], w["serial_no"], w["item_key"], w["type"], w["status"], w["reporter_id"] = id(), project, nullable(b.Text("subsystemId")), serial, p.String("project_key")+"-"+strconv.FormatInt(serial, 10), kind, status, r.actor()
 	w["blocked"], w["block_reason"], w["revision"], w["created_at"], w["updated_at"], w["status_changed_at"] = false, "", int64(0), now(), now(), now()
 	columns := append([]string{}, workFields...)
@@ -361,6 +364,9 @@ func (r *Request) createWork(project string, b Object) Object {
 	r.replaceCollaborators(w.String("id"), w.Strings("collaborators"))
 	event := r.workEvent(w, "CREATED", "", status, "")
 	r.notifyWork(w, w.String("owner_id"), "ASSIGNED", event)
+	if status == "VERIFYING" {
+		r.notifyTransition(w, status, event)
+	}
 	return r.workRow(project, w.String("id"), false)
 }
 func (r *Request) updateWork(project, item string, b Object) Object {
@@ -373,6 +379,9 @@ func (r *Request) updateWork(project, item string, b Object) Object {
 	roles := r.roles(project, r.actor())
 	if w.String("type") != b.Text("type") || w.String("subsystem_id") != b.Text("subsystemId") {
 		invalid("SCOPE_IMMUTABLE", "资料类型与子系统归属不可原地改变")
+	}
+	if b["status"] != nil && b.Text("status") != w.String("status") {
+		invalid("STATUS_UPDATE_REQUIRES_TRANSITION", "请通过工作项详情的状态操作流转")
 	}
 	if contains(terminal, w.String("status")) {
 		workConflict("已结束的工作项不能编辑，请按流程重新打开")
@@ -427,13 +436,16 @@ func (r *Request) transitionWork() any {
 	if ((contains([]string{"DRAFT", "IN_PROGRESS", "REOPENED", "CANCELLED"}, to) && !contains([]string{"DRAFT", "TODO", "CONFIRMED", "TRIAGE"}, w.String("status"))) || to == "CANCELLED") && note == "" {
 		invalid("REASON_REQUIRED", "退回、重开或取消须填写原因")
 	}
+	if w.String("type") == "BUG" && to == "NEW" && note == "" {
+		invalid("REASON_REQUIRED", "测试退回或重新打开须填写原因")
+	}
 	fixSummary, fixVersion, verification, disposition, reason, duplicate := w["fix_summary"], w["fix_version"], w["verification_note"], w["disposition_type"], w["disposition_reason"], w["duplicate_of"]
 	if w.String("type") == "BUG" {
 		if to == "VERIFYING" {
 			fixSummary = required(b.Text("fixSummary"), 10000, "请填写修复说明")
 			fixVersion = required(b.Text("fixVersion"), 64, "请填写可验证的修复版本")
 		}
-		if contains([]string{"CLOSED", "REOPENED"}, to) && w.String("status") == "VERIFYING" {
+		if contains([]string{"READY_TO_DEPLOY", "NEW"}, to) && w.String("status") == "VERIFYING" {
 			verification = required(b.Text("verificationNote"), 10000, "请填写测试回归记录")
 		}
 		if to == "WONT_FIX" {
@@ -473,6 +485,16 @@ func (a *App) workRoutes() {
 		q := workVisibility
 		args := []any{r.actor(), r.actor(), project}
 		values := r.HTTP.URL.Query()
+		if values.Has("subsystemId") {
+			subsystem := values.Get("subsystemId")
+			r.scope(project, subsystem, false)
+			if subsystem == "" {
+				q += " AND w.subsystem_id IS NULL"
+			} else {
+				q += " AND w.subsystem_id=?"
+				args = append(args, subsystem)
+			}
+		}
 		for _, filter := range []struct{ Name, Column string }{{"type", "type"}, {"status", "status"}, {"ownerId", "owner_id"}} {
 			if values.Has(filter.Name) {
 				v := values.Get(filter.Name)

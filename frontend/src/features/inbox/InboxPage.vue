@@ -7,6 +7,7 @@ import { fixedVersionUrl } from '../documents/api'
 import { workUrl } from '../workitems/api'
 import {
   completeTodo,
+  announceInboxChange,
   getInboxCounts,
   listNotifications,
   listScheduleNotifications,
@@ -48,19 +49,25 @@ const eventLabel = (value: string) =>
 const todoLabel = (value: string) =>
   (({ VERSION_CONFIRM: '确认资料版本', MENTION: '处理 @ 提及' }) as Record<string, string>)[value] || value
 const target = (item: Notification | Todo) => fixedVersionUrl(item.projectId, item.documentId, item.versionId)
-const workEventLabel = (value: string) =>
-  (
-    ({
-      ASSIGNED: '工作项分派',
-      VERIFY: 'BUG 待验证',
-      COMMENT: '工作项反馈',
-      MENTION: '有人 @ 我',
-      STATUS: '工作项状态变化',
-    }) as Record<string, string>
-  )[value] || value
+const workEventLabel = (value: string, type: string) =>
+  value === 'VERIFY'
+    ? type === 'BUG'
+      ? 'BUG 提交验证'
+      : type === 'REQUIREMENT'
+        ? '需求提交评审 / 验收'
+        : '任务提交验收'
+    : (
+        {
+          ASSIGNED: '工作项分派',
+          COMMENT: '工作项反馈',
+          MENTION: '有人 @ 我',
+          STATUS: '工作项状态变化',
+        } as Record<string, string>
+      )[value] || value
 let requestId = 0
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refresh(silent = false) {
+  if (silent && (busy.value || acting.value)) return
   const current = ++requestId
   if (!silent) busy.value = true
   error.value = ''
@@ -86,7 +93,7 @@ async function refresh(silent = false) {
   } catch (cause) {
     if (current === requestId) error.value = errorMessage(cause)
   } finally {
-    if (current === requestId && !silent) busy.value = false
+    if (current === requestId) busy.value = false
   }
 }
 function load() {
@@ -96,6 +103,7 @@ async function read(id: string) {
   acting.value = id
   try {
     await markNotificationRead(id)
+    announceInboxChange()
     await load()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -107,6 +115,8 @@ async function done(id: string) {
   acting.value = id
   try {
     await completeTodo(id)
+    if (todos.value.length === 1 && todoPage.value > 1) todoPage.value -= 1
+    announceInboxChange()
     await load()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -118,6 +128,7 @@ async function readWork(id: string) {
   acting.value = id
   try {
     await markWorkNotificationRead(id)
+    announceInboxChange()
     await load()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -129,6 +140,7 @@ async function readSchedule(id: string) {
   acting.value = id
   try {
     await markScheduleNotificationRead(id)
+    announceInboxChange()
     await load()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -154,14 +166,17 @@ onUnmounted(() => {
       <div>
         <span class="eyebrow">MY WORK</span>
         <h1>通知与待办</h1>
-        <p class="muted">已读通知和完成待办分别处理，资料访问权变化会立即反映在列表中。</p>
+        <p class="muted">
+          这里处理资料确认和协作消息；需要执行或验收的任务，请进入“我的工作项”。标记已读不会改变工作状态。
+        </p>
       </div>
+      <RouterLink to="/work-items/mine"><ElButton type="primary">我的工作项</ElButton></RouterLink>
     </div>
     <div class="inbox-tabs">
       <ElButton :type="tab === 'todos' ? 'primary' : 'default'" @click="tab = 'todos'"
-        >个人待办 · {{ counts.openTodos }}</ElButton
+        >资料待办 · {{ counts.openTodos }}</ElButton
       ><ElButton :type="tab === 'notifications' ? 'primary' : 'default'" @click="tab = 'notifications'"
-        >站内通知 · {{ counts.unreadNotifications }}</ElButton
+        >资料通知 · {{ counts.unreadNotifications }}</ElButton
       ><ElButton :type="tab === 'work' ? 'primary' : 'default'" @click="tab = 'work'"
         >工作项通知 · {{ counts.unreadWorkNotifications }}</ElButton
       ><ElButton :type="tab === 'schedule' ? 'primary' : 'default'" @click="tab = 'schedule'"
@@ -209,7 +224,7 @@ onUnmounted(() => {
               type="primary"
               :loading="acting === item.id"
               @click="done(item.id)"
-              >标记已处理</ElButton
+              >{{ item.kind === 'VERSION_CONFIRM' ? '确认已阅读此版本' : '标记已处理' }}</ElButton
             >
           </div>
         </article>
@@ -266,7 +281,7 @@ onUnmounted(() => {
         <article v-for="item in workNotifications" :key="item.id" class="detail-panel inbox-item">
           <div>
             <ElTag :type="item.readAt ? 'info' : 'warning'" effect="plain">{{
-              workEventLabel(item.eventType)
+              workEventLabel(item.eventType, item.itemType)
             }}</ElTag
             ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
           </div>

@@ -12,6 +12,9 @@ export interface Project {
   targetDate: string | null
   createdAt: string
   revision: number
+  creatorId?: string | null
+  creatorName?: string | null
+  canDelete?: boolean
 }
 export interface Page<T> {
   items: T[]
@@ -50,6 +53,10 @@ export interface Subsystem {
   description: string
   ownerId: string | null
   restricted: boolean
+  creatorId?: string | null
+  creatorName?: string | null
+  createdAt?: string | null
+  canDelete?: boolean
 }
 export interface SubsystemSettings {
   subsystem: Subsystem
@@ -141,6 +148,26 @@ export const createSubsystem = (id: string, body: SubsystemChange) =>
   post<SubsystemSettings>(`${projectPath(id)}/subsystems`, body)
 export const updateSubsystem = (id: string, subId: string, body: SubsystemChange) =>
   put<SubsystemSettings>(`${projectPath(id)}/subsystems/${encodeURIComponent(subId)}`, body)
+export interface DeletionPreview {
+  id: string
+  name: string
+  kind: 'PROJECT' | 'SUBSYSTEM'
+  childProjectCount: number
+  subsystemCount: number
+  workItemCount: number
+  documentCount: number
+  attachmentCount: number
+  confirmationToken: string
+}
+const deletionPath = (projectId: string, subsystemId?: string) =>
+  `${projectPath(projectId)}${subsystemId ? `/subsystems/${encodeURIComponent(subsystemId)}` : ''}`
+export const previewEntityDeletion = (projectId: string, subsystemId?: string) =>
+  get<DeletionPreview>(`${deletionPath(projectId, subsystemId)}/deletion-preview`)
+export const deleteEntity = (
+  projectId: string,
+  subsystemId: string | undefined,
+  body: { confirmName: string; confirmationToken: string },
+) => remove(deletionPath(projectId, subsystemId), body)
 export const priorityLabel = (priority: number) =>
   ['P0 · 最高', 'P1 · 高', 'P2 · 中', 'P3 · 低'][priority] || '未设置'
 export const projectStatusLabel = (status: string) =>

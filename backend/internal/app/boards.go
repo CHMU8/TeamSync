@@ -28,7 +28,7 @@ func boardColumn(status string) string {
 	switch status {
 	case "IN_PROGRESS", "FIXING":
 		return "IN_PROGRESS"
-	case "IN_ACCEPTANCE", "VERIFYING":
+	case "IN_ACCEPTANCE", "VERIFYING", "READY_TO_DEPLOY":
 		return "REVIEW"
 	case "DONE", "CLOSED", "CANCELLED", "WONT_FIX":
 		return "DONE"
@@ -64,7 +64,7 @@ func (a *App) boardRoutes() {
 				}
 			}
 			bugs, blocked, overdue := workStats(items)
-			out = append(out, Object{"project": projectView(p), "ownerName": ownerName, "canManage": contains(r.roles(pid, r.actor()), "MANAGER"), "completedLeafTasks": completed, "effectiveLeafTasks": leaves, "openBugs": bugs, "blockedItems": blocked, "overdueItems": overdue, "scheduled": r.plan(pid).Int("published_version") > 0})
+			out = append(out, Object{"project": r.projectView(p), "ownerName": ownerName, "canManage": contains(r.roles(pid, r.actor()), "MANAGER"), "completedLeafTasks": completed, "effectiveLeafTasks": leaves, "openBugs": bugs, "blockedItems": blocked, "overdueItems": overdue, "scheduled": r.plan(pid).Int("published_version") > 0})
 		}
 		return paged(out, r.count("SELECT COUNT(*) FROM ts_project_member WHERE user_id=?", r.actor()), page, size)
 	})

@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElAvatar, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
-import { getInboxCounts } from '../features/inbox/api'
+import { getInboxCounts, inboxPendingCount } from '../features/inbox/api'
 import AppIcon from '../shared/AppIcon.vue'
 import ProjectSidebarTree from '../features/projects/ProjectSidebarTree.vue'
 const auth = useAuthStore()
@@ -19,17 +19,19 @@ let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refreshCounts() {
   try {
     const counts = await getInboxCounts()
-    openTodos.value = counts.openTodos + counts.unreadWorkNotifications + counts.unreadScheduleNotifications
+    openTodos.value = inboxPendingCount(counts)
   } catch {
-    openTodos.value = 0
+    /* Keep the last confirmed count during a temporary network failure. */
   }
 }
 onMounted(() => {
   refreshCounts()
+  globalThis.addEventListener('teamsync:inbox-changed', refreshCounts)
   timer = globalThis.setInterval(refreshCounts, 30_000)
 })
 onUnmounted(() => {
   if (timer !== undefined) globalThis.clearInterval(timer)
+  globalThis.removeEventListener('teamsync:inbox-changed', refreshCounts)
 })
 watch(() => route.fullPath, refreshCounts)
 watch(() => auth.user?.activeRole, refreshCounts)
@@ -74,8 +76,10 @@ async function logout() {
         <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>
         <RouterLink to="/work-items/mine" class="nav-item"><AppIcon name="tasks" /> 我的工作项</RouterLink>
         <RouterLink to="/inbox" class="nav-item"
-          ><AppIcon name="inbox" /> 我的待办
-          <strong v-if="openTodos" class="nav-count">{{ openTodos }}</strong></RouterLink
+          ><AppIcon name="inbox" /> 通知与待办
+          <strong v-if="openTodos" class="nav-count" title="未读通知与待处理事项合计">{{
+            openTodos
+          }}</strong></RouterLink
         >
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
           ><AppIcon name="users" /> 成员账号</RouterLink

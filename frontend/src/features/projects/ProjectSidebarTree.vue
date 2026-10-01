@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput } from 'element-plus'
 import { useAuthStore } from '../auth/store'
@@ -143,6 +143,8 @@ async function save() {
 }
 watch(() => route.fullPath, load, { immediate: true })
 watch(() => auth.user?.activeRole, load)
+onMounted(() => globalThis.addEventListener('teamsync:projects-changed', load))
+onUnmounted(() => globalThis.removeEventListener('teamsync:projects-changed', load))
 watch(selectedId, () => {
   const next = new Set(collapsed.value)
   for (const id of activePath.value) next.delete(id)
@@ -187,7 +189,7 @@ watch(drawerOpen, (open) => {
       </div>
       <ElAlert
         v-if="legacyTree"
-        title="服务端仍返回旧版项目树。页面可浏览；请重启或更新后端服务后使用创建功能。"
+        title="项目目录暂不支持创建，请联系管理员更新服务。已有项目仍可正常浏览。"
         type="warning"
         :closable="false"
         show-icon

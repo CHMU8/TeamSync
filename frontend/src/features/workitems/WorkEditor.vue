@@ -1,29 +1,60 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElOption, ElSelect } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  ElAlert,
+  ElButton,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElMessageBox,
+  ElOption,
+  ElSelect,
+} from 'element-plus'
 import RichTextEditor from '../../shared/RichTextEditor.vue'
 import type { AccountOption } from '../accounts/api'
-import type { Subsystem } from '../projects/api'
-import type { WorkInput, WorkSummary } from './api'
-import { workTypeLabel } from './api'
+import type { ProjectMember, Subsystem } from '../projects/api'
+import type { WorkInput, WorkSummary, WorkType } from './api'
+import { workStatusLabel, workTypeLabel } from './api'
 import type { PendingWorkFile } from './pending'
+import { canAssignMember, workStatuses } from './workflow'
 
 const props = defineProps<{
   initial: WorkInput
   members: AccountOption[]
   subsystems: Subsystem[]
   parents: WorkSummary[]
+  projectMembers: ProjectMember[]
+  allowedTypes: WorkType[]
   busy: boolean
   mode: 'create' | 'edit'
+  currentUserId?: string
+  bugReporterId?: string
+  fixedSubsystemId?: string
 }>()
 const emit = defineEmits<{
   submit: [input: WorkInput, files: PendingWorkFile[]]
   scopeChanged: [subsystemId: string | null]
+  cancel: []
 }>()
 const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
+if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
+  form.reviewerId = props.currentUserId || null
 const showExtra = ref(props.mode === 'edit' || Boolean(props.initial.parentId))
 const taskBasic = computed(() => form.type === 'TASK' && props.mode === 'create' && !showExtra.value)
+const peopleFor = (purpose: 'owner' | 'reviewer') =>
+  props.members.filter((person) => {
+    const member = props.projectMembers.find((entry) => entry.id === person.id)
+    const reporter = props.mode === 'create' ? props.currentUserId : props.bugReporterId
+    return (
+      member &&
+      member.enabled &&
+      (canAssignMember(form.type, purpose, member) ||
+        (form.type === 'BUG' && purpose === 'reviewer' && person.id === reporter))
+    )
+  })
+const ownerOptions = computed(() => peopleFor('owner'))
+const reviewerOptions = computed(() => peopleFor('reviewer'))
 const dateText = ref(props.initial.targetDate || '')
 const estimateText = ref<string | number>(
   props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
@@ -31,6 +62,42 @@ const estimateText = ref<string | number>(
 const error = ref('')
 useVisibleErrors(error)
 const pendingFiles = ref<PendingWorkFile[]>([])
+const snapshot = () =>
+  JSON.stringify({
+    ...form,
+    description: form.description.trim(),
+    acceptanceCriteria: form.acceptanceCriteria.trim(),
+    targetDate: dateText.value,
+    estimatedHours: estimateText.value,
+    files: pendingFiles.value.map((entry) => entry.id),
+  })
+const savedSnapshot = ref(snapshot())
+const dirty = computed(() => snapshot() !== savedSnapshot.value)
+function markSaved() {
+  savedSnapshot.value = snapshot()
+}
+async function confirmDiscard() {
+  if (!dirty.value) return true
+  try {
+    await ElMessageBox.confirm('已填写的内容和待上传附件尚未保存，离开后会丢失。', '放弃本次编辑？', {
+      confirmButtonText: '放弃编辑',
+      cancelButtonText: '继续编辑',
+      type: 'warning',
+    })
+    markSaved()
+    return true
+  } catch {
+    return false
+  }
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => globalThis.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => globalThis.removeEventListener('beforeunload', beforeUnload))
+defineExpose({ confirmDiscard, markSaved })
 const fileInput = ref<HTMLInputElement | null>(null)
 function clearPending() {
   for (const entry of pendingFiles.value) if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
@@ -73,38 +140,48 @@ watch(
   (value) => {
     clearPending()
     Object.assign(form, { ...value, collaboratorIds: [...value.collaboratorIds] })
+    if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
+      form.reviewerId = props.currentUserId || null
     showExtra.value = props.mode === 'edit' || Boolean(value.parentId)
     dateText.value = value.targetDate || ''
     estimateText.value = value.estimatedHours == null ? '' : String(value.estimatedHours)
+    markSaved()
   },
   { deep: true },
 )
-watch(
-  () => form.subsystemId,
-  (value) => {
-    if (props.mode === 'create') {
-      form.parentId = null
-      form.ownerId = null
-      form.reviewerId = null
-      form.collaboratorIds = []
-    }
-    emit('scopeChanged', value || null)
-  },
-)
+function changeScope(value: string | null) {
+  form.subsystemId = props.fixedSubsystemId || value || null
+  form.parentId = null
+  form.ownerId = null
+  form.reviewerId = form.type === 'BUG' ? props.currentUserId || null : null
+  form.collaboratorIds = []
+  emit('scopeChanged', form.subsystemId)
+}
 watch(
   () => form.type,
   (value) => {
-    if (props.mode === 'create') form.severity = value === 'BUG' ? 'MAJOR' : null
+    if (props.mode === 'create') {
+      form.severity = value === 'BUG' ? 'MAJOR' : null
+      form.status = value === 'BUG' ? 'NEW' : undefined
+      if (!ownerOptions.value.some((member) => member.id === form.ownerId)) form.ownerId = null
+      if (value === 'BUG') form.reviewerId = props.currentUserId || null
+      else if (!reviewerOptions.value.some((member) => member.id === form.reviewerId)) form.reviewerId = null
+    }
   },
 )
 function submit() {
+  if (props.busy) return
   error.value = ''
   if (!form.title.trim()) {
     error.value = '请填写标题'
     return
   }
-  if (form.type === 'REQUIREMENT' && !form.acceptanceCriteria.trim()) {
-    error.value = '需求须填写验收标准'
+  if (form.type !== 'BUG' && !form.description.trim()) {
+    error.value = '请填写工作项说明，让负责人了解要完成的内容'
+    return
+  }
+  if (form.type === 'BUG' && !workStatuses('BUG').includes(form.status || 'NEW')) {
+    error.value = '请选择有效的 BUG 状态'
     return
   }
   if (
@@ -117,22 +194,27 @@ function submit() {
     error.value = 'BUG 须填写环境、复现步骤、预期和实际结果；未知请明确写“未知”'
     return
   }
-  const hoursText = String(estimateText.value).trim()
+  const hoursText = form.type === 'BUG' ? '' : String(estimateText.value).trim()
   const hours = hoursText ? Number(hoursText) : null
-  if (hours != null && (!Number.isFinite(hours) || hours < 0)) {
-    error.value = '估算工时不正确'
+  if (
+    hours != null &&
+    (!Number.isFinite(hours) || hours < 0 || hours > 999999.99 || !/^\d+(\.\d{1,2})?$/.test(hoursText))
+  ) {
+    error.value = '估算工时应为 0 至 999999.99，最多保留两位小数'
     return
   }
   emit(
     'submit',
     {
       ...form,
-      subsystemId: form.subsystemId || null,
+      subsystemId: props.fixedSubsystemId || form.subsystemId || null,
       ownerId: form.ownerId || null,
       reviewerId: form.reviewerId || null,
       parentId: form.parentId || null,
-      targetDate: dateText.value || null,
-      estimatedHours: hours,
+      description: form.type === 'BUG' && props.mode === 'create' ? '' : form.description,
+      targetDate:
+        form.type === 'BUG' ? (props.mode === 'edit' ? form.targetDate : null) : dateText.value || null,
+      estimatedHours: form.type === 'BUG' ? (props.mode === 'edit' ? form.estimatedHours : null) : hours,
       collaboratorIds: [...form.collaboratorIds],
     },
     [...pendingFiles.value],
@@ -146,7 +228,7 @@ function submit() {
         <ElFormItem label="类型"
           ><ElSelect v-model="form.type" :disabled="busy || mode === 'edit'"
             ><ElOption
-              v-for="type in ['REQUIREMENT', 'TASK', 'BUG'] as const"
+              v-for="type in mode === 'edit' ? [form.type] : allowedTypes"
               :key="type"
               :value="type"
               :label="workTypeLabel(type)" /></ElSelect></ElFormItem
@@ -159,20 +241,55 @@ function submit() {
               :label="`P${priority}`" /></ElSelect
         ></ElFormItem>
       </div>
-      <ElFormItem label="标题"><ElInput v-model="form.title" maxlength="200" :disabled="busy" /></ElFormItem
-      ><ElFormItem label="描述"
-        ><RichTextEditor
-          v-model="form.description"
-          label="描述"
+      <ElFormItem label="标题" required
+        ><ElInput
+          v-model="form.title"
+          maxlength="200"
           :disabled="busy"
-          :image-upload="queueImage" /></ElFormItem
-      ><ElFormItem v-if="form.type === 'REQUIREMENT'" label="验收标准"
-        ><RichTextEditor
-          v-model="form.acceptanceCriteria"
-          label="验收标准"
-          compact
-          :disabled="busy"
-          :image-upload="queueImage"
+          placeholder="例如：完成预约页面的提交与校验"
+      /></ElFormItem>
+      <template v-if="form.type === 'BUG'">
+        <ElFormItem label="复现步骤" required>
+          <RichTextEditor
+            v-model="form.stepsToReproduce"
+            label="复现步骤"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+          />
+        </ElFormItem>
+        <ElFormItem label="预期结果" required>
+          <RichTextEditor
+            v-model="form.expectedResult"
+            label="预期结果"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+          />
+        </ElFormItem>
+        <ElFormItem label="实际结果" required>
+          <RichTextEditor
+            v-model="form.actualResult"
+            label="实际结果"
+            compact
+            :disabled="busy"
+            :image-upload="queueImage"
+          />
+        </ElFormItem>
+        <ElFormItem label="状态" required>
+          <ElSelect v-model="form.status" :disabled="busy || mode === 'edit'" aria-label="BUG 状态">
+            <ElOption
+              v-for="status in workStatuses('BUG')"
+              :key="status"
+              :value="status"
+              :label="workStatusLabel(status)"
+            />
+          </ElSelect>
+          <p v-if="mode === 'edit'" class="field-help">可在详情页通过状态操作进行流转。</p>
+        </ElFormItem>
+      </template>
+      <ElFormItem v-if="form.type !== 'BUG'" label="描述" required
+        ><RichTextEditor v-model="form.description" label="描述" :disabled="busy" :image-upload="queueImage"
       /></ElFormItem>
       <ElButton
         v-if="form.type === 'TASK' && mode === 'create'"
@@ -184,7 +301,10 @@ function submit() {
       >
       <div v-if="!taskBasic" class="work-form-grid">
         <ElFormItem label="子系统"
-          ><ElSelect v-model="form.subsystemId" :disabled="busy || mode === 'edit'"
+          ><ElSelect
+            v-model="form.subsystemId"
+            :disabled="busy || mode === 'edit' || Boolean(fixedSubsystemId)"
+            @change="changeScope"
             ><ElOption value="" label="项目公共区" /><ElOption
               v-for="sub in subsystems"
               :key="sub.id"
@@ -207,7 +327,7 @@ function submit() {
         <ElFormItem label="主负责人"
           ><ElSelect v-model="form.ownerId" filterable clearable :disabled="busy" placeholder="搜索姓名或账号"
             ><ElOption
-              v-for="member in members"
+              v-for="member in ownerOptions"
               :key="member.id"
               :value="member.id"
               :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem
@@ -219,12 +339,21 @@ function submit() {
             :disabled="busy"
             placeholder="搜索姓名或账号"
             ><ElOption
-              v-for="member in members"
+              v-for="member in reviewerOptions"
               :key="member.id"
               :value="member.id"
               :label="`${member.displayName} (${member.username})`" /></ElSelect
         ></ElFormItem>
       </div>
+      <p class="field-help">
+        {{
+          form.type === 'TASK'
+            ? '未指定验收人时，由项目经理验收。'
+            : form.type === 'BUG'
+              ? '回归验证人默认本人，也可指定测试或经理；修复负责人为研发或经理。'
+              : '需求由产品或项目经理负责、评审和验收。'
+        }}
+      </p>
       <ElFormItem v-if="!taskBasic" label="协作者"
         ><ElSelect
           v-model="form.collaboratorIds"
@@ -239,7 +368,7 @@ function submit() {
             :value="member.id"
             :label="`${member.displayName} (${member.username})`" /></ElSelect
       ></ElFormItem>
-      <div v-if="!taskBasic" class="work-form-grid">
+      <div v-if="!taskBasic && form.type !== 'BUG'" class="work-form-grid">
         <ElFormItem label="目标日期"
           ><input v-model="dateText" type="date" class="plain-input" :disabled="busy" /></ElFormItem
         ><ElFormItem label="估算工时"
@@ -281,30 +410,6 @@ function submit() {
             maxlength="200"
             placeholder="未知可填“未知”"
             :disabled="busy" /></ElFormItem
-        ><ElFormItem label="复现步骤"
-          ><RichTextEditor
-            v-model="form.stepsToReproduce"
-            label="复现步骤"
-            compact
-            :disabled="busy"
-            :image-upload="queueImage"
-        /></ElFormItem>
-        <ElFormItem label="预期结果"
-          ><RichTextEditor
-            v-model="form.expectedResult"
-            label="预期结果"
-            compact
-            :disabled="busy"
-            :image-upload="queueImage"
-        /></ElFormItem>
-        <ElFormItem label="实际结果"
-          ><RichTextEditor
-            v-model="form.actualResult"
-            label="实际结果"
-            compact
-            :disabled="busy"
-            :image-upload="queueImage"
-        /></ElFormItem>
         ><ElFormItem label="发生频率"
           ><ElInput
             v-model="form.frequency"
@@ -345,6 +450,7 @@ function submit() {
       <ElButton type="primary" native-type="submit" :loading="busy">{{
         mode === 'create' ? '创建工作项' : '保存修改'
       }}</ElButton>
+      <ElButton :disabled="busy" @click="emit('cancel')">取消</ElButton>
     </ElForm>
   </div>
 </template>

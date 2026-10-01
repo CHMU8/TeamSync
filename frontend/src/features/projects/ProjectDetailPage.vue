@@ -50,6 +50,7 @@ import type {
   SubsystemSettings,
 } from './api'
 import type { AccountOption } from '../accounts/api'
+import EntityDeleteButton from './EntityDeleteButton.vue'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
@@ -381,7 +382,7 @@ watch(() => route.params.id, load, { immediate: true })
             <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
             <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
           </div>
-          <div v-if="canManage || isManager" class="project-action-admin">
+          <div v-if="canManage || isManager || detail.project.canDelete" class="project-action-admin">
             <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton>
             <ElButton
               v-if="isManager"
@@ -391,6 +392,12 @@ watch(() => route.params.id, load, { immediate: true })
               @click="changeArchive"
               >{{ archived ? '恢复项目' : '归档项目' }}</ElButton
             >
+            <EntityDeleteButton
+              v-if="detail.project.canDelete"
+              :project-id="projectId()"
+              :kind="detail.project.parentId ? '子项目' : '项目'"
+              @deleted="router.replace('/projects')"
+            />
           </div>
         </div>
       </div>
@@ -402,6 +409,10 @@ watch(() => route.params.id, load, { immediate: true })
           v-html="renderMarkdown(detail.project.description || '项目负责人尚未填写说明。')"
         ></div>
         <dl class="project-facts">
+          <div>
+            <dt>创建者</dt>
+            <dd>{{ detail.project.creatorName || '待核验' }}</dd>
+          </div>
           <div>
             <dt>项目负责人</dt>
             <dd>{{ memberName(detail.project.ownerId) }}</dd>
@@ -441,6 +452,7 @@ watch(() => route.params.id, load, { immediate: true })
           >
             <strong>{{ child.name }}</strong>
             <span>{{ child.projectKey }}</span>
+            <span>创建者：{{ child.creatorName || '待核验' }}</span>
             <ElTag
               :type="projectStatusType(child.status)"
               :class="`project-status--${child.status.toLowerCase()}`"
@@ -506,7 +518,12 @@ watch(() => route.params.id, load, { immediate: true })
         <div v-else class="subsystem-grid">
           <div v-for="sub in shownSubsystems" :key="sub.id" class="subsystem-card">
             <div class="subsystem-head">
-              <h3>{{ sub.name }}</h3>
+              <h3>
+                <RouterLink v-if="sub.accessible" :to="`/projects/${projectId()}/subsystems/${sub.id}`">{{
+                  sub.name
+                }}</RouterLink
+                ><template v-else>{{ sub.name }}</template>
+              </h3>
               <ElTag :type="sub.restricted ? 'warning' : 'success'" effect="plain">{{
                 sub.restricted ? '受限' : '项目成员可见'
               }}</ElTag>
@@ -521,6 +538,9 @@ watch(() => route.params.id, load, { immediate: true })
             ></div>
             <div class="subsystem-foot">
               <span>负责人：{{ memberName(sub.ownerId) }}</span
+              ><span>创建者：{{ sub.creatorName || '待核验' }}</span
+              ><RouterLink v-if="sub.accessible" :to="`/projects/${projectId()}/subsystems/${sub.id}`"
+                ><ElButton text type="primary">进入子系统</ElButton></RouterLink
               ><span v-if="sub.restricted && isManager">已授权 {{ sub.memberIds.length }} 人</span
               ><ElButton
                 v-if="canManage"
@@ -529,6 +549,14 @@ watch(() => route.params.id, load, { immediate: true })
                 @click="editSubsystem(managedSubsystems.find((item) => item.subsystem.id === sub.id) || null)"
                 >管理</ElButton
               >
+              <EntityDeleteButton
+                v-if="sub.canDelete"
+                :project-id="projectId()"
+                :subsystem-id="sub.id"
+                kind="子系统"
+                text
+                @deleted="load"
+              />
             </div>
           </div>
         </div>

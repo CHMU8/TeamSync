@@ -1,4 +1,4 @@
-"""Verify V4 data survives incremental upgrades through V7 on an isolated database."""
+"""Verify V4 data survives incremental upgrades through V8 on an isolated database."""
 import hashlib
 import json
 from pathlib import Path
@@ -51,6 +51,8 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
             raise RuntimeError('隔离库增量迁移演练失败，诊断已保存至 ' + str(report))
     migrate(4)
     user, project, document, version, attachment, comment, item, storage = [str(uuid.uuid4()) for _ in range(8)]
+    subsystem, unknown_project, project_event, subsystem_event = [str(uuid.uuid4()) for _ in range(4)]
+    legacy_bugs = {status: str(uuid.uuid4()) for status in ('TRIAGE', 'REOPENED', 'WONT_FIX', 'CANCELLED')}
     body = b'%PDF-1.4\nTeamSync upgrade fixture\n'
     (files / storage).write_bytes(body)
     checksum = hashlib.sha256(body).hexdigest()
@@ -61,6 +63,14 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
           VALUES('{project}','UPGRADE','升级前项目','保留项目说明',1,'ACTIVE','{user}',CURRENT_TIMESTAMP,3);
         INSERT INTO {prefix}ts_project_member(project_id,user_id,joined_at) VALUES('{project}','{user}',CURRENT_TIMESTAMP);
         INSERT INTO {prefix}ts_project_role(project_id,user_id,role_code) VALUES('{project}','{user}','MANAGER');
+        INSERT INTO {prefix}ts_project(id,project_key,name,description,priority,status,owner_id,created_at,revision)
+          VALUES('{unknown_project}','UNKNOWN','缺少创建事件的旧项目','不推断创建者',2,'ACTIVE','{user}',CURRENT_TIMESTAMP,0);
+        INSERT INTO {prefix}ts_subsystem(id,project_id,name,description,owner_id,restricted)
+          VALUES('{subsystem}','{project}','升级前子系统','保留子系统说明','{user}',FALSE);
+        INSERT INTO {prefix}ts_audit_event(id,project_id,actor_id,action,target_id,created_at)
+          VALUES('{project_event}','{project}','{user}','PROJECT_CREATED','{project}',CURRENT_TIMESTAMP);
+        INSERT INTO {prefix}ts_audit_event(id,project_id,actor_id,action,target_id,created_at)
+          VALUES('{subsystem_event}','{project}','{user}','SUBSYSTEM_CREATED','{subsystem}',CURRENT_TIMESTAMP);
         INSERT INTO {prefix}ts_document(id,project_id,type,title,summary,draft_body,author_id,revision,latest_version_number,draft_dirty,created_at,updated_at)
           VALUES('{document}','{project}','MARKDOWN','升级前资料','摘要','固定版本内容','{user}',1,1,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
         INSERT INTO {prefix}ts_document_version(id,document_id,version_number,version_label,title,summary,body,change_summary,published_by,published_at)
@@ -73,6 +83,11 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
         INSERT INTO {prefix}ts_work_item(id,project_id,serial_no,item_key,type,title,description,acceptance_criteria,status,priority,owner_id,reporter_id,blocked,block_reason,created_at,updated_at,status_changed_at)
           VALUES('{item}','{project}',1,'UPGRADE-1','TASK','升级前任务','任务说明','','TODO',1,'{user}','{user}',FALSE,'',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
     """
+    for serial, (status, bug) in enumerate(legacy_bugs.items(), 2):
+        sql += f"""
+        INSERT INTO {prefix}ts_work_item(id,project_id,subsystem_id,serial_no,item_key,type,title,description,acceptance_criteria,status,priority,owner_id,reviewer_id,reporter_id,blocked,block_reason,created_at,updated_at,status_changed_at)
+          VALUES('{bug}','{project}','{subsystem}',{serial},'UPGRADE-{serial}','BUG','升级前缺陷 {status}','保留历史描述','','{status}',1,'{user}','{user}','{user}',FALSE,'',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+        """
     with ops.Database(config) as database:
         database.query(sql)
         before = database.table_inventory()
@@ -80,7 +95,7 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
     with ops.Database(config) as database:
         after = database.table_inventory()
         for table, fingerprint in before.items():
-            if table.split('.')[-1] in ('flyway_schema_history', 'ts_project', 'ts_work_item'):
+            if table.split('.')[-1] in ('flyway_schema_history', 'ts_project', 'ts_subsystem', 'ts_work_item'):
                 continue
             if after.get(table) != fingerprint:
                 raise AssertionError('升级改变了既有表内容: ' + table)
@@ -90,12 +105,24 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
             raise AssertionError('既有项目升级后必须仍为根项目')
         if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_work_item WHERE id='{item}' AND title='升级前任务' AND target_version IS NULL").strip()) != 1:
             raise AssertionError('既有任务或新增字段默认值不正确')
+        if database.query(f"SELECT creator_id FROM {prefix}ts_project WHERE id='{project}'").decode().strip() != user:
+            raise AssertionError('未从项目创建事件恢复真实创建者')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_project WHERE id='{unknown_project}' AND creator_id IS NULL").strip()) != 1:
+            raise AssertionError('不应将缺少创建事件的旧项目归属当前负责人')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_subsystem WHERE id='{subsystem}' AND creator_id='{user}' AND created_at IS NOT NULL AND description='保留子系统说明'").strip()) != 1:
+            raise AssertionError('子系统创建者恢复或原内容保留失败')
+        for previous, bug in legacy_bugs.items():
+            expected = 'NEW' if previous in ('TRIAGE', 'REOPENED') else 'CLOSED'
+            if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_work_item WHERE id='{bug}' AND status='{expected}' AND revision=1 AND description='保留历史描述'").strip()) != 1:
+                raise AssertionError('旧 BUG 状态归并改变了原内容或使用了错误状态')
         if int(database.query(f'SELECT COUNT(*) FROM {prefix}ts_schedule_settings').strip()) != 1:
             raise AssertionError('排期默认设置未正确初始化')
         ops.validate_references(database.references(), ops.file_inventory(files))
-    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 7,
-              'existingDataUnchanged': True, 'fixedVersionAndCommentsPreserved': True,
-              'attachmentBindingPreserved': True, 'newScheduleDefaults': True}
+    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 8,
+              'existingContentPreserved': True, 'fixedVersionAndCommentsPreserved': True,
+              'attachmentBindingPreserved': True, 'newScheduleDefaults': True,
+              'creatorsRecoveredFromAudit': True, 'unknownCreatorsNotGuessed': True,
+              'legacyBugStatesNormalized': True}
     report = root / '.runtime/verification' / vendor / 'upgrade.json'
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps(result, ensure_ascii=False), flush=True)
