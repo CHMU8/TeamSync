@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -254,6 +255,125 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		}
 		return object(client.call("POST", base+"/"+w.String("id")+"/transition", body).expect(t, 200).O()["item"])
 	}
+	t.Run("administrator_role_switch_is_scoped_rotated_and_session_local", func(t *testing.T) {
+		originalTest := admin.t
+		admin.t = t
+		defer func() {
+			admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200)
+			admin.t = originalTest
+		}()
+		initial := admin.call("GET", "/api/v1/auth/me", nil).expect(t, 200).O()
+		if !initial.Bool("canSwitchRole") || initial.String("activeRole") != "ALL" || len(objects(initial["roleOptions"])) != 6 {
+			t.Fatal("administrator role menu is incomplete")
+		}
+		designer.call("POST", "/api/v1/auth/role", Object{"role": "ALL", "platformAdmin": true}).expect(t, 403)
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "TEACHER"}).expect(t, 400)
+		second := newAPIClient(t, server.URL)
+		second.login("platform", password)
+		roleProject := object(admin.call("POST", "/api/v1/projects", Object{"name": "管理员角色验证"}).expect(t, 201).O()["project"]).String("id")
+		roleBase := "/api/v1/projects/" + roleProject
+		for role, user := range users {
+			admin.call("POST", roleBase+"/members", Object{"userId": user, "roles": []string{role}}).expect(t, 201)
+		}
+		admin.call("PUT", roleBase+"/members/"+adminID+"/roles", Object{"roles": []string{"DESIGN"}}).expect(t, 200)
+		if len(admin.call("GET", roleBase, nil).expect(t, 200).O().Strings("roles")) != 5 {
+			t.Fatal("administrator lacks all roles in an accessible project")
+		}
+		draft := object(manager.call("POST", roleBase+"/documents", Object{"type": "MARKDOWN", "title": "其他成员草稿", "body": "仅作者和经理可读"}).expect(t, 201).O()["document"]).String("id")
+		hasID := func(rows Rows, target string) bool {
+			for _, row := range rows {
+				if row.String("id") == target {
+					return true
+				}
+			}
+			return false
+		}
+		if !hasID(objects(admin.call("GET", roleBase+"/documents", nil).expect(t, 200).O()["items"]), draft) {
+			t.Fatal("all-role administrator cannot see manager-visible drafts")
+		}
+		oldToken := admin.token()
+		serverURL, _ := url.Parse(server.URL)
+		oldCookies := admin.client.Jar.Cookies(serverURL)
+		view := admin.call("POST", "/api/v1/auth/role", Object{"role": "DESIGN"}).expect(t, 200).O()
+		if view.String("id") != adminID || view.String("username") != "platform" || view.String("roleAccountName") != "admin_ui" || view.Bool("platformAdmin") || !view.Bool("canSwitchRole") {
+			t.Fatal("role switch changed the account identity")
+		}
+		if admin.client.Jar.Cookies(serverURL)[0].Value == oldCookies[0].Value {
+			t.Fatal("role switch did not rotate session")
+		}
+		stale := newAPIClient(t, server.URL)
+		stale.client.Jar.SetCookies(serverURL, oldCookies)
+		stale.call("GET", "/api/v1/auth/me", nil).expect(t, 401)
+		admin.send("POST", "/api/v1/auth/role", strings.NewReader(`{"role":"ALL"}`), "application/json", oldToken).expect(t, 403)
+		if !reflect.DeepEqual(admin.call("GET", roleBase, nil).expect(t, 200).O().Strings("roles"), []string{"DESIGN"}) {
+			t.Fatal("selected UI role retained stored manager permissions")
+		}
+		if second.call("GET", "/api/v1/auth/me", nil).expect(t, 200).O().String("activeRole") != "ALL" {
+			t.Fatal("role switch changed another login session")
+		}
+		admin.call("GET", "/api/v1/users", nil).expect(t, 403)
+		admin.call("GET", roleBase+"/schedule/capacity?weekStart=2026-10-05", nil).expect(t, 403)
+		admin.call("POST", "/api/v1/projects", Object{"name": "UI 无权创建顶层"}).expect(t, 403)
+		admin.call("POST", roleBase+"/documents", Object{"type": "UI", "title": "UI 稿", "linkUrl": "https://example.org/design", "linkKind": "LIVE"}).expect(t, 201)
+		admin.call("POST", roleBase+"/documents", Object{"type": "API", "title": "越权接口", "openApiSource": `{"openapi":"3.1.0","info":{"title":"test","version":"v1"},"paths":{}}`}).expect(t, 403)
+		admin.call("POST", roleBase+"/work-items", Object{"type": "REQUIREMENT", "title": "UI 越权需求", "description": "需求", "acceptanceCriteria": "标准", "priority": 2}).expect(t, 403)
+		if hasID(objects(admin.call("GET", roleBase+"/documents", nil).expect(t, 200).O()["items"]), draft) {
+			t.Fatal("UI view leaked another member's unpublished draft")
+		}
+		for _, member := range objects(admin.call("GET", roleBase+"/members", nil).expect(t, 200).Data) {
+			if member.String("id") == adminID && (!reflect.DeepEqual(member.Strings("assignedRoles"), []string{"DESIGN"}) || len(member.Strings("roles")) != 5) {
+				t.Fatal("role switch modified persisted project grants")
+			}
+		}
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "DEVELOPMENT"}).expect(t, 200)
+		admin.call("POST", roleBase+"/documents", Object{"type": "API", "title": "研发接口", "openApiSource": `{"openapi":"3.1.0","info":{"title":"test","version":"v1"},"paths":{}}`}).expect(t, 201)
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "PRODUCT"}).expect(t, 200)
+		requirement := object(admin.call("POST", roleBase+"/work-items", Object{"type": "REQUIREMENT", "title": "管理员产品需求", "description": "需求说明", "acceptanceCriteria": "验收标准", "priority": 2, "ownerId": users["PRODUCT"]}).expect(t, 201).O()["item"])
+		product.call("POST", roleBase+"/work-items/"+requirement.String("id")+"/transition", Object{"toStatus": "IN_REVIEW", "revision": requirement["revision"]}).expect(t, 200)
+		if !hasID(objects(admin.call("GET", "/api/v1/work-items/mine", nil).expect(t, 200).O()["items"]), requirement.String("id")) {
+			t.Fatal("product role did not receive its review queue")
+		}
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "DESIGN"}).expect(t, 200)
+		if hasID(objects(admin.call("GET", "/api/v1/work-items/mine", nil).expect(t, 200).O()["items"]), requirement.String("id")) {
+			t.Fatal("UI role retained product review queue")
+		}
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "TEST"}).expect(t, 200)
+		bug := object(admin.call("POST", roleBase+"/work-items", Object{"type": "BUG", "title": "管理员测试缺陷", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "操作步骤", "expectedResult": "正常", "actualResult": "异常", "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
+		admin.call("POST", roleBase+"/work-items/"+bug.String("id")+"/transition", Object{"toStatus": "TRIAGE", "revision": bug["revision"]}).expect(t, 200)
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "MANAGER"}).expect(t, 200)
+		admin.call("GET", roleBase+"/schedule/capacity?weekStart=2026-10-05", nil).expect(t, 200)
+		child := object(admin.call("POST", "/api/v1/projects", Object{"name": "角色视图子项目", "parentId": roleProject}).expect(t, 201).O()["project"]).String("id")
+		if one("SELECT COUNT(*) AS total FROM ts_project_role WHERE project_id=? AND user_id=?", child, adminID).Int("total") != 1 || one("SELECT role_code FROM ts_project_role WHERE project_id=? AND user_id=?", child, adminID).String("role_code") != "DESIGN" {
+			t.Fatal("child project inherited temporary administrator role instead of stored grants")
+		}
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200)
+		admin.call("GET", "/api/v1/users", nil).expect(t, 200)
+		if one("SELECT COUNT(*) AS total FROM ts_project_role WHERE project_id=? AND user_id=?", roleProject, adminID).Int("total") != 1 {
+			t.Fatal("switching roles rewrote project membership")
+		}
+		if one("SELECT COUNT(*) AS total FROM ts_account_audit WHERE actor_id=? AND action='ADMIN_ROLE_SWITCHED_DESIGN'", adminID).Int("total") < 1 {
+			t.Fatal("switch audit did not retain real actor identity")
+		}
+	})
+	t.Run("administrator_role_revocation_removes_switching_and_elevation", func(t *testing.T) {
+		created := admin.call("POST", "/api/v1/users", Object{"username": "roleadmin", "displayName": "角色撤权测试", "password": password}).expect(t, 201).O()
+		uid := created.String("id")
+		admin.call("PUT", "/api/v1/users/"+uid+"/platform-admin", Object{"platformAdmin": true}).expect(t, 200)
+		admin.call("POST", projectBase+"/members", Object{"userId": uid, "roles": []string{"DESIGN"}}).expect(t, 201)
+		actor := newAPIClient(t, server.URL)
+		actor.login("roleadmin", password)
+		actor.call("POST", "/api/v1/auth/role", Object{"role": "PRODUCT"}).expect(t, 200)
+		admin.call("PUT", "/api/v1/users/"+uid+"/platform-admin", Object{"platformAdmin": false}).expect(t, 200)
+		view := actor.call("GET", "/api/v1/auth/me", nil).expect(t, 200).O()
+		if view.Bool("canSwitchRole") || view.String("activeRole") != "" {
+			t.Fatal("revoked administrator retained role switching")
+		}
+		actor.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 403)
+		if !reflect.DeepEqual(actor.call("GET", projectBase, nil).expect(t, 200).O().Strings("roles"), []string{"DESIGN"}) {
+			t.Fatal("revoked administrator retained effective role escalation")
+		}
+		admin.call("DELETE", projectBase+"/members/"+uid, nil).expect(t, 204)
+	})
 	t.Run("migration_is_repeatable_and_bootstrap_preserves_accounts", func(t *testing.T) {
 		table := "flyway_schema_history"
 		if vendor == "postgresql" {

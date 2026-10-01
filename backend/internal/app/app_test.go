@@ -207,3 +207,23 @@ func TestHTTPRouteContract(t *testing.T) {
 		t.Fatalf("route contract changed\ngot=%v\nwant=%v", got, want)
 	}
 }
+
+func TestAdminRoleViewsKeepAccountIdentity(t *testing.T) {
+	r := &Request{User: Object{"id": "admin-id", "username": "admin", "display_name": "管理员", "platform_admin": true}, Session: &Session{ActiveRole: "DESIGN"}}
+	view := r.authView()
+	if view.String("id") != "admin-id" || view.String("username") != "admin" || view.String("roleAccountName") != "admin_ui" || view.Bool("platformAdmin") || !view.Bool("canSwitchRole") {
+		t.Fatal("role view replaced the real account or platform permissions")
+	}
+	if r.administratorHasRole("MANAGER") || !r.administratorHasRole("DESIGN") {
+		t.Fatal("selected role did not constrain permissions")
+	}
+	r.Session.ActiveRole = "ALL"
+	if !r.authView().Bool("platformAdmin") || len(adminRoles("ALL")) != 5 {
+		t.Fatal("administrator cannot restore all roles")
+	}
+	r.User["platform_admin"] = false
+	if r.authView().Bool("canSwitchRole") || r.activeAdminRole() != "" || r.administratorHasRole("MANAGER") {
+		t.Fatal("stored role retained revoked administrator privileges")
+	}
+	expectError(t, 403, "PLATFORM_ADMIN_REQUIRED", func() { r.switchAdminRole() })
+}

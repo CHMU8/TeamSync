@@ -18,8 +18,14 @@ func subsystemView(s Object) Object {
 	return selected(s, "id", "project_id", "name", "description", "owner_id", "restricted")
 }
 func projectConflict(message string) { conflict("PROJECT_CONFLICT", message) }
-func (r *Request) roles(project, user string) []string {
+func (r *Request) assignedRoles(project, user string) []string {
 	return r.strings("SELECT role_code FROM ts_project_role WHERE project_id=? AND user_id=? ORDER BY role_code", project, user)
+}
+func (r *Request) roles(project, user string) []string {
+	if user == r.actor() && r.administrator() && r.enabledMember(project, user) {
+		return adminRoles(r.activeAdminRole())
+	}
+	return r.assignedRoles(project, user)
 }
 func (r *Request) project(project string) Object {
 	p := r.one("SELECT p.* FROM ts_project p JOIN ts_project_member m ON m.project_id=p.id WHERE p.id=? AND m.user_id=?", project, r.actor())
@@ -60,9 +66,13 @@ func (r *Request) scope(project, subsystem string, writable bool) Object {
 }
 func (r *Request) members(project string) Rows {
 	out := Rows{}
-	for _, m := range r.query(`SELECT u.id,u.username,u.display_name,u.enabled FROM ts_project_member m JOIN ts_user u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.joined_at ASC,u.username ASC`, project) {
+	for _, m := range r.query(`SELECT u.id,u.username,u.display_name,u.enabled,u.platform_admin FROM ts_project_member m JOIN ts_user u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.joined_at ASC,u.username ASC`, project) {
 		v := selected(m, "id", "username", "display_name", "enabled")
-		v["roles"] = r.roles(project, m.String("id"))
+		assigned := r.assignedRoles(project, m.String("id"))
+		v["assignedRoles"], v["roles"] = assigned, assigned
+		if m.Bool("platform_admin") && m.Bool("enabled") {
+			v["roles"] = adminRoles("ALL")
+		}
 		out = append(out, v)
 	}
 	return out
@@ -273,7 +283,7 @@ func (a *App) projectRoutes() {
 				}
 				user := member.String("id")
 				r.exec("INSERT INTO ts_project_member(project_id,user_id,joined_at) VALUES(?,?,?)", pid, user, now())
-				for _, role := range r.roles(parent, user) {
+				for _, role := range r.assignedRoles(parent, user) {
 					r.exec("INSERT INTO ts_project_role(project_id,user_id,role_code) VALUES(?,?,?)", pid, user, role)
 				}
 			}
@@ -377,7 +387,7 @@ func (a *App) projectRoutes() {
 				if !exists {
 					missing()
 				}
-				if contains(r.roles(pid, user), "MANAGER") && !contains(roles, "MANAGER") && r.enabledManagers(pid) <= 1 {
+				if contains(r.assignedRoles(pid, user), "MANAGER") && !contains(roles, "MANAGER") && r.enabledManagers(pid) <= 1 {
 					projectConflict("项目必须保留至少一名可用的经理")
 				}
 				if contains(roles, "MANAGER") && !r.enabledMember(pid, user) {
@@ -411,7 +421,7 @@ func (a *App) projectRoutes() {
 		if p.String("owner_id") == user {
 			projectConflict("请先转交项目负责人，再移出该成员")
 		}
-		if contains(r.roles(pid, user), "MANAGER") && r.enabledManagers(pid) <= 1 {
+		if contains(r.assignedRoles(pid, user), "MANAGER") && r.enabledManagers(pid) <= 1 {
 			projectConflict("项目必须保留至少一名可用的经理")
 		}
 		if r.activeAssignments(pid, "", user) > 0 {

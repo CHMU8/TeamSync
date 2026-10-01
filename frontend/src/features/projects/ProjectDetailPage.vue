@@ -210,7 +210,10 @@ async function changeArchive() {
 }
 function editMember(member: ProjectMember | null = null) {
   editingMember.value = member
-  Object.assign(memberForm, { userId: member?.id || '', roles: member ? [...member.roles] : [] })
+  Object.assign(memberForm, {
+    userId: member?.id || '',
+    roles: member ? [...(member.assignedRoles ?? member.roles)] : [],
+  })
   candidateQuery.value = ''
   candidates.value = []
   saveError.value = ''

@@ -480,6 +480,9 @@ func (r *Request) serializePermissions() {
 			abort(401, "SESSION_REVOKED", "账号状态或密码已变更，请重新登录")
 		}
 		r.User = current
+		if r.Session != nil && !r.Session.Fresh && r.one("SELECT primary_id FROM ts_session WHERE primary_id=? AND session_id=? AND expiry_time>?", r.Session.PrimaryID, r.Session.ID, time.Now().UnixMilli()) == nil {
+			abort(401, "SESSION_REVOKED", "会话已变更，请刷新后重试")
+		}
 	}
 }
 func pathMatch(pattern, path string) (map[string]string, bool) {

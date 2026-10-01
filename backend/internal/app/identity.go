@@ -15,6 +15,7 @@ import (
 
 type Session struct {
 	ID, PrimaryID, UserID, CSRF, PreviousID string
+	ActiveRole                              string `json:"activeRole,omitempty"`
 	CredentialRevision                      int64
 	Created                                 int64
 	Fresh, Deleted                          bool
@@ -94,7 +95,9 @@ func (r *Request) saveSession() {
 	if s.Fresh {
 		r.exec(`INSERT INTO ts_session(primary_id,session_id,creation_time,last_access_time,max_inactive_interval,expiry_time,principal_name) VALUES(?,?,?,?,?,?,?)`, s.PrimaryID, s.ID, s.Created, stamp, int(r.App.Config.SessionTTL.Seconds()), stamp+r.App.Config.SessionTTL.Milliseconds(), nullable(r.User.String("username")))
 	} else {
-		r.exec("UPDATE ts_session SET last_access_time=?,expiry_time=? WHERE primary_id=?", stamp, stamp+r.App.Config.SessionTTL.Milliseconds(), s.PrimaryID)
+		if r.exec("UPDATE ts_session SET last_access_time=?,expiry_time=? WHERE primary_id=?", stamp, stamp+r.App.Config.SessionTTL.Milliseconds(), s.PrimaryID) == 0 {
+			return
+		}
 		r.exec("DELETE FROM ts_session_attributes WHERE session_primary_id=? AND attribute_name='GO_SECURITY_CONTEXT'", s.PrimaryID)
 	}
 	data, err := json.Marshal(s)
@@ -102,8 +105,11 @@ func (r *Request) saveSession() {
 	r.exec("INSERT INTO ts_session_attributes(session_primary_id,attribute_name,attribute_bytes) VALUES(?,'GO_SECURITY_CONTEXT',?)", s.PrimaryID, data)
 }
 func (r *Request) admin() {
-	if !r.User.Bool("platform_admin") {
+	if !r.administrator() {
 		abort(403, "PLATFORM_ADMIN_REQUIRED", "需要平台管理员权限")
+	}
+	if r.activeAdminRole() != "ALL" {
+		abort(403, "PLATFORM_ADMIN_REQUIRED", "请先切换为管理员（全部角色）再操作")
 	}
 }
 func managedAccount(u Object) Object {
@@ -173,10 +179,8 @@ func (a *App) identityRoutes() {
 		if u == nil || !u.Bool("enabled") || bcrypt.CompareHashAndPassword([]byte(u.String("password_hash")), []byte(r.HTTP.PostForm.Get("password"))) != nil {
 			abort(401, "INVALID_CREDENTIALS", "用户名或密码不正确")
 		}
-		old := r.Session.PrimaryID
 		r.User = u
-		r.Session = &Session{ID: id(), PrimaryID: id(), PreviousID: old, UserID: u.String("id"), CredentialRevision: u.Int("credential_revision"), CSRF: token(), Created: time.Now().UnixMilli(), Fresh: true}
-		r.cookie(r.Session.ID, false)
+		r.rotateSession("")
 		r.Status = 204
 		return nil
 	})
@@ -189,7 +193,8 @@ func (a *App) identityRoutes() {
 		return nil
 	})
 	a.route("POST", "/api/v1/auth/register", true, func(r *Request) any { return r.createAccount(true) })
-	a.route("GET", "/api/v1/auth/me", false, func(r *Request) any { r.Headers.Set("Cache-Control", "no-store"); return accountView(r.User) })
+	a.route("GET", "/api/v1/auth/me", false, func(r *Request) any { r.Headers.Set("Cache-Control", "no-store"); return r.authView() })
+	a.route("POST", "/api/v1/auth/role", false, func(r *Request) any { return r.switchAdminRole() })
 	a.route("POST", "/api/v1/auth/change-password", false, func(r *Request) any {
 		b := r.body()
 		u := r.one("SELECT * FROM ts_user WHERE id=? FOR UPDATE", r.actor())

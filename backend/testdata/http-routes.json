@@ -45,6 +45,7 @@
   "POST /api/v1/auth/login",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/register",
+  "POST /api/v1/auth/role",
   "POST /api/v1/inbox/notifications/{id}/read",
   "POST /api/v1/inbox/schedule-notifications/{id}/read",
   "POST /api/v1/inbox/todos/{id}/complete",

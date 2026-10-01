@@ -8,7 +8,19 @@ import (
 	"strings"
 )
 
-const documentVisibility = ` FROM ts_document d JOIN ts_project_member pm ON pm.project_id=d.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=d.project_id AND s.id=d.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=d.project_id AND sm.subsystem_id=d.subsystem_id AND sm.user_id=? WHERE d.project_id=? AND (d.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL) AND (d.current_version_id IS NOT NULL OR d.author_id=? OR EXISTS (SELECT 1 FROM ts_project_role r WHERE r.project_id=d.project_id AND r.user_id=? AND r.role_code='MANAGER'))`
+const documentManagerScope = `EXISTS (SELECT 1 FROM ts_project_role r WHERE r.project_id=d.project_id AND r.user_id=? AND r.role_code='MANAGER')`
+const documentVisibility = ` FROM ts_document d JOIN ts_project_member pm ON pm.project_id=d.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=d.project_id AND s.id=d.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=d.project_id AND sm.subsystem_id=d.subsystem_id AND sm.user_id=? WHERE d.project_id=? AND (d.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL) AND (d.current_version_id IS NOT NULL OR d.author_id=? OR ` + documentManagerScope + `)`
+
+func (r *Request) documentVisibilityQuery() string {
+	if !r.administrator() {
+		return documentVisibility
+	}
+	predicate := "FALSE"
+	if r.administratorHasRole("MANAGER") {
+		predicate = "TRUE"
+	}
+	return strings.Replace(documentVisibility, documentManagerScope, "(?<>'' AND "+predicate+")", 1)
+}
 
 func documentDenied(message string) { abort(403, "DOCUMENT_WRITE_DENIED", message) }
 func canPublish(kind string, roles []string) bool {
@@ -298,10 +310,11 @@ func (a *App) documentRoutes() {
 		r.project(pid)
 		page, size := r.page()
 		args := []any{r.actor(), r.actor(), pid, r.actor(), r.actor()}
-		total := r.count("SELECT COUNT(*)"+documentVisibility, args...)
+		query := r.documentVisibilityQuery()
+		total := r.count("SELECT COUNT(*)"+query, args...)
 		args = append(args, size, (page-1)*size)
 		out := Rows{}
-		for _, d := range r.query("SELECT d.*"+documentVisibility+" ORDER BY d.updated_at DESC,d.id ASC LIMIT ? OFFSET ?", args...) {
+		for _, d := range r.query("SELECT d.*"+query+" ORDER BY d.updated_at DESC,d.id ASC LIMIT ? OFFSET ?", args...) {
 			out = append(out, r.documentSummary(d))
 		}
 		return paged(out, total, page, size)

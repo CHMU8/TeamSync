@@ -1824,6 +1824,26 @@ h3 {
   color: #1a817e;
   font-weight: 700;
 }
+.account-bar .role-switch {
+  color: #2375bc;
+  font-size: 12px;
+}
+.role-option {
+  display: grid;
+  gap: 3px;
+  padding: 4px 0;
+}
+.role-option strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.role-option small {
+  color: #8794a1;
+  font-size: 11px;
+}
+.role-current .role-option strong {
+  color: #2375bc;
+}
 .account-link {
   color: #2375bc;
 }

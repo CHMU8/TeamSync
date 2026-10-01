@@ -142,6 +142,7 @@ async function save() {
   }
 }
 watch(() => route.fullPath, load, { immediate: true })
+watch(() => auth.user?.activeRole, load)
 watch(selectedId, () => {
   const next = new Set(collapsed.value)
   for (const id of activePath.value) next.delete(id)

@@ -41,6 +41,7 @@ export interface ProjectMember {
   displayName: string
   enabled: boolean
   roles: string[]
+  assignedRoles?: string[]
 }
 export interface Subsystem {
   id: string

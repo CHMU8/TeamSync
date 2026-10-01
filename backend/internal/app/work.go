@@ -13,7 +13,24 @@ var workSummaryFields = []string{"id", "project_id", "subsystem_id", "item_key",
 var workFields = []string{"id", "project_id", "subsystem_id", "item_key", "type", "title", "description", "acceptance_criteria", "status", "priority", "severity", "owner_id", "reviewer_id", "reporter_id", "parent_id", "duplicate_of", "target_date", "target_version", "estimated_hours", "blocked", "block_reason", "detected_version", "environment", "steps_to_reproduce", "expected_result", "actual_result", "frequency", "fix_summary", "fix_version", "verification_note", "disposition_type", "disposition_reason", "revision", "created_at", "updated_at", "status_changed_at"}
 
 const workVisibility = ` FROM ts_work_item w JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=? WHERE w.project_id=? AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)`
-const workMine = ` FROM ts_work_item w JOIN ts_project p ON p.id=w.project_id AND p.status<>'ARCHIVED' JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=? WHERE (w.owner_id=pm.user_id OR (w.reviewer_id=pm.user_id AND w.status IN ('IN_REVIEW','IN_ACCEPTANCE','VERIFYING')) OR (EXISTS (SELECT 1 FROM ts_project_role r WHERE r.project_id=w.project_id AND r.user_id=pm.user_id AND (r.role_code='MANAGER' OR (w.type='REQUIREMENT' AND r.role_code='PRODUCT') OR (w.type='BUG' AND r.role_code='TEST'))) AND ((w.type='REQUIREMENT' AND w.status='IN_REVIEW') OR (w.reviewer_id IS NULL AND w.status IN ('IN_ACCEPTANCE','VERIFYING'))))) AND w.status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX') AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)`
+const workMineReviewRoles = `EXISTS (SELECT 1 FROM ts_project_role r WHERE r.project_id=w.project_id AND r.user_id=pm.user_id AND (r.role_code='MANAGER' OR (w.type='REQUIREMENT' AND r.role_code='PRODUCT') OR (w.type='BUG' AND r.role_code='TEST')))`
+const workMine = ` FROM ts_work_item w JOIN ts_project p ON p.id=w.project_id AND p.status<>'ARCHIVED' JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=? WHERE (w.owner_id=pm.user_id OR (w.reviewer_id=pm.user_id AND w.status IN ('IN_REVIEW','IN_ACCEPTANCE','VERIFYING')) OR (` + workMineReviewRoles + ` AND ((w.type='REQUIREMENT' AND w.status='IN_REVIEW') OR (w.reviewer_id IS NULL AND w.status IN ('IN_ACCEPTANCE','VERIFYING'))))) AND w.status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX') AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)`
+
+func (r *Request) workMineQuery() string {
+	if !r.administrator() {
+		return workMine
+	}
+	predicate := "FALSE"
+	switch r.activeAdminRole() {
+	case "ALL", "MANAGER":
+		predicate = "TRUE"
+	case "PRODUCT":
+		predicate = "w.type='REQUIREMENT'"
+	case "TEST":
+		predicate = "w.type='BUG'"
+	}
+	return strings.Replace(workMine, workMineReviewRoles, "("+predicate+")", 1)
+}
 
 func workSummary(w Object) Object { return selected(w, workSummaryFields...) }
 func workDenied(message string)   { abort(403, "WORK_WRITE_DENIED", message) }
@@ -478,10 +495,11 @@ func (a *App) workRoutes() {
 	a.route("GET", "/api/v1/work-items/mine", false, func(r *Request) any {
 		page, size := r.page()
 		out := Rows{}
-		for _, w := range r.query("SELECT w.*"+workMine+" ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?", r.actor(), r.actor(), size, (page-1)*size) {
+		query := r.workMineQuery()
+		for _, w := range r.query("SELECT w.*"+query+" ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?", r.actor(), r.actor(), size, (page-1)*size) {
 			out = append(out, workSummary(w))
 		}
-		return paged(out, r.count("SELECT COUNT(*)"+workMine, r.actor(), r.actor()), page, size)
+		return paged(out, r.count("SELECT COUNT(*)"+query, r.actor(), r.actor()), page, size)
 	})
 	a.route("GET", base+"/eligible-members", false, func(r *Request) any {
 		return r.scopeOptions(r.Params["projectId"], r.HTTP.URL.Query().Get("subsystemId"))

@@ -2,7 +2,7 @@
 import { useVisibleErrors } from '../shared/useVisibleErrors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElAvatar, ElButton } from 'element-plus'
+import { ElAlert, ElAvatar, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
 import { getInboxCounts } from '../features/inbox/api'
@@ -32,6 +32,22 @@ onUnmounted(() => {
   if (timer !== undefined) globalThis.clearInterval(timer)
 })
 watch(() => route.fullPath, refreshCounts)
+watch(() => auth.user?.activeRole, refreshCounts)
+async function switchRole(value: unknown) {
+  if (busy.value || value === auth.user?.activeRole) return
+  const option = auth.user?.roleOptions?.find((role) => role.role === value)
+  if (!option) return
+  busy.value = true
+  error.value = ''
+  try {
+    await auth.switchRole(option.role)
+    if (route.meta.platformAdmin && !auth.user?.platformAdmin) await router.replace('/projects')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    busy.value = false
+  }
+}
 async function logout() {
   busy.value = true
   try {
@@ -75,13 +91,44 @@ async function logout() {
         >
         <div class="account-bar">
           <ElAvatar :size="30">{{ Array.from(auth.user?.displayName || '合')[0] }}</ElAvatar
-          ><span>{{ auth.user?.displayName }}</span
-          ><RouterLink to="/settings/password" class="account-link">修改密码</RouterLink
+          ><span :title="auth.user?.displayName">{{
+            auth.user?.canSwitchRole ? auth.user.roleAccountName : auth.user?.displayName
+          }}</span>
+          <ElDropdown
+            v-if="auth.user?.canSwitchRole"
+            :disabled="busy"
+            trigger="click"
+            placement="bottom-end"
+            @command="switchRole"
+          >
+            <ElButton class="role-switch" text :loading="busy" aria-label="切换管理员角色">
+              {{ auth.user.roleLabel }} <span aria-hidden="true">▾</span>
+            </ElButton>
+            <template #dropdown>
+              <ElDropdownMenu aria-label="管理员角色">
+                <ElDropdownItem
+                  v-for="option in auth.user.roleOptions"
+                  :key="option.role"
+                  :command="option.role"
+                  :disabled="busy || option.role === auth.user.activeRole"
+                  :class="{ 'role-current': option.role === auth.user.activeRole }"
+                >
+                  <span class="role-option">
+                    <strong>{{ option.label }}</strong>
+                    <small>{{ option.accountName }}</small>
+                  </span>
+                </ElDropdownItem>
+              </ElDropdownMenu>
+            </template>
+          </ElDropdown>
+          <RouterLink to="/settings/password" class="account-link">修改密码</RouterLink
           ><ElButton text :loading="busy" @click="logout">退出登录</ElButton>
         </div>
       </header>
       <main class="page-content">
-        <ElAlert v-if="error" :title="error" type="error" show-icon @close="error = ''" /><RouterView />
+        <ElAlert v-if="error" :title="error" type="error" show-icon @close="error = ''" /><RouterView
+          :key="auth.user?.activeRole || 'member'"
+        />
       </main>
     </div>
   </div>
