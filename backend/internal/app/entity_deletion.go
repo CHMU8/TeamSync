@@ -147,7 +147,7 @@ func (r *Request) deleteEntity(scope deletionScope) {
 		for _, column := range []string{"predecessor_id", "successor_id"} {
 			r.deleteRows("ts_work_dependency", column, workIDs)
 		}
-		for _, table := range []string{"ts_work_document", "ts_work_collaborator", "ts_work_event", "ts_work_notification", "ts_work_attachment", "ts_schedule_draft", "ts_schedule_allocation"} {
+		for _, table := range []string{"ts_work_document", "ts_work_collaborator", "ts_work_notification", "ts_work_attachment", "ts_schedule_draft"} {
 			r.deleteRows(table, "item_id", workIDs)
 		}
 		q, args := idSet("item_id", workIDs)
@@ -166,12 +166,13 @@ func (r *Request) deleteEntity(scope deletionScope) {
 		}
 		where, ids := idSet("id", docIDs)
 		r.exec("UPDATE ts_document SET current_version_id=NULL WHERE "+where, ids...)
-		r.deleteRows("ts_document_version", "document_id", docIDs)
+		// V9 cascades remove the append-only versions; the runtime account
+		// deliberately has no direct DELETE permission on those tables.
 		r.deleteRows("ts_document", "id", docIDs)
 	}
 	r.deleteRows("ts_work_item", "id", workIDs)
 	if scope.Kind == "PROJECT" {
-		for _, table := range []string{"ts_schedule_notification", "ts_schedule_allocation", "ts_schedule_draft", "ts_schedule_version", "ts_schedule_plan", "ts_subsystem_member", "ts_subsystem", "ts_project_role", "ts_project_member", "ts_audit_event"} {
+		for _, table := range []string{"ts_schedule_notification", "ts_schedule_draft", "ts_schedule_plan", "ts_subsystem_member", "ts_subsystem", "ts_project_role", "ts_project_member"} {
 			r.deleteRows(table, "project_id", projectIDs)
 		}
 		for index := len(projectIDs) - 1; index >= 0; index-- {

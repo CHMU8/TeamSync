@@ -26,8 +26,8 @@ class BrowserClient:
         self.base = base
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def request(self, path, data=None, headers=None):
-        request = urllib.request.Request(self.base + path, data=data, headers=headers or {})
+    def request(self, path, data=None, headers=None, method=None):
+        request = urllib.request.Request(self.base + path, data=data, headers=headers or {}, method=method)
         try:
             with self.opener.open(request, timeout=15) as response:
                 return response.status, response.read()
@@ -47,6 +47,113 @@ class BrowserClient:
         }).encode(), {'Content-Type': 'application/x-www-form-urlencoded', token['headerName']: token['token']})
         if status != 204:
             raise AssertionError('恢复后测试账号登录失败')
+
+
+def restricted_deletion_check(client, config, prefix):
+    """Exercise deletion with the same append-only grants used by deployed apps."""
+    def write(method, path, body=None, expected=200):
+        csrf = client.json('/api/v1/auth/csrf')
+        status, response = client.request(path, json.dumps(body or {}).encode(),
+                                          {'Content-Type': 'application/json', csrf['headerName']: csrf['token']},
+                                          method=method)
+        if status != expected:
+            raise AssertionError(f'受限账号删除演练失败: {method} {path} => {status}: {response.decode()}')
+        return json.loads(response)['data'] if response else None
+
+    def upload(path):
+        csrf = client.json('/api/v1/auth/csrf')
+        boundary = 'teamsync-delete-' + uuid.uuid4().hex
+        image = b'\x89PNG\r\n\x1a\n\x00\x00\x00\x00'
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="proof.png"\r\n'
+                'Content-Type: image/png\r\n\r\n').encode() + image + f'\r\n--{boundary}--\r\n'.encode()
+        status, response = client.request(path + '/attachments?revision=0', body,
+                                          {'Content-Type': 'multipart/form-data; boundary=' + boundary,
+                                           csrf['headerName']: csrf['token']})
+        if status != 201:
+            raise AssertionError('受限账号附件样本创建失败: ' + str(status))
+        return json.loads(response)['data']
+
+    def delete(path, name, counts):
+        preview = client.json(path + '/deletion-preview')
+        for key, expected in counts.items():
+            if preview[key] != expected:
+                raise AssertionError('受限账号删除预览范围不正确: ' + key)
+        write('DELETE', path, {'confirmName': name, 'confirmationToken': preview['confirmationToken']}, 204)
+        if client.request(path)[0] != 404:
+            raise AssertionError('受限账号删除后对象仍然存在')
+
+    empty = write('POST', '/api/v1/projects', {'name': '受限运行账号空项目'}, 201)['project']
+    delete('/api/v1/projects/' + empty['id'], empty['name'],
+           {'childProjectCount': 0, 'subsystemCount': 0, 'workItemCount': 0, 'documentCount': 0, 'attachmentCount': 0})
+
+    user = client.json('/api/v1/auth/me')['id']
+    project = write('POST', '/api/v1/projects', {'name': '受限运行账号级联验证'}, 201)['project']
+    base = '/api/v1/projects/' + project['id']
+    child = write('POST', '/api/v1/projects', {'name': '级联子项目', 'parentId': project['id']}, 201)['project']
+    grand = write('POST', '/api/v1/projects', {'name': '级联孙项目', 'parentId': child['id']}, 201)['project']
+    subsystem = write('POST', base + '/subsystems', {'name': '局部删除范围', 'restricted': False}, 201)['subsystem']
+
+    def graph(subsystem_id, label):
+        item = write('POST', base + '/work-items', {'type': 'TASK', 'subsystemId': subsystem_id,
+                     'title': label + '任务', 'description': '受限账号级联回归', 'ownerId': user, 'priority': 2}, 201)['item']
+        item_path = base + '/work-items/' + item['id']
+        work_file = upload(item_path)
+        write('POST', item_path + '/comments', {'body': '任务评论', 'requestKey': str(uuid.uuid4())}, 201)
+        document = write('POST', base + '/documents', {'type': 'MARKDOWN', 'subsystemId': subsystem_id,
+                         'title': label + '资料', 'body': '保留固定版本保护'}, 201)['document']
+        document_path = base + '/documents/' + document['id']
+        doc_file = upload(document_path)
+        version = write('POST', document_path + '/publish',
+                        {'revision': 1, 'versionLabel': 'v1', 'changeSummary': '受限账号样本'})
+        write('POST', document_path + '/comments', {'body': '资料评论', 'requestKey': str(uuid.uuid4())}, 201)
+        write('POST', item_path + '/document-links', {'documentId': document['id'], 'versionId': version['id']})
+        with ops.Database(config) as database:
+            keys = database.query(f"SELECT storage_key FROM {prefix}ts_work_attachment WHERE id='{work_file['id']}' "
+                                  f"UNION ALL SELECT storage_key FROM {prefix}ts_document_attachment WHERE id='{doc_file['id']}'").decode().splitlines()
+        if len(keys) != 2:
+            raise AssertionError('受限账号样本缺少附件')
+        return {'item': item['id'], 'document': document['id'], 'version': version['id'], 'files': keys}
+
+    inside = graph(subsystem['id'], '子系统内')
+    outside = graph(None, '子系统外')
+    for revision, sample in enumerate((inside, outside)):
+        write('PUT', base + '/schedule/draft', {'revision': revision, 'itemId': sample['item'], 'userId': user,
+                                               'workDate': '2026-11-02', 'hours': 1})
+    write('POST', base + '/schedule/publish', {'revision': 2})
+
+    delete(base + '/subsystems/' + subsystem['id'], subsystem['name'],
+           {'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2})
+    client.json(base + '/work-items/' + outside['item'])
+    client.json(base + '/documents/' + outside['document'] + '/versions/' + outside['version'])
+    with ops.Database(config) as database:
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_schedule_allocation WHERE item_id='{inside['item']}'").strip()) != 0:
+            raise AssertionError('子系统删除后仍保留已删除任务的排期快照')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_schedule_allocation WHERE item_id='{outside['item']}'").strip()) != 1:
+            raise AssertionError('子系统删除改变了范围外的排期快照')
+    files = Path(config['filesDirectory'])
+    if any((files / key).exists() for key in inside['files']) or not all((files / key).is_file() for key in outside['files']):
+        raise AssertionError('子系统附件清理超出范围或未完成')
+
+    delete(base, project['name'], {'childProjectCount': 2, 'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2})
+    if any(client.request('/api/v1/projects/' + row['id'])[0] != 404 for row in (child, grand)):
+        raise AssertionError('受限账号删除没有清理全部下级项目')
+    if any((files / key).exists() for key in outside['files']):
+        raise AssertionError('项目删除没有清理附件文件')
+    with ops.Database(config) as database:
+        for table in ('ts_audit_event', 'ts_schedule_version', 'ts_schedule_allocation', 'ts_project_member'):
+            if int(database.query(f"SELECT COUNT(*) FROM {prefix}{table} WHERE project_id='{project['id']}'").strip()) != 0:
+                raise AssertionError('项目删除仍保留关联行: ' + table)
+        for sample in (inside, outside):
+            for table, column, value in (('ts_document_version', 'document_id', sample['document']),
+                                         ('ts_work_event', 'item_id', sample['item'])):
+                if int(database.query(f"SELECT COUNT(*) FROM {prefix}{table} WHERE {column}='{value}'").strip()) != 0:
+                    raise AssertionError('实体删除仍保留追加记录: ' + table)
+        for deleted in (empty, project):
+            if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_account_audit WHERE actor_id='{user}' "
+                                  f"AND action='PROJECT_DELETED_{deleted['id']}'").strip()) != 1:
+                raise AssertionError('删除审计没有保留原始操作者')
+    return {'runtimeDeleteEmptyProjectHttp': True, 'runtimeDeleteNestedProjectHttp': True,
+            'runtimeDeleteSubsystemHttp': True, 'runtimeDeletionAuditPreserved': True}
 
 
 def recovery_check(root, work, vendor, connection, binaries, backend_binary, base_env, performance=False):
@@ -107,9 +214,12 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
                                f"TO '{runtime_user}'@'127.0.0.1'")
     runtime = dict(recovered, username=runtime_user, password=runtime_password)
     with ops.Database(runtime) as restricted:
-        protected_statements = [f"UPDATE {prefix}ts_document_version SET body=body WHERE id='{version}'",
-                                ('SELECT COUNT(*) FROM teamsync_meta.flyway_schema_history' if vendor == 'postgresql'
+        protected_statements = [('SELECT COUNT(*) FROM teamsync_meta.flyway_schema_history' if vendor == 'postgresql'
                                  else 'SELECT COUNT(*) FROM flyway_schema_history')]
+        for table in sorted(immutable):
+            column = 'project_id' if table in ('ts_schedule_version', 'ts_schedule_allocation') else 'id'
+            protected_statements.extend([f'UPDATE {prefix}{table} SET {column}={column} WHERE 1=0',
+                                         f'DELETE FROM {prefix}{table} WHERE 1=0'])
         for sql in protected_statements:
             try:
                 restricted.query(sql)
@@ -174,6 +284,10 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
         outsider.login('otheradmin')
         if outsider.request(download)[0] != 404:
             raise AssertionError('恢复后的项目隔离校验失败')
+        deletion = restricted_deletion_check(client, recovered, prefix)
+        status, content = client.request(download)
+        if status != 200 or hashlib.sha256(content).hexdigest() != checksum:
+            raise AssertionError('级联删除演练改变了范围外既有资料')
         result = {'vendor': vendor, 'status': 'passed', 'restoredTables': restored['tables'],
                   'referencedAttachments': restored['attachments'], 'restoreSeconds': round(elapsed, 3),
                   'databaseContentsMatch': True, 'allAttachmentHashesMatch': True,
@@ -181,6 +295,9 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
                   'anonymousDenied': True, 'outsiderDenied': True, 'oldSessionsCleared': True}
         result['restrictedRuntimeAccount'] = True
         result['runtimeWriteHttp'] = True
+        result.update(deletion)
+        result['directProtectedUpdateAndDeleteDenied'] = True
+        result['untouchedProjectPreserved'] = True
         result['standaloneWeb'] = True
         if performance:
             from performance_check import performance_check
