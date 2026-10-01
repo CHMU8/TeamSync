@@ -2,69 +2,70 @@
 
 ## 环境
 
-需要 Node.js 24（24.15+）（本仓库 .nvmrc 为 24.18.1）和 Java 21+。Maven Wrapper 已包含在仓库。`scripts/maven.sh` 优先使用本项目 `.tools/jdk-21` 中的独立 JDK，否则使用 JAVA_HOME 或 macOS 已注册的 Java 21；不会修改全局 Java。
+需要 Node.js 24（24.15+）和 Go 1.26+。本机 Go SDK 为 1.27.1；`scripts/go.sh` 优先使用项目 `.tools/go/bin/go`，否则使用 PATH 中的 Go。依赖由 `backend/go.mod` 和 `backend/go.sum` 固定。后端构建与运行不需要 Java、Maven 或 JRE。
 
-`.tools`、`.runtime`、node_modules、构建产物及 `.env` 均不进入 Git。服务器地址、真实密码和运维记录留在仓库外。
+`.tools`、`.runtime`、node_modules、构建产物及 `.env` 均不进入 Git。Go 构建缓存默认写入项目 `.tools`；实际服务器地址和凭据不进入仓库。
 
 ## 安装与运行
-
-日常开发推荐 `npm run dev`，自动处理隧道、增量迁移、六个开发账号与前后端启动，详见 [启动页面与服务](./running.md)。开发账号的初始密码均为 `123456`。下面保留不使用开发账号的通用手动配置方式。
 
 ```bash
 npm ci
 cp .env.example .env
+npm run dev
 ```
 
-填写 `.env` 后，按 `database.md` 显式执行迁移。配置是数据文件，由 Node 自带的 env 文件加载器读取，不作为 shell 脚本执行。
+填写 `.env` 后，日常开发使用 `npm run dev`，自动处理可选 SSH 隧道、Go 构建、增量迁移、开发账号和前后端启动。已有本机数据库可将 `TEAMSYNC_DEV_SSH` 留空。运行说明见 [启动指南](./running.md)。
 
-通用管理员初始化（独立于六个开发账号）：填写 TEAMSYNC_BOOTSTRAP_USERNAME、TEAMSYNC_BOOTSTRAP_PASSWORD、TEAMSYNC_BOOTSTRAP_DISPLAY_NAME 后执行：
+独立启动命令 `npm run dev:api` 构建并运行 Go 服务，`npm run dev:web` 启动 Vite。独立启动不会自动迁移或初始化开发账号。初始化真实管理员时，填写 `TEAMSYNC_BOOTSTRAP_*` 后显式执行 `npm run account:bootstrap`；非空账号库保持原样。
 
-```bash
-npm run account:bootstrap
-```
+保留 `SPRING_PROFILES_ACTIVE=postgresql/mysql` 和 JDBC 形式 URL 是为了兼容既有 `.env`。Go 会转换为对应驱动 DSN，运行时不依赖 Spring。`TEAMSYNC_WEB_DIR` 非空时，同一个 Go 进程提供构建后的 Vue 页面和 API。
 
-用户名为 3—64 位字母或数字（保存时转为小写）；密码至少 6 位，纯数字可用，UTF-8 编码不超过 72 字节。只在用户表为空时创建首个管理员，不覆盖既有账号。完成后从本地配置移除初始化密码。
-
-分别启动后端与前端：
-
-```bash
-npm run dev:api
-npm run dev:web
-```
-
-后端默认 127.0.0.1:8080，前端默认 127.0.0.1:5173。前端通过开发代理访问后端，默认不跨域，也没有硬编码服务器地址。数据库不可用时不会回退到演示数据。
-
-## 验证命令
+## 日常验证
 
 ```bash
 npm run test:scripts
-python3 -m unittest discover -s scripts -p 'test_ops.py' -v
 npm run verify:web
-./scripts/maven.sh -B verify
+npm run verify:api
+npm run test:ops
 ```
 
-真实双库测试可使用 Docker/CI 服务，或本机独立数据库二进制。分别提供 TEAMSYNC_TEST_DATABASE、TEAMSYNC_TEST_DB_URL、TEAMSYNC_TEST_DB_USERNAME、TEAMSYNC_TEST_DB_PASSWORD 后执行：
+`verify:api` 执行 Go vet、启用 race detector 的测试和原生构建。没有设置隔离测试数据库时，真实数据库业务套件会明确跳过，不能据此宣称数据库回归已经通过。
+
+## PostgreSQL 与 MySQL 业务测试
+
+只能使用回环地址的 `teamsync_test_*` 空数据库。设置以下环境变量后运行 Go 测试：
 
 ```bash
-./scripts/maven.sh -B -Pintegration test-compile failsafe:integration-test failsafe:verify
+TEAMSYNC_TEST_DATABASE=postgresql \
+TEAMSYNC_TEST_DB_URL='jdbc:postgresql://127.0.0.1:端口/teamsync_test_local?currentSchema=teamsync' \
+TEAMSYNC_TEST_DB_USERNAME=临时测试账号 \
+TEAMSYNC_TEST_DB_PASSWORD=临时测试密码 \
+./scripts/go.sh test -race -count=1 ./...
 ```
 
-必须使用本机 teamsync_test_* 空库。不得把开发/生产业务数据库用于集成测试。
+不得将真实开发或生产业务数据库用于测试。测试会先执行 V1—V7 迁移，验证普通启动没有创建账号，再在隔离库中测试登录、CSRF、账号、项目树、五种角色、子系统权限、资料版本与评论、附件、需求/任务/Bug、依赖、通知、容量、排期和看板。
 
-本机已有 PostgreSQL 与 MySQL 二进制时，也可以运行自动建立、测试、清理临时实例的工具：
+本机已有数据库二进制时，使用自动创建与清理临时实例的工具：
 
 ```bash
-python3 scripts/verify-local-databases.py --postgres-bin /path/to/postgresql/bin --mysql-bin /path/to/mysql/bin
+python3 scripts/verify-local-databases.py --database all \
+  --postgres-bin /path/to/postgresql/bin \
+  --postgres-client-bin /path/to/postgresql-client/bin \
+  --mysql-bin /path/to/mysql/bin
 ```
 
-该工具使用随机本地端口与独立临时目录，只结束自己创建的数据库进程。`--keep-until-enter` 可在测试后保留临时库用于界面检查，按 Enter 后清理。
+工具使用随机本地端口、独立临时目录和 Go 原生测试；仅停止自己创建的测试服务器。`--keep-until-enter` 可保留临时库用于界面检查。
 
-加 `--recovery --performance` 会保存隔离测试附件、备份数据库及文件、恢复到另一个空库，以受限运行账号启动发布模式并执行 HTTP 和性能检查，同时验证 V4 带数据升级到 V7。需要 `psql/pg_dump/pg_restore` 或 MySQL 对应工具；可用 `--postgres-client-bin` 指定客户端目录。不要将这些参数用于真实业务库。详细流程见 [备份恢复](./backup-restore.md) 和 [性能基线](./performance.md)。
+加 `--recovery` 会验证数据库及附件备份恢复、受限运行账号、同源页面、固定资料版本、评论和附件下载，并执行 Go 的 V4→V7 带数据升级。`--performance` 追加短时读取负载检查；必须与 `--recovery` 同用。
 
-## 基础工程边界
+## 构建产物与运行边界
 
-当前可验证登录、账号与项目权限、资料发布和讨论、需求/任务/BUG 流转、固定资料引用、证据附件、通知、人员容量、正式排期与看板。附件存储需设置私有持久目录；测试使用独立临时目录。部署、备份恢复及团队试用还需在实际目标环境执行。
+```bash
+npm run build:api
+.runtime/go/teamsync version
+.runtime/go/teamsync health
+```
 
-原生 `standalone` 发布运行模式已在两库恢复演练中启动验证。容器配方已补齐持久化、非 root 用户、资源限制和健康检查，但本机未安装 Docker，镜像构建和容器启动仍待有 Docker 的环境验证。容器内的 localhost 与宿主机不同，部署前需要按目标环境配置数据库连接与 HTTPS。
+后端 CLI 提供 `serve`、`migrate`、`bootstrap`、`dev-accounts`、`health`、`version`。迁移命令要求显式设置 `TEAMSYNC_ALLOW_MIGRATIONS=yes`；普通服务启动默认不迁移、不创建账号。历史迁移校验和不一致时会停止，不自动覆盖或修复记录。
 
-Windows 开发者可在 backend 目录使用 `mvnw.cmd` 执行同样的 Maven 目标，并通过系统或 IDE 配置环境变量；当前 `scripts/*.sh` 面向 macOS/Linux。
+构建发布包使用 `npm run release:package`，默认生成 Linux amd64 原生程序。其他架构通过 `--target-os` 和 `--target-arch` 明确选择。容器构建、目标服务器部署与团队试用各自需要实际环境验证，不能由本机测试代替。

@@ -42,7 +42,7 @@ V5 新增 `ts_schedule_settings`、`ts_capacity_day`、`ts_schedule_plan`、`ts_
 
 V7 为 `ts_project` 添加可空的 `parent_id` 自引用外键与索引，不新增业务表；既有项目保持根项目。部署前仍需备份并在副本核对迁移。
 
-MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Spring Session 表名必须与脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 一致。
+MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Go 会话表名与历史脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 保持一致。
 
 ## 显式执行迁移
 

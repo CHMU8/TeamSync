@@ -102,7 +102,7 @@ class OperationsSafetyTest(unittest.TestCase):
     def test_release_rejects_tampering_dirty_builds_and_extra_files(self):
         directory = self.root / 'release'
         data = {}
-        for name in ['backend/teamsync.jar', 'frontend/index.html', 'compose.yml']:
+        for name in ['backend/teamsync', 'frontend/index.html', 'compose.yml']:
             file = directory / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(name)
@@ -122,7 +122,7 @@ class OperationsSafetyTest(unittest.TestCase):
         manifest['dirty'] = False
         manifest['tag'] = 'a' * 12
         (directory / 'release.json').write_text(json.dumps(manifest))
-        (directory / 'backend/teamsync.jar').write_text('changed')
+        (directory / 'backend/teamsync').write_text('changed')
         with self.assertRaisesRegex(ValueError, '校验失败'):
             release.verify_release(directory)
 
@@ -130,7 +130,7 @@ class OperationsSafetyTest(unittest.TestCase):
         directory = self.root / 'release'
         source = Path(__file__).parent
         checksums = {}
-        for name in ['backend/teamsync.jar', 'frontend/index.html', 'compose.yml']:
+        for name in ['backend/teamsync', 'frontend/index.html', 'compose.yml']:
             file = directory / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(name)
@@ -158,7 +158,7 @@ class OperationsSafetyTest(unittest.TestCase):
             'filesDirectory': str(root / 'shared/files')}))
         backup_file.chmod(0o600)
         config = {'environment': 'development', 'serviceName': 'teamsync', 'serviceUser': 'teamsync',
-                  'rootDirectory': str(root), 'javaExecutable': '/usr/bin/true', 'port': 18088,
+                  'rootDirectory': str(root),  'port': 18088,
                   'backupConfigFile': str(backup_file), 'runtime': {
                       'SPRING_PROFILES_ACTIVE': 'postgresql',
                       'TEAMSYNC_DB_URL': 'jdbc:postgresql://127.0.0.1:5433/teamsync',
@@ -184,7 +184,7 @@ class OperationsSafetyTest(unittest.TestCase):
         config_file = self.root / 'deploy.json'
         backup_file = self.root / 'ops.json'
         config = {'environment': 'development', 'serviceName': 'teamsync', 'serviceUser': 'teamsync',
-                  'rootDirectory': str(self.root / 'service'), 'javaExecutable': '/usr/bin/true',
+                  'rootDirectory': str(self.root / 'service'),
                   'port': 18088, 'backupConfigFile': str(backup_file),
                   'runtime': {'SPRING_PROFILES_ACTIVE': 'postgresql',
                               'TEAMSYNC_DB_URL': 'jdbc:postgresql://127.0.0.1:5433/teamsync',

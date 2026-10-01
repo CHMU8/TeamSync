@@ -10,9 +10,9 @@
 npm run dev
 ```
 
-这一个命令会依次连接开发数据库、执行增量迁移、初始化开发账号，然后启动后端和前端。看到“合拍已启动”后，打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)；后端地址是 [http://127.0.0.1:8080](http://127.0.0.1:8080)。保持终端打开，按 **Ctrl+C** 会一起停止本次启动的前后端与 SSH 隧道。
+这一个命令会依次连接开发数据库、构建 Go 后端、执行增量迁移、初始化开发账号，然后启动后端和前端。看到“合拍已启动”后，打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)；后端地址是 [http://127.0.0.1:8080](http://127.0.0.1:8080)。保持终端打开，按 **Ctrl+C** 会一起停止本次启动的前后端与 SSH 隧道。
 
-首次使用新电脑时，需要 Node.js 24（24.15+）、Java 21+，然后完成一次配置：
+首次使用新电脑时，需要 Node.js 24（24.15+）、Go 1.26+，然后完成一次配置：
 
 ```bash
 npm ci
@@ -50,20 +50,20 @@ npm run dev
 
 ## 当前工程
 
-前后端单仓：Vue 3 + TypeScript + Vite + Element Plus；Java 21 + Spring Boot 4.1 + MyBatis-Plus；PostgreSQL / MySQL 双数据库与 Flyway 迁移；Spring Security + JDBC Session。
+前后端单仓：Vue 3 + TypeScript + Vite + Element Plus；Go + net/http + database/sql；PostgreSQL / MySQL 双数据库；兼容原 Flyway 历史的增量迁移；服务端数据库会话与 CSRF。
 
 前四阶段已实现：账号、项目与权限；资料草稿及正式版本、讨论与通知；需求、任务和 BUG 工作流；人员每日容量、排期草案与正式发布、跨项目超载提示、项目优先级看板和任务状态看板。排期页面提供四周工时甘特图，可点击投入色块带入草案编辑。资料、项目说明和协作长文本已接入富文本；页面读取后端真实数据。
 
 当前项目空间在左侧常驻多级项目树。平台管理员可从树标题创建顶层项目，项目经理可在具体节点旁创建子项目；弹窗会显示完整父级路径。创建时只需名称，编号按名称首字母自动生成。任务详情直接展示评论，主要项目和工作项状态使用颜色区分。
 
-第五阶段补齐独立发布运行、存储健康检查、双库备份恢复、带数据升级和角色回归。开发服务器已部署 V6，并提供受限来源的 IP HTTPS 测试入口；六个演示账号已实际准备并通过登录核验。真实团队试用、异机备份和目标服务器持续负载测试仍待完成。生产服务器尚未部署。
+后端已迁移为 Go，保留现有 84 个 API、V1—V7 表结构、账号和业务权限规则。原有 Java 业务场景已在隔离 PostgreSQL / MySQL 上对 Go 接口回归。当前构建、运行、备份恢复和增量升级入口均使用 Go；迁移验证与本机切换记录见 [Go 后端迁移](docs/go-backend-migration.md)。真实团队试用、异机备份和目标服务器持续负载测试仍需按实际环境验收。
 
 ## 验证
 
 ```bash
 npm run test:scripts
 npm run verify:web
-./scripts/maven.sh -B verify
+npm run verify:api
 ```
 
 真实数据库集成验证、临时库工具和 CI 使用方式见 [开发文档](docs/development.md)。
@@ -72,6 +72,7 @@ npm run verify:web
 
 - [产品需求与目标架构](docs/product-requirements.md)
 - [工程架构与模块边界](docs/architecture.md)
+- [Go 后端迁移与验证](docs/go-backend-migration.md)
 - [基础 API 契约](docs/api.md)
 - [资料发布与研发协作 API](docs/document-collaboration.md)
 - [需求、任务与 BUG](docs/work-items.md)

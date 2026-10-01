@@ -29,7 +29,7 @@ services:
       TEAMSYNC_MIGRATE: 'false'
       TEAMSYNC_BOOTSTRAP_ENABLED: 'false'
       TEAMSYNC_SECURE_COOKIE: ${TEAMSYNC_SECURE_COOKIE:?Set true for HTTPS or false for loopback HTTP}
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError
+      GOMEMLIMIT: 768MiB
     volumes:
       - type: bind
         source: ${TEAMSYNC_FILES_DIR:?Set an existing private attachment directory owned by UID 10001}
@@ -82,6 +82,7 @@ services:
       TEAMSYNC_MIGRATION_PASSWORD: ${TEAMSYNC_MIGRATION_PASSWORD:-}
       TEAMSYNC_MIGRATION_INIT_SQL: ${TEAMSYNC_MIGRATION_INIT_SQL:-SELECT 1}
       TEAMSYNC_BOOTSTRAP_ENABLED: 'false'
-    command: ['--teamsync.migration-only=true']
+      TEAMSYNC_ALLOW_MIGRATIONS: 'yes'
+    command: ['migrate']
     healthcheck:
       disable: true

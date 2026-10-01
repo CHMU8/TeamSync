@@ -49,7 +49,7 @@ class BrowserClient:
             raise AssertionError('恢复后测试账号登录失败')
 
 
-def recovery_check(root, work, vendor, connection, binaries, java_home, base_env, performance=False):
+def recovery_check(root, work, vendor, connection, binaries, backend_binary, base_env, performance=False):
     uri = urllib.parse.urlparse(connection['url'][5:])
     name = uri.path[1:]
     if uri.hostname != '127.0.0.1' or not name.startswith('teamsync_test_'):
@@ -126,8 +126,7 @@ def recovery_check(root, work, vendor, connection, binaries, java_home, base_env
                TEAMSYNC_FILE_DIR=recovered['filesDirectory'], TEAMSYNC_WEB_DIR=str(root / 'frontend/dist'))
     log = work / (vendor + '-recovered-app.log')
     log_stream = log.open('w')
-    process = subprocess.Popen([str(java_home / 'bin/java'), '-jar',
-                                str(root / 'backend/target/teamsync-server-0.1.0-SNAPSHOT.jar')],
+    process = subprocess.Popen([str(backend_binary), 'serve'],
                                cwd=root, env=env, stdout=log_stream, stderr=subprocess.STDOUT)
     try:
         base = 'http://127.0.0.1:' + str(port)

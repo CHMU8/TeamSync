@@ -68,13 +68,6 @@ def load_config(path):
         raise ValueError('本开发部署入口固定使用回环 HTTP，Secure Cookie 应为 false；HTTPS 入口需独立配置')
     if not isinstance(config.get('port'), int) or not 1024 <= config['port'] <= 65535:
         raise ValueError('应用端口不正确')
-    java = Path(config.get('javaExecutable', ''))
-    if not java.is_absolute() or not java.is_file() or not re.fullmatch(r'/[A-Za-z0-9/_+.-]+', str(java)):
-        raise ValueError('javaExecutable 须指向已安装的 Java 21+ 可执行文件')
-    version = subprocess.run([str(java), '-version'], capture_output=True, text=True, timeout=10)
-    matched = re.search(r'version "(\d+)', version.stderr + version.stdout)
-    if version.returncode or not matched or int(matched.group(1)) < 21:
-        raise ValueError('部署需要 Java 21 或更新版本')
     backup_config = ops.read_config(config['backupConfigFile'])
     if not runtime['TEAMSYNC_DB_URL'].startswith('jdbc:'):
         raise ValueError('运行数据库须使用明确 JDBC 地址')
@@ -131,20 +124,23 @@ def maintenance(config, release, mode, log):
     if mode == 'migrate':
         if not env.get('TEAMSYNC_MIGRATION_USERNAME') or not env.get('TEAMSYNC_MIGRATION_PASSWORD'):
             raise ValueError('缺少独立迁移凭据')
-        arguments = ['--teamsync.migration-only=true']
+        env['TEAMSYNC_ALLOW_MIGRATIONS'] = 'yes'
+        arguments = ['migrate']
     else:
         if not env.get('TEAMSYNC_BOOTSTRAP_USERNAME') or not env.get('TEAMSYNC_BOOTSTRAP_PASSWORD'):
             raise ValueError('bootstrap 配置须提供真实管理员账号及强密码')
-        arguments = ['--teamsync.bootstrap-only=true', '--teamsync.bootstrap.enabled=true']
+        arguments = ['bootstrap']
     with log.open('ab') as output:
-        run(['runuser', '-u', config['serviceUser'], '--', config['javaExecutable'], '-jar',
-             str(release / 'backend/teamsync.jar'), *arguments], env=env, cwd=release,
+        run(['runuser', '-u', config['serviceUser'], '--', str(release / 'backend/teamsync'), *arguments], env=env, cwd=release,
             stdout=output, stderr=subprocess.STDOUT)
 
 
 def activate(config, backup_config, source, manifest):
     if platform.system() != 'Linux' or os.geteuid() != 0:
         raise ValueError('应用部署需要在目标 Linux 开发服务器以 root 执行')
+    architecture = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
+    if manifest.get('backendRuntime') != 'go' or manifest.get('targetOS') != 'linux' or manifest.get('targetArch') != architecture:
+        raise ValueError('Go 发布包的操作系统或处理器架构与服务器不匹配')
     service = config['serviceName'] + '.service'
     root = Path(config['rootDirectory'])
     current = root / 'current'
@@ -178,6 +174,7 @@ def activate(config, backup_config, source, manifest):
         shutil.copytree(source, destination)
         for file in destination.rglob('*'):
             file.chmod(0o755 if file.is_dir() else 0o644)
+    (destination / 'backend/teamsync').chmod(0o755)
     log = root / 'logs' / ('deploy-' + manifest['tag'] + '.log')
     log.touch(mode=0o600, exist_ok=True)
     if already_active:
@@ -199,7 +196,6 @@ def activate(config, backup_config, source, manifest):
         template = (destination / 'infra/systemd/teamsync.service').read_text()
         template = template.replace('/srv/teamsync', str(root)).replace('/etc/teamsync/runtime.env', str(env_file))
         template = template.replace('User=teamsync', 'User=' + config['serviceUser']).replace('Group=teamsync', 'Group=' + config['serviceUser'])
-        template = template.replace('/usr/bin/java', config['javaExecutable'])
         unit.write_text(template)
         unit.chmod(0o644)
         next_link = root / ('.current-' + uuid.uuid4().hex)

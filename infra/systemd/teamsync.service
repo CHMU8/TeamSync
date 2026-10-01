@@ -9,7 +9,8 @@ User=teamsync
 Group=teamsync
 WorkingDirectory=/srv/teamsync/current
 EnvironmentFile=/etc/teamsync/runtime.env
-ExecStart=/usr/bin/java -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -jar backend/teamsync.jar --spring.profiles.include=standalone
+ExecStart=/srv/teamsync/current/backend/teamsync serve
+Environment=GOMEMLIMIT=768MiB
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=40

@@ -39,8 +39,8 @@ export async function httpReady(url, health = false) {
   }
 }
 
-// Only processes launched here are tracked. Maven and Vite get owned process groups,
-// so stopping also reaches their Java/Node children. SSH keeps the terminal for password input.
+// Only processes launched here are tracked. Go and Vite get owned process groups.
+// SSH keeps the terminal for password input.
 export class DevelopmentProcesses {
   children = []
   stopping = false

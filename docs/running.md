@@ -4,7 +4,7 @@
 
 ## 首次配置
 
-需要 Node.js 24（24.15+）和 Java 21+。脚本支持 macOS / Linux；Windows 可使用 WSL。先安装依赖：
+需要 Node.js 24（24.15+）和 Go 1.26+。脚本支持 macOS / Linux；Windows 可使用 WSL。先安装依赖：
 
 ```bash
 npm ci
@@ -32,10 +32,10 @@ TEAMSYNC_DEV_SSH=txy
 
 复制 `.env.example` 为 `.env`，填写开发库的运行账号和迁移账号。数据库和权限需先按 [数据库说明](./database.md) 准备好；一键脚本负责建表，不负责安装数据库服务或创建 database。
 
-- PostgreSQL：`SPRING_PROFILES_ACTIVE=postgresql`，JDBC URL 使用 `jdbc:postgresql://127.0.0.1:端口/库名?currentSchema=teamsync`。
-- MySQL：`SPRING_PROFILES_ACTIVE=mysql`，JDBC URL 示例见 `.env.example`。
+- PostgreSQL：`SPRING_PROFILES_ACTIVE=postgresql`，兼容旧配置的数据库 URL 使用 `jdbc:postgresql://127.0.0.1:端口/库名?currentSchema=teamsync`。
+- MySQL：`SPRING_PROFILES_ACTIVE=mysql`，兼容旧配置的数据库 URL 示例见 `.env.example`。
 - 直接连接本机数据库：将 `TEAMSYNC_DEV_SSH` 留空。
-- 通过脚本建立隧道：填写 `TEAMSYNC_DEV_SSH`、本地转发端口、服务器数据库端口；JDBC URL 中的端口必须与本地转发端口一致。
+- 通过脚本建立隧道：填写 `TEAMSYNC_DEV_SSH`、本地转发端口、服务器数据库端口；兼容旧配置的数据库 URL 中的端口必须与本地转发端口一致。
 
 一键开发命令只接受 `TEAMSYNC_ENVIRONMENT=development`，数据库连接地址须为 `127.0.0.1` 或 `localhost`。普通应用启动不要求这个开发标记。
 
@@ -45,7 +45,7 @@ TEAMSYNC_DEV_SSH=txy
 npm run dev
 ```
 
-脚本会检查端口，再依次完成：SSH 连接（有配置时）→ Flyway 增量迁移 → 开发账号初始化 → 后端启动及健康检查 → 前端启动。已有迁移不会重复执行。
+脚本会检查端口，再依次完成：SSH 连接（有配置时）→ Go 构建 → 增量迁移与历史校验 → 开发账号初始化 → Go 后端启动及健康检查 → 前端启动。已有迁移不会重复执行。
 
 看到“合拍已启动”后访问：
 
@@ -71,7 +71,7 @@ npm run dev:reset-accounts
 
 该命令完成后自动退出。已经初始化时，仅重置这六个账号的密码，保留 ID、角色和启用状态；首次使用则完成开发初始化。其他账号不会被修改。只想准备账号而不启动页面时，也可使用 `npm run dev:accounts`。
 
-开发初始化通过独立的 `development` profile 和维护命令执行。正式部署不执行这些开发命令；原 `account:bootstrap` 的独立管理员初始化规则保留，详见 [开发文档](./development.md)。
+开发初始化通过 `TEAMSYNC_ENVIRONMENT=development` 标记与独立的 `dev-accounts` 维护命令执行。正式部署不执行这些开发命令；原 `account:bootstrap` 的独立管理员初始化规则保留，详见 [开发文档](./development.md)。
 
 ## 端口与手动启动
 
@@ -83,7 +83,7 @@ npm run dev:reset-accounts
 npm run dev -- --no-tunnel
 ```
 
-此时脚本使用 JDBC URL 指定的本机连接，退出时保留外部隧道。没有该参数时，遇到已有隧道端口占用会停止，避免连接到不确定的转发目标。
+此时脚本使用 兼容旧配置的数据库 URL 指定的本机连接，退出时保留外部隧道。没有该参数时，遇到已有隧道端口占用会停止，避免连接到不确定的转发目标。
 
 也保留三个独立命令，方便排查或分别调试；这三条不会自动迁移或初始化开发账号：
 
@@ -104,6 +104,6 @@ npm run dev:web
 - 迁移失败：检查开发库连接、迁移账号和 schema 权限；失败时不会继续启动页面。
 - 开发账号密码不符：后续启动会保留已有修改；按上文运行 `dev:reset-accounts`。
 - 未安装依赖：在仓库根目录执行 `npm ci`。
-- Java 版本过旧：`scripts/maven.sh` 优先使用 `.tools/jdk-21` 中的项目专用 JDK，也可配置 `JAVA_HOME`，不会修改全局 Java。
+- Go 未就绪：`scripts/go.sh` 优先使用项目 `.tools/go/bin/go`，否则使用 PATH 中的 Go 1.26+。构建缓存默认写入项目 `.tools`，不修改全局 SDK。
 
-当前本地代码可使用账号与项目管理、资料协作、需求/任务/BUG、人员排期及项目/任务看板。一键开发命令会按实际版本显式执行到 V6 的增量迁移；不要用开发启动命令操作生产库。附件默认落在后端工作目录的 `.runtime/attachments`；持久运行时设置 `TEAMSYNC_FILE_DIR` 为私有绝对路径并核对写权限。服务器使用[发布部署流程](./deployment.md)，不使用 Vite 开发服务。
+当前本地代码可使用账号与项目管理、资料协作、需求/任务/BUG、人员排期及项目/任务看板。一键开发命令会按实际版本显式执行到 V7 的增量迁移；不要用开发启动命令操作生产库。附件默认落在仓库工作目录的 `.runtime/attachments`；持久运行时设置 `TEAMSYNC_FILE_DIR` 为私有绝对路径并核对写权限。服务器使用[发布部署流程](./deployment.md)，不使用 Vite 开发服务。

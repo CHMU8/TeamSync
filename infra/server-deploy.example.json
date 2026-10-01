@@ -3,7 +3,6 @@
   "serviceName": "teamsync",
   "serviceUser": "teamsync",
   "rootDirectory": "/srv/teamsync",
-  "javaExecutable": "/usr/bin/java",
   "port": 18088,
   "backupConfigFile": "/etc/teamsync/ops.json",
   "runtime": {

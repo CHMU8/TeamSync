@@ -32,8 +32,9 @@ mysql_process = None
 servers = {}
 logs = []
 base_env = dict(os.environ)
-for key in ['PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGSERVICE', 'MYSQL_PWD', 'MYSQL_HOME']:
-    base_env.pop(key, None)
+for key in list(base_env):
+    if key.startswith(('TEAMSYNC_', 'SPRING_', 'PG', 'MYSQL_')):
+        base_env.pop(key, None)
 
 def free_port():
     with socket.socket() as sock:
@@ -42,12 +43,6 @@ def free_port():
 
 def run(command, **kwargs):
     return subprocess.run([str(x) for x in command], check=True, env=base_env, **kwargs)
-
-def java_home():
-    for candidate in [ROOT / '.tools/jdk-21/Contents/Home', ROOT / '.tools/jdk-21', Path(os.environ.get('JAVA_HOME', '/nonexistent'))]:
-        if (candidate / 'bin/java').is_file():
-            return candidate
-    raise RuntimeError('Java 21 is required')
 
 def wait_tcp(port, process=None):
     deadline = time.monotonic() + 35
@@ -62,9 +57,9 @@ def wait_tcp(port, process=None):
     raise RuntimeError('Temporary database did not become ready')
 
 try:
+    run([ROOT / 'scripts/go.sh', 'build', '-trimpath', '-o', ROOT / '.runtime/go/teamsync', './cmd/teamsync'], cwd=ROOT)
     if args.recovery:
         run(['npm', 'run', 'build:web'], cwd=ROOT)
-        run([ROOT / 'scripts/maven.sh', '-B', '-DskipTests', 'package'], cwd=ROOT)
     if args.database in ('all', 'postgresql'):
         for binary in ['initdb', 'pg_ctl', 'postgres']:
             if not (args.postgres_bin / binary).is_file():
@@ -78,12 +73,13 @@ try:
         run([args.postgres_bin / 'pg_ctl', '-D', pg_data, '-l', pg_log, '-o', options, '-w', 'start'], stdout=subprocess.DEVNULL)
         pg_started = True
         name = 'teamsync_test_' + run_id
-        drivers = list((ROOT / '.tools/m2/org/postgresql/postgresql').glob('*/postgresql-*.jar'))
-        drivers = [p for p in drivers if not p.name.endswith(('-sources.jar', '-javadoc.jar'))]
-        if not drivers:
-            raise RuntimeError('Compile the backend first so its PostgreSQL JDBC driver is available')
-        driver = max(drivers, key=lambda p: p.stat().st_mtime)
-        run([java_home() / 'bin/java', '--class-path', driver, ROOT / 'scripts/PrepareLocalDatabase.java', f'jdbc:postgresql://127.0.0.1:{port}/postgres', 'teamsync_test_admin', name])
+        client_candidates = [args.postgres_client_bin, args.postgres_bin, Path('/opt/homebrew/opt/libpq@16/bin')]
+        if shutil.which('createdb'):
+            client_candidates.append(Path(shutil.which('createdb')).parent)
+        client_bin = next((p for p in client_candidates if p and (p / 'createdb').is_file()), None)
+        if client_bin is None:
+            raise RuntimeError('Missing PostgreSQL createdb client; pass --postgres-client-bin')
+        run([client_bin / 'createdb', '-h', '127.0.0.1', '-p', str(port), '-U', 'teamsync_test_admin', name])
         servers['postgresql'] = {'url': f'jdbc:postgresql://127.0.0.1:{port}/{name}?currentSchema=teamsync', 'username': 'teamsync_test_admin', 'password': '', 'port': port}
     if args.database in ('all', 'mysql'):
         for binary in ['mysqld', 'mysql']:
@@ -108,17 +104,21 @@ try:
         print(f'Running real {vendor} integration tests on temporary port {connection["port"]}', flush=True)
         test_env = dict(base_env)
         test_env.update({'TEAMSYNC_TEST_DATABASE': vendor, 'TEAMSYNC_TEST_DB_URL': connection['url'], 'TEAMSYNC_TEST_DB_USERNAME': connection['username'], 'TEAMSYNC_TEST_DB_PASSWORD': connection['password']})
-        if args.recovery:
-            test_env.update({'TEAMSYNC_TEST_FILE_DIR': str(work / (vendor + '-files')), 'TEAMSYNC_KEEP_TEST_FILES': 'true'})
-        result = subprocess.run([str(ROOT / 'scripts/maven.sh'), '-B', '-Pintegration', 'test-compile', 'failsafe:integration-test', 'failsafe:verify'], cwd=ROOT, env=test_env)
-        if result.returncode:
-            raise RuntimeError(f'{vendor} integration verification failed')
-        reports = ROOT / 'backend/target/failsafe-reports'
+        test_env.update({'TEAMSYNC_TEST_FILE_DIR': str(work / (vendor + '-files')), 'TEAMSYNC_KEEP_TEST_FILES': 'true' if args.recovery or args.keep_until_enter else 'false'})
         archive = ROOT / '.runtime/verification' / vendor
         archive.mkdir(parents=True, exist_ok=True)
-        for report in reports.glob('*'):
-            if report.is_file():
-                shutil.copy2(report, archive / report.name)
+        report = archive / 'go-test.jsonl'
+        with report.open('w') as output:
+            result = subprocess.run([str(ROOT / 'scripts/go.sh'), 'test', '-race', '-count=1', '-json', './...'], cwd=ROOT, env=test_env, stdout=output, stderr=subprocess.STDOUT)
+        if result.returncode:
+            print('\n'.join(report.read_text(errors='replace').splitlines()[-35:]), flush=True)
+            raise RuntimeError(f'{vendor} Go integration verification failed')
+        events = []
+        for line in report.read_text().splitlines():
+            try: events.append(json.loads(line))
+            except json.JSONDecodeError: pass
+        passed = sum(e.get('Action') == 'pass' and bool(e.get('Test')) for e in events)
+        print(f'{vendor}: {passed} Go test cases passed, including real HTTP business flows', flush=True)
         if args.recovery:
             from recovery_check import recovery_check
             client_bin = args.postgres_client_bin
@@ -129,11 +129,11 @@ try:
                 client_bin = next((path for path in candidates if (path / 'psql').is_file()), args.postgres_bin)
             recovery_check(ROOT, work, vendor, connection,
                            client_bin if vendor == 'postgresql' else args.mysql_bin,
-                           java_home(), base_env, args.performance)
+                           ROOT / '.runtime/go/teamsync', base_env, args.performance)
             from upgrade_check import upgrade_check
             upgrade_check(ROOT, work, vendor, connection,
                           client_bin if vendor == 'postgresql' else args.mysql_bin,
-                          java_home(), base_env)
+                          ROOT / '.runtime/go/teamsync', base_env)
     print('All selected real-database integration checks passed.', flush=True)
     if args.keep_until_enter:
         input('Temporary databases are available for local browser QA. Press Enter to stop and remove them.\n')

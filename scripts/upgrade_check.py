@@ -8,7 +8,7 @@ import uuid
 import ops
 
 
-def upgrade_check(root, work, vendor, connection, binaries, java_home, base_env):
+def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base_env):
     uri = urllib.parse.urlparse(connection['url'][5:])
     source_name = uri.path[1:]
     if uri.hostname != '127.0.0.1' or not source_name.startswith('teamsync_test_'):
@@ -36,12 +36,14 @@ def upgrade_check(root, work, vendor, connection, binaries, java_home, base_env)
                TEAMSYNC_BOOTSTRAP_ENABLED='false')
     log = work / (vendor + '-upgrade.log')
     def migrate(target=None):
-        command = [str(java_home / 'bin/java'), '-jar', str(root / 'backend/target/teamsync-server-0.1.0-SNAPSHOT.jar'),
-                   '--teamsync.migration-only=true']
+        command = [str(backend_binary), 'migrate']
+        migration_env = dict(env, TEAMSYNC_ALLOW_MIGRATIONS='yes')
         if target is not None:
-            command.append('--spring.flyway.target=' + str(target))
+            migration_env['TEAMSYNC_MIGRATION_TARGET'] = str(target)
+        else:
+            migration_env.pop('TEAMSYNC_MIGRATION_TARGET', None)
         with log.open('ab') as output:
-            result = subprocess.run(command, cwd=root, env=env, stdout=output, stderr=subprocess.STDOUT)
+            result = subprocess.run(command, cwd=root, env=migration_env, stdout=output, stderr=subprocess.STDOUT)
         if result.returncode:
             report = root / '.runtime/verification' / vendor / 'upgrade-failed.log'
             report.parent.mkdir(parents=True, exist_ok=True)

@@ -39,7 +39,8 @@ try {
     TEAMSYNC_MIGRATE: 'false',
     TEAMSYNC_BOOTSTRAP_ENABLED: 'false',
   }
-  const maven = path.join(root, 'scripts/maven.sh')
+  const binary = path.join(root, '.runtime/go/teamsync')
+  env.TEAMSYNC_BACKEND_BINARY = binary
   const options = { cwd: root, env }
   let vite
   if (!values['accounts-only']) {
@@ -58,6 +59,13 @@ try {
     processes.start('数据库隧道', 'ssh', tunnelArgs(env), { ...options, persistent: true, interactive: true })
   }
   await processes.ready(() => tcpReady(settings.dbPort), '数据库连接', settings.tunnel ? 300000 : 10000)
+  console.log('正在构建 Go 后端……')
+  await processes.run(
+    'Go 后端构建',
+    path.join(root, 'scripts/go.sh'),
+    ['build', '-trimpath', '-o', binary, './cmd/teamsync'],
+    options,
+  )
   console.log('正在更新开发库表结构……')
   await processes.run('数据库迁移', path.join(root, 'scripts/migrate.sh'), [], {
     ...options,
@@ -66,15 +74,12 @@ try {
   console.log('正在准备开发账号……')
   await processes.run(
     '开发账号初始化',
-    maven,
-    [
-      'spring-boot:run',
-      `-Dspring-boot.run.arguments=--spring.profiles.active=${settings.vendor},development --teamsync.dev-accounts-only=true --teamsync.development.reset-accounts=${values['reset-accounts']}`,
-    ],
+    binary,
+    ['dev-accounts', ...(values['reset-accounts'] ? ['--reset'] : [])],
     options,
   )
   if (!values['accounts-only']) {
-    processes.start('后端', maven, ['spring-boot:run'], { ...options, persistent: true })
+    processes.start('Go 后端', binary, ['serve'], { ...options, persistent: true })
     await processes.ready(
       () => httpReady(`http://127.0.0.1:${settings.apiPort}/actuator/health`, true),
       '后端服务',

@@ -24,7 +24,7 @@ def verify_release(directory, allow_dirty=False):
         raise ValueError('发布包缺少完整 Git 提交号')
     if not isinstance(manifest.get('dirty'), bool) or manifest.get('tag') != manifest['gitCommit'][:12] + ('-dirty' if manifest['dirty'] else ''):
         raise ValueError('发布标签与提交号不一致')
-    if not {'backend/teamsync.jar', 'frontend/index.html', 'compose.yml'}.issubset(manifest['files']):
+    if not {'backend/teamsync', 'frontend/index.html', 'compose.yml'}.issubset(manifest['files']):
         raise ValueError('发布清单缺少必需文件')
     if manifest.get('dirty') and not allow_dirty:
         raise ValueError('拒绝部署含未提交代码的发布包')

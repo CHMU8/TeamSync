@@ -2,11 +2,11 @@
 
 ## 范围
 
-面向不超过 100 人的研发团队，采用 Vue 单页前端和 Java 模块化单体后端。同一套代码支持 PostgreSQL 与 MySQL 部署，单个实例选择一种数据库。
+面向不超过 100 人的研发团队，采用 Vue 单页前端和 Go 单体后端。同一套代码支持 PostgreSQL 与 MySQL 部署，单个实例选择一种数据库。
 
-前四阶段已在本地实现账号/项目权限、资料发布与协作、需求/任务/缺陷工作流、正式排期和看板。当前仍未部署到服务器或完成团队试用。
+前四阶段已在本地实现账号/项目权限、资料发布与协作、需求/任务/缺陷工作流、正式排期和看板。当前实现、测试和构建以 Go 后端为准；目标环境部署和团队试用分别记录。
 
-第五阶段加入发布包与 `standalone` 运行模式，使用外部构建后的前端目录提供同源页面和 API；健康检查覆盖数据库、附件目录及前端资源。运行包还提供 Compose 配方和仅面向已确认开发环境的 systemd 部署工具。运维工具经过本机双库恢复验证，实际服务器部署仍待执行。
+第五阶段加入发布包与 同源发布运行模式，使用外部构建后的前端目录提供同源页面和 API；健康检查覆盖数据库、附件目录及前端资源。运行包还提供 Compose 配方和仅面向已确认开发环境的 systemd 部署工具。运维工具经过本机双库恢复验证，实际服务器部署仍待执行。
 
 ## 目录与依赖
 
@@ -22,23 +22,30 @@ frontend/src/
   shared/                 HTTP、CSRF 与通用错误
   layouts/                应用框架
   router/                 页面路由与登录守卫
-backend/src/main/java/com/teamsync/
-  identity/               账号、会话、初始管理员
-  project/                项目、成员访问、项目角色
-  document/               资料版本、附件与讨论
-  workitem/               需求/任务/缺陷流程、证据与讨论
-  collaboration/          站内通知与个人待办
-  planning/               容量、排期发布与看板
-  shared/                 API 契约、用户主体、请求追踪
-  config/                 框架与安全配置
+backend/
+  cmd/teamsync/            启动、迁移、初始化、健康检查 CLI
+  internal/config/        数据库、端口、目录与运行配置
+  internal/app/
+    core.go               HTTP 路由、事务、SQL 和错误契约
+    identity.go           BCrypt、CSRF、数据库会话与账号
+    projects.go           项目树、成员角色与子系统授权
+    documents.go          资料草稿、版本、发布与讨论
+    files.go/openapi.go    私有附件与 OpenAPI 规范化
+    work*.go              需求/任务/缺陷流程、证据与反馈
+    planning.go/boards.go  容量、排期和看板
+    inbox.go              按当前访问权过滤通知与待办
+    maintenance.go        显式迁移及账号初始化
+  migrations/             两数据库的不可变 V1—V7 SQL
+  testdata/               84 个 API 路由契约
+
 ```
 
-业务模块内部采用 `api → application → persistence`。API 层不直接访问 Mapper；共享层不能依赖业务模块；模块之间不得形成环形依赖。ArchUnit 测试验证这些规则。
+HTTP 层统一处理会话、CSRF、参数验证、事务和错误结构，业务规则按文件组织。数据库方言集中在 Store 和两套迁移脚本中。所有 SQL 使用参数绑定；写操作在同一事务内完成权限检查、业务变更和通知，必要的权限修改由初始化锁串行化。Go 路由契约、单元测试和双库 HTTP 集成测试验证这些边界。
 
 ```mermaid
 flowchart LR
-  Browser[Vue 前端] --> API[Spring MVC API]
-  API --> Session[Spring Security / JDBC Session]
+  Browser[Vue 前端] --> API[Go net/http API]
+  API --> Session[CSRF / 数据库会话]
   API --> Identity[账号模块]
   API --> Project[项目模块]
   Project --> Identity
@@ -58,7 +65,7 @@ flowchart LR
 - 左侧导航常驻项目树，项目创建入口附着在顶层标题或有权限的父节点，弹窗显示完整创建路径。手机宽度通过“项目目录”按钮打开同一棵树。
 - 项目编号由名称的中文拼音首字母及英文词首字母生成大写缩写；全局重号自动追加数字。项目记录、成员关系、角色和审计事件在同一事务中写入。
 - 一个项目成员可有多个业务角色，角色值为 PRODUCT、DESIGN、DEVELOPMENT、TEST、MANAGER。
-- 显式开发初始化在 development 模块中完成，为六个开发账号创建 TSDEV 项目与成员角色，不增加全局业务角色，也不放宽项目隔离。普通启动不执行该初始化。
+- 显式开发初始化由显式 dev-accounts 命令完成，为六个开发账号创建 TSDEV 项目与成员角色，不增加全局业务角色，也不放宽项目隔离。普通启动不执行该初始化。
 - 子系统及授权表使用组合外键保证项目与子系统归属一致。普通子系统继承项目成员访问；受限子系统需显式授权，项目经理也不因角色自动获得读取权限，但可管理授权。
 - 只有项目经理能编辑、归档和恢复项目，维护成员与子系统；归档项目保留可读，禁止业务修改。项目负责人和至少一名可用经理必须留在项目中。
 - 资料读取在每次请求时检查项目成员和受限子系统授权；未发布草稿只供作者和获范围权限的项目经理查看。正式版本不可覆盖，草稿保存不通知。
@@ -72,17 +79,17 @@ flowchart LR
 
 ## 数据库设计
 
-V1 基础迁移包括账号、初始化锁、项目、项目成员、项目角色、子系统、子系统成员、审计以及 Spring Session 表。V2 追加账号和项目设置。V3 追加资料与协作。V4 追加工作项、依赖和反馈。V5 追加工作日历、每日容量、排期草案、不可变发布版本及通知。V6 追加项目目标日期与工作项目标版本。V7 为项目追加父项目引用和索引。应用生成字符串 UUID，避免依赖数据库自增语法或前端大整数精度。
+V1 基础迁移包括账号、初始化锁、项目、项目成员、项目角色、子系统、子系统成员、审计以及 兼容历史的会话表。V2 追加账号和项目设置。V3 追加资料与协作。V4 追加工作项、依赖和反馈。V5 追加工作日历、每日容量、排期草案、不可变发布版本及通知。V6 追加项目目标日期与工作项目标版本。V7 为项目追加父项目引用和索引。应用生成字符串 UUID，避免依赖数据库自增语法或前端大整数精度。
 
 PostgreSQL 将业务表放在 `teamsync` schema，将 Flyway 历史表放在 `teamsync_meta` schema。MySQL 使用一个业务 database，运行账号仅按业务表授权，不能写 `flyway_schema_history`。
 
-数据库差异集中在 profile、JDBC 驱动和两套 Flyway 脚本中。账号和项目流程使用相同服务层、参数化 SQL 和集成测试。业务逻辑不依赖 PostgreSQL RLS、TimescaleDB 或数据库专有 JSON 查询。
+数据库差异集中在配置、Go SQL 驱动和两套不可变迁移脚本中。账号和项目流程使用相同服务层、参数化 SQL 和集成测试。业务逻辑不依赖 PostgreSQL RLS、TimescaleDB 或数据库专有 JSON 查询。
 
 默认应用启动不执行数据库迁移。`npm run db:migrate` 要求显式目标、迁移凭据与 `TEAMSYNC_ALLOW_MIGRATIONS=yes`，执行结束后退出，不启动 Web 服务。已发布迁移文件不可修改，新增变化必须添加更高版本迁移。
 
 ## 技术版本
 
-前端锁定 Vue 3.5.43、Vite 8.3.1、TypeScript 5.9.3、Element Plus 2.14.6、Vue Router 5.3.1、Pinia 4.0.3。后端使用 Java 21、Spring Boot 4.1.1、MyBatis-Plus 3.5.17；Maven Wrapper 锁定 3.9.16。以 `package-lock.json` 和 Maven 依赖管理为实际构建依据。
+前端依赖以 `package-lock.json` 为准。后端要求 Go 1.26+，本机使用 Go 1.27.1；驱动使用 pgx 和 go-sql-driver/mysql，BCrypt 使用 golang.org/x/crypto。以 `backend/go.mod` 与 `backend/go.sum` 为实际构建依据。
 
 数据库测试样例不构成产品唯一版本限制。本机已运行 PostgreSQL 16.15、MySQL 9.6.0 集成测试；CI 配置还覆盖 PostgreSQL 15.13、16.15 和 MySQL 8.4。尚未实际运行的版本不能标记为已验证。
 

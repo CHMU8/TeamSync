@@ -1,16 +1,16 @@
 # 开发环境部署与发布包
 
-第五阶段新增独立发布包、运行健康检查、附件持久化和服务器部署流程。当前可在本机使用真实数据库验证 `standalone` 发布运行模式；开发服务器部署必须另有实际成功记录，不能用本地构建通过代替。
+第五阶段新增独立发布包、运行健康检查、附件持久化和服务器部署流程。当前可在本机使用真实数据库验证 同源发布运行模式；开发服务器部署必须另有实际成功记录，不能用本地构建通过代替。
 
 ## 构建与检查发布包
 
-在 Git 工作区干净且 Node.js 24、Java 21 就绪时执行：
+在 Git 工作区干净且 Node.js 24、Go 1.26+ 就绪时执行：
 
 ```bash
 npm run release:package
 ```
 
-工具会运行前端检查/测试/构建及 Java 测试/打包，将 JAR、Vue 静态文件、Java 健康探针、部署配置与运维工具复制到 `.runtime/releases/teamsync-提交号/`，同时生成压缩包、SHA-256 和 `release.json`。发布包不包含本机 `.env`、密钥、真实凭据、附件或数据库内容。`--allow-dirty` 只用于本地检查，部署工具会拒绝这种包。
+工具会运行前端检查/测试/构建及 Go 检查/测试/构建，将 Go 可执行文件、Vue 静态文件、原生健康检查、部署配置与运维工具复制到 `.runtime/releases/teamsync-提交号/`，同时生成压缩包、SHA-256 和 `release.json`。发布包不包含本机 `.env`、密钥、真实凭据、附件或数据库内容。`--allow-dirty` 只用于本地检查，部署工具会拒绝这种包。
 
 解压自己的发布包后核验：
 
@@ -22,11 +22,11 @@ python3 scripts/verify-release.py /srv/teamsync/incoming/teamsync-提交号
 
 ## 原生开发服务器部署
 
-此路径适用于已准备独立 PostgreSQL 实例的 Linux 开发服务器。使用一个 Java 21 进程同时提供 API 和构建后的前端，不需要服务器安装 Node.js，也不使用 Vite 开发服务。默认只监听 `127.0.0.1:18088`，通过 SSH 隧道进行首轮验收。
+此路径适用于已准备独立 PostgreSQL 实例的 Linux 开发服务器。使用一个 Go 原生进程同时提供 API 和构建后的前端，不需要服务器安装 Node.js，也不使用 Vite 开发服务。默认只监听 `127.0.0.1:18088`，通过 SSH 隧道进行首轮验收。
 
 1. 准备专用目录 `/srv/teamsync` 和 root 专有配置目录 `/etc/teamsync`。
 2. 参照 `infra/server-deploy.example.json` 和 `infra/ops.example.json` 创建真实配置，文件权限为 `0600`。从服务器已有受限数据库配置复制凭据，不把密码写入命令参数或聊天。
-3. 部署配置的运行账号与迁移账号分别填写；备份配置须指向同一个库及 `/srv/teamsync/shared/files`。`javaExecutable` 指向服务器实际的 Java 21+。
+3. 部署配置的运行账号与迁移账号分别填写；备份配置须指向同一个库及 `/srv/teamsync/shared/files`。构建目标须匹配服务器架构；默认发布包为 Linux amd64，可用 `--target-arch arm64` 构建 ARM 服务器包。服务器无需安装 Java 或 Go SDK。
 4. 检查后执行部署：
 
 ```bash
@@ -55,7 +55,7 @@ ssh -N -L 127.0.0.1:18088:127.0.0.1:18088 dev-server
 
 ## 容器部署配方
 
-发布包中的 `compose.yml` 使用已构建的 JAR 和静态文件，只构建运行镜像；源码仓库的同名文件则会在镜像内构建源码。两者都要求显式配置数据库和已存在的附件目录。示例配置在 `infra/deploy.env.example`。
+发布包中的 `compose.yml` 使用已构建的 Go 可执行文件和静态文件，只构建运行镜像；源码仓库的同名文件则会在镜像内构建源码。两者都要求显式配置数据库和已存在的附件目录。示例配置在 `infra/deploy.env.example`。
 
 ```bash
 install -d -m 0700 -o 10001 -g 10001 /srv/teamsync/shared/files

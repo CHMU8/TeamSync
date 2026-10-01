@@ -12,4 +12,7 @@ esac
 : "${TEAMSYNC_DB_URL:?需要显式设置 TEAMSYNC_DB_URL}"
 : "${TEAMSYNC_MIGRATION_USERNAME:?需要迁移账号}"
 : "${TEAMSYNC_MIGRATION_PASSWORD:?需要迁移密码}"
-exec "$TEAMSYNC_ROOT/scripts/maven.sh" spring-boot:run "-Dspring-boot.run.arguments=--spring.profiles.active=$TEAMSYNC_DB_PROFILE --teamsync.migration-only=true"
+if [ -n "${TEAMSYNC_BACKEND_BINARY:-}" ]; then
+  exec "$TEAMSYNC_BACKEND_BINARY" migrate
+fi
+exec "$TEAMSYNC_ROOT/scripts/backend.sh" migrate

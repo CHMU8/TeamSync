@@ -28,7 +28,12 @@ function files(directory, prefix = '') {
 }
 try {
   const { values } = parseArgs({
-    options: { output: { type: 'string' }, 'allow-dirty': { type: 'boolean', default: false } },
+    options: {
+      output: { type: 'string' },
+      'allow-dirty': { type: 'boolean', default: false },
+      'target-os': { type: 'string', default: 'linux' },
+      'target-arch': { type: 'string', default: 'amd64' },
+    },
   })
   const commit = capture('git', ['rev-parse', 'HEAD'])
   const dirty = !!capture('git', ['status', '--porcelain'])
@@ -38,30 +43,32 @@ try {
   if (existsSync(output) || existsSync(`${output}.tar.gz`))
     throw new Error('发布目标已存在，请使用新的 --output 路径')
   run('npm', ['run', 'verify:web'])
-  run(path.join(root, 'scripts/maven.sh'), ['-B', 'verify'])
+  if (
+    !['linux', 'darwin'].includes(values['target-os']) ||
+    !['amd64', 'arm64'].includes(values['target-arch'])
+  )
+    throw new Error('发布目标仅支持 linux/darwin 和 amd64/arm64')
+  run(path.join(root, 'scripts/go.sh'), ['vet', './...'])
+  run(path.join(root, 'scripts/go.sh'), ['test', '-race', './...'])
   const afterDirty = !!capture('git', ['status', '--porcelain'])
   if (afterDirty !== dirty || capture('git', ['rev-parse', 'HEAD']) !== commit)
     throw new Error('构建期间代码状态发生变化，请重新打包')
-  mkdirSync(path.join(output, 'backend/healthcheck'), { recursive: true, mode: 0o755 })
-  cpSync(
-    path.join(root, 'backend/target/teamsync-server-0.1.0-SNAPSHOT.jar'),
-    path.join(output, 'backend/teamsync.jar'),
+  mkdirSync(path.join(output, 'backend'), { recursive: true, mode: 0o755 })
+  run(
+    path.join(root, 'scripts/go.sh'),
+    [
+      'build',
+      '-trimpath',
+      '-ldflags',
+      `-s -w -X main.version=${tag}`,
+      '-o',
+      path.join(output, 'backend/teamsync'),
+      './cmd/teamsync',
+    ],
+    { env: { ...process.env, CGO_ENABLED: '0', GOOS: values['target-os'], GOARCH: values['target-arch'] } },
   )
   cpSync(path.join(root, 'frontend/dist'), path.join(output, 'frontend'), { recursive: true })
   cpSync(path.join(root, 'infra'), path.join(output, 'infra'), { recursive: true })
-  const candidates = [
-    path.join(root, '.tools/jdk-21/Contents/Home/bin/javac'),
-    path.join(root, '.tools/jdk-21/bin/javac'),
-    process.env.JAVA_HOME && path.join(process.env.JAVA_HOME, 'bin/javac'),
-  ].filter(Boolean)
-  const javac = candidates.find((candidate) => existsSync(candidate)) || 'javac'
-  run(javac, [
-    '--release',
-    '21',
-    '-d',
-    path.join(output, 'backend/healthcheck'),
-    path.join(root, 'infra/HealthProbe.java'),
-  ])
   const compose = readFileSync(path.join(root, 'compose.yml'), 'utf8')
     .replace('dockerfile: backend/Dockerfile', 'dockerfile: infra/runtime/backend.Dockerfile')
     .replace('dockerfile: frontend/Dockerfile', 'dockerfile: infra/runtime/frontend.Dockerfile')
@@ -79,6 +86,7 @@ try {
     'team-trial.md',
     'performance.md',
     'verification.md',
+    'go-backend-migration.md',
   ]) {
     if (existsSync(path.join(root, 'docs', name)))
       cpSync(path.join(root, 'docs', name), path.join(output, 'docs', name))
@@ -93,7 +101,9 @@ try {
         tag,
         dirty,
         createdAt: new Date().toISOString(),
-        javaMajor: 21,
+        backendRuntime: 'go',
+        targetOS: values['target-os'],
+        targetArch: values['target-arch'],
         files: checksums,
       },
       null,

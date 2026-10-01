@@ -1,8 +1,0 @@
-spring:
-  main:
-    web-application-type: none
-  flyway:
-    enabled: true
-teamsync:
-  bootstrap:
-    enabled: false
