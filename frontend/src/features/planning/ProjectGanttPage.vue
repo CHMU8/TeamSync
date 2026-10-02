@@ -1,0 +1,1233 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import {
+  ElAlert,
+  ElButton,
+  ElDialog,
+  ElEmpty,
+  ElFormItem,
+  ElInput,
+  ElMessage,
+  ElMessageBox,
+  ElOption,
+  ElSelect,
+  ElSkeleton,
+} from 'element-plus'
+import { errorMessage } from '../../shared/http'
+import { getProject, listMembers, listSubsystems } from '../projects/api'
+import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
+import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
+import type { WorkSummary } from '../workitems/api'
+import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
+import type { PlanGraph, PlanTask, ProjectGanttPlan } from './project-gantt-api'
+import {
+  copyGraph,
+  dayNumber,
+  dayString,
+  dependencyConflicts,
+  descendants,
+  indentTask,
+  localToday,
+  monday,
+  newPlanTask,
+  normalizeGraph,
+  planRows,
+  removeTask,
+  reorderTask,
+  scheduleDependencies,
+  setTaskDate,
+  shiftDate,
+  shiftTask,
+  validatePlan,
+} from './project-gantt'
+import type { PlanRow } from './project-gantt'
+import { PlanSaveQueue } from './project-gantt-save'
+import type { PlanSaveState } from './project-gantt-save'
+import './project-gantt.css'
+
+const route = useRoute()
+const pid = () => String(route.params.id)
+const project = ref<ProjectDetail | null>(null)
+const plan = ref<ProjectGanttPlan | null>(null)
+const graph = ref<PlanGraph>({ tasks: [], dependencies: [] })
+const members = ref<ProjectMember[]>([]),
+  subsystems = ref<Subsystem[]>([]),
+  works = ref<WorkSummary[]>([])
+const busy = ref(true),
+  loadError = ref(''),
+  editError = ref('')
+const saveState = ref<PlanSaveState>({ dirty: false, saving: false, blocked: false, error: '' })
+const selectedId = ref(''),
+  query = ref(''),
+  focusMode = ref(false),
+  properties = ref(false)
+const collapsed = ref(new Set<string>())
+const viewport = ref<HTMLDivElement | null>(null)
+const zoom = ref<'day' | 'week' | 'month' | 'fit'>('day')
+const zoomOptions = [
+  { value: 'day', label: '日' },
+  { value: 'week', label: '周' },
+  { value: 'month', label: '月' },
+] as const
+const viewportWidth = ref(1000)
+const importDialog = ref(false),
+  importIds = ref<string[]>([])
+const undoHistory = ref<PlanGraph[]>([]),
+  redoHistory = ref<PlanGraph[]>([])
+const today = localToday(),
+  rowHeight = 40,
+  tableWidth = 528
+const canEdit = computed(() => Boolean(plan.value?.canEdit && !saveState.value.blocked))
+const ownerName = (id: string | null) =>
+  members.value.find((member) => member.id === id)?.displayName || '未分配'
+const inputValue = (event: Event) => (event.target as HTMLInputElement).value
+const inputNumber = (event: Event) => Number(inputValue(event))
+let queue: PlanSaveQueue | null = null,
+  saveTimer: ReturnType<typeof setTimeout> | undefined
+let loadVersion = 0,
+  historyKey = '',
+  historyTime = 0,
+  observer: ResizeObserver | undefined
+
+function flushSave() {
+  return queue?.flush()
+}
+
+interface Drag {
+  id: string
+  kind: 'move' | 'start' | 'end'
+  clientX: number
+  scrollLeft: number
+  days: number
+  pointerId: number
+}
+const dragging = ref<Drag | null>(null)
+const renderedGraph = computed(() => {
+  if (!dragging.value?.days) return graph.value
+  const next = copyGraph(graph.value)
+  applyDrag(next, dragging.value)
+  return next
+})
+const allRows = computed(() => planRows(renderedGraph.value.tasks))
+const selected = computed(() => allRows.value.find((row) => row.task.id === selectedId.value) || null)
+const selectedTask = computed(() => selected.value?.task || null)
+const selectedDescendants = computed(() =>
+  selectedId.value ? descendants(graph.value.tasks, selectedId.value) : new Set<string>(),
+)
+const shownRows = computed(() => {
+  const text = query.value.trim().toLocaleLowerCase()
+  if (!text) return planRows(renderedGraph.value.tasks, collapsed.value)
+  const visible = new Set<string>()
+  const byId = new Map(graph.value.tasks.map((task) => [task.id, task]))
+  for (const row of allRows.value)
+    if (
+      `${row.task.title} ${ownerName(row.task.ownerId)} ${row.task.sourceWorkKey || ''}`
+        .toLocaleLowerCase()
+        .includes(text)
+    ) {
+      let task: PlanTask | undefined = row.task
+      while (task && !visible.has(task.id)) {
+        visible.add(task.id)
+        task = task.parentId ? byId.get(task.parentId) : undefined
+      }
+    }
+  return allRows.value.filter((row) => visible.has(row.task.id))
+})
+const axis = computed(() => {
+  const scheduled = graph.value.tasks.filter((task) => task.startDate && task.endDate)
+  const starts = scheduled.map((task) => dayNumber(task.startDate!))
+  const ends = scheduled.map((task) => dayNumber(task.endDate!))
+  const start = dayNumber(monday(dayString(starts.length ? Math.min(...starts) - 5 : dayNumber(today))))
+  const end = ends.length ? Math.max(...ends) + 7 : start + 41
+  return {
+    start,
+    days: Math.max(zoom.value === 'month' ? 90 : zoom.value === 'week' ? 56 : 42, end - start + 1),
+  }
+})
+const dayWidth = computed(() =>
+  zoom.value === 'day'
+    ? 42
+    : zoom.value === 'week'
+      ? 18
+      : zoom.value === 'month'
+        ? 7
+        : Math.max(4, Math.min(52, (viewportWidth.value - tableWidth - 18) / axis.value.days)),
+)
+const timelineWidth = computed(() => axis.value.days * dayWidth.value)
+const dates = computed(() =>
+  Array.from({ length: axis.value.days }, (_, i) => dayString(axis.value.start + i)),
+)
+const ticks = computed(() => {
+  const groups: { key: string; title: string; days: number }[] = []
+  for (const date of dates.value) {
+    const key = zoom.value === 'month' ? date.slice(0, 7) : monday(date)
+    const last = groups.at(-1)
+    if (last?.key === key) last.days++
+    else
+      groups.push({
+        key,
+        title:
+          zoom.value === 'month'
+            ? `${date.slice(0, 4)} 年 ${Number(date.slice(5, 7))} 月`
+            : `${Number(key.slice(5, 7))}/${Number(key.slice(8))} — ${Number(shiftDate(key, 6).slice(5, 7))}/${Number(shiftDate(key, 6).slice(8))}`,
+        days: 1,
+      })
+  }
+  return groups
+})
+const conflicts = computed(() => dependencyConflicts(renderedGraph.value.tasks, graph.value.dependencies))
+const selectedPredecessors = computed(() =>
+  graph.value.dependencies
+    .filter((edge) => edge.successorId === selectedId.value)
+    .map((edge) => edge.predecessorId),
+)
+const predecessorOptions = computed(() =>
+  allRows.value.filter((row) => !row.summary && row.task.id !== selectedId.value),
+)
+const parentOptions = computed(() =>
+  allRows.value.filter((row) => !row.task.milestone && !selectedDescendants.value.has(row.task.id)),
+)
+const saveLabel = computed(() =>
+  saveState.value.saving
+    ? '正在保存…'
+    : saveState.value.error
+      ? '尚未保存'
+      : saveState.value.dirty
+        ? '等待保存…'
+        : '已保存',
+)
+const weekDay = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay()
+const barLeft = (row: PlanRow) =>
+  row.startDate
+    ? (dayNumber(row.startDate) - axis.value.start) * dayWidth.value +
+      (row.task.milestone ? dayWidth.value / 2 - 7 : 3)
+    : 0
+const barWidth = (row: PlanRow) => (row.task.milestone ? 14 : Math.max(6, row.duration * dayWidth.value - 6))
+const dependencyPaths = computed(() => {
+  const positions = new Map(shownRows.value.map((row, index) => [row.task.id, { row, index }]))
+  return graph.value.dependencies.flatMap((edge) => {
+    const from = positions.get(edge.predecessorId),
+      to = positions.get(edge.successorId)
+    if (!from?.row.endDate || !to?.row.startDate) return []
+    const x1 = barLeft(from.row) + barWidth(from.row) + 2,
+      x2 = barLeft(to.row) - 2
+    const y1 = from.index * rowHeight + 20,
+      y2 = to.index * rowHeight + 20
+    const turn = x1 + 12,
+      middle = y1 + (y2 > y1 ? 20 : -20)
+    return [
+      {
+        key: `${edge.predecessorId}-${edge.successorId}`,
+        conflict: conflicts.value.has(edge.successorId),
+        path: `M ${x1} ${y1} H ${turn} V ${middle} H ${x2 - 10} V ${y2} H ${x2}`,
+      },
+    ]
+  })
+})
+
+async function load() {
+  const ticket = ++loadVersion,
+    projectId = pid()
+  clearTimeout(saveTimer)
+  queue?.dispose()
+  queue = null
+  busy.value = true
+  loadError.value = ''
+  editError.value = ''
+  try {
+    const [detail, data, people, scopes, items] = await Promise.all([
+      getProject(projectId),
+      getProjectGantt(projectId),
+      listMembers(projectId),
+      listSubsystems(projectId),
+      listAllWork(projectId),
+    ])
+    if (ticket !== loadVersion) return
+    const validation = validatePlan(data)
+    if (validation) throw new Error(validation)
+    project.value = detail
+    plan.value = data
+    graph.value = copyGraph(data)
+    members.value = people
+    subsystems.value = scopes
+    works.value = items
+    selectedId.value = data.tasks[0]?.id || ''
+    collapsed.value = new Set()
+    undoHistory.value = []
+    redoHistory.value = []
+    saveState.value = { dirty: false, saving: false, blocked: false, error: '' }
+    queue = new PlanSaveQueue(
+      data,
+      (input) => saveProjectGantt(projectId, input),
+      (saved) => {
+        if (ticket === loadVersion) {
+          plan.value = saved
+          graph.value = copyGraph(saved)
+        }
+      },
+      (state) => {
+        if (ticket === loadVersion) saveState.value = state
+      },
+    )
+    busy.value = false
+    await nextTick()
+    attachSizeObserver()
+    const first = planRows(data.tasks)[0]
+    if (viewport.value && first?.startDate)
+      viewport.value.scrollLeft = window.matchMedia('(max-width: 700px)').matches
+        ? 0
+        : Math.max(0, (dayNumber(first.startDate) - axis.value.start) * dayWidth.value - 70)
+  } catch (cause) {
+    if (ticket === loadVersion) {
+      loadError.value = errorMessage(cause)
+      plan.value = null
+    }
+  } finally {
+    if (ticket === loadVersion) busy.value = false
+  }
+}
+function attachSizeObserver() {
+  observer?.disconnect()
+  if (viewport.value) {
+    viewportWidth.value = viewport.value.clientWidth
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        viewportWidth.value = viewport.value?.clientWidth || 1000
+      })
+      observer.observe(viewport.value)
+    }
+  }
+}
+function queueSave() {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    void queue?.flush()
+  }, 650)
+}
+function commit(mutator: (next: PlanGraph) => void, key = '') {
+  if (!canEdit.value) return
+  const next = copyGraph(graph.value)
+  try {
+    mutator(next)
+  } catch (cause) {
+    editError.value = errorMessage(cause)
+    return
+  }
+  const validation = validatePlan(next, false)
+  if (validation) {
+    editError.value = validation
+    return
+  }
+  const normalized = normalizeGraph(next)
+  if (JSON.stringify(normalized) === JSON.stringify(graph.value)) return
+  if (!key || key !== historyKey || Date.now() - historyTime > 1600) {
+    undoHistory.value.push(copyGraph(graph.value))
+    if (undoHistory.value.length > 50) undoHistory.value.shift()
+  }
+  historyKey = key
+  historyTime = Date.now()
+  redoHistory.value = []
+  graph.value = normalized
+  editError.value = ''
+  queue?.update(normalized)
+  queueSave()
+}
+function updateTask(id: string, patch: Partial<PlanTask>, key = '') {
+  commit((next) => {
+    const task = next.tasks.find((row) => row.id === id)
+    if (task) Object.assign(task, patch)
+  }, key)
+}
+function changeDate(id: string, field: 'startDate' | 'endDate', value: string) {
+  commit((next) => {
+    const task = next.tasks.find((row) => row.id === id)
+    if (task) setTaskDate(task, field, value || null)
+  })
+}
+function changeDuration(id: string, days: number) {
+  commit((next) => {
+    const task = next.tasks.find((row) => row.id === id)
+    if (task && !task.milestone && Number.isInteger(days) && days >= 1) {
+      task.startDate ||= today
+      task.endDate = shiftDate(task.startDate, days - 1)
+    }
+  })
+}
+function select(id: string, open = false) {
+  selectedId.value = id
+  if (open) properties.value = true
+}
+function toggle(id: string) {
+  const next = new Set(collapsed.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  collapsed.value = next
+}
+async function addTask(child = false) {
+  const parent = child ? selectedTask.value : null
+  if (
+    child &&
+    (!parent ||
+      parent.milestone ||
+      graph.value.dependencies.some(
+        (edge) => edge.predecessorId === parent.id || edge.successorId === parent.id,
+      ))
+  ) {
+    ElMessage.warning('请选择没有依赖关系的普通任务作为上级')
+    return
+  }
+  const id = crypto.randomUUID()
+  commit((next) => next.tasks.push(newPlanTask(id, today, parent?.id || null, parent?.subsystemId || null)))
+  if (!graph.value.tasks.some((task) => task.id === id)) return
+  if (parent) {
+    const next = new Set(collapsed.value)
+    next.delete(parent.id)
+    collapsed.value = next
+  }
+  selectedId.value = id
+  query.value = ''
+  await nextTick()
+  if (viewport.value)
+    viewport.value.scrollLeft = window.matchMedia('(max-width: 700px)').matches
+      ? 0
+      : Math.max(0, (dayNumber(today) - axis.value.start) * dayWidth.value - 70)
+  const input = viewport.value?.querySelector<HTMLInputElement>(`[data-task-id="${id}"] .plan-task-name`)
+  input?.focus()
+  input?.select()
+}
+function changeLevel(outdent: boolean) {
+  commit((next) => {
+    const message = indentTask(next, selectedId.value, outdent)
+    if (message) throw new Error(message)
+  })
+}
+function move(direction: -1 | 1) {
+  commit((next) => {
+    reorderTask(next, selectedId.value, direction)
+  })
+}
+async function deleteSelected() {
+  if (!selectedTask.value) return
+  const id = selectedTask.value.id,
+    title = selectedTask.value.title,
+    count = selectedDescendants.value.size
+  try {
+    await ElMessageBox.confirm(
+      `删除“${title}”${count > 1 ? `及其 ${count - 1} 个子任务` : ''}？可使用撤销恢复计划条目。`,
+      '删除计划任务',
+      { type: 'warning', confirmButtonText: '删除任务', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  commit((next) => removeTask(next, id))
+  selectedId.value = graph.value.tasks[0]?.id || ''
+}
+function undo(redo = false) {
+  if (!canEdit.value) return
+  const source = redo ? redoHistory : undoHistory,
+    target = redo ? undoHistory : redoHistory
+  const previous = source.value.pop()
+  if (!previous) return
+  target.value.push(copyGraph(graph.value))
+  graph.value = previous
+  historyKey = ''
+  editError.value = ''
+  queue?.update(previous)
+  queueSave()
+  if (!previous.tasks.some((task) => task.id === selectedId.value))
+    selectedId.value = previous.tasks[0]?.id || ''
+}
+function setMilestone(value: boolean) {
+  if (!selectedTask.value) return
+  updateTask(selectedId.value, {
+    milestone: value,
+    ...(value
+      ? { startDate: selectedTask.value.startDate || today, endDate: selectedTask.value.startDate || today }
+      : {}),
+  })
+}
+function linkWork(id: string | null) {
+  const work = works.value.find((item) => item.id === id)
+  const title = selectedTask.value?.title
+  updateTask(
+    selectedId.value,
+    work
+      ? {
+          sourceWorkId: work.id,
+          subsystemId: work.subsystemId,
+          sourceWorkKey: work.itemKey,
+          sourceWorkStatus: work.status,
+          ...(title === '新任务' ? { title: work.title } : {}),
+        }
+      : { sourceWorkId: null, sourceWorkKey: null, sourceWorkStatus: null },
+  )
+}
+function setPredecessors(ids: string[]) {
+  commit((next) => {
+    const previous = next.dependencies.filter((edge) => edge.successorId === selectedId.value)
+    next.dependencies = next.dependencies.filter((edge) => edge.successorId !== selectedId.value)
+    next.dependencies.push(
+      ...ids.map((id) => ({
+        predecessorId: id,
+        successorId: selectedId.value,
+        lagDays: previous.find((edge) => edge.predecessorId === id)?.lagDays || 0,
+      })),
+    )
+  })
+}
+function setLag(id: string, value: number) {
+  commit((next) => {
+    const edge = next.dependencies.find(
+      (row) => row.successorId === selectedId.value && row.predecessorId === id,
+    )
+    if (edge) edge.lagDays = value
+  })
+}
+function importWork() {
+  const imported: string[] = []
+  commit((next) => {
+    for (const work of works.value.filter((item) => importIds.value.includes(item.id))) {
+      const id = crypto.randomUUID()
+      imported.push(id)
+      const task = newPlanTask(id, work.targetDate || today, null, work.subsystemId)
+      task.title = work.title
+      task.sourceWorkId = work.id
+      task.sourceWorkKey = work.itemKey
+      task.sourceWorkStatus = work.status
+      task.ownerId = members.value.some((member) => member.id === work.ownerId && member.enabled)
+        ? work.ownerId
+        : null
+      task.progress = ['DONE', 'CLOSED'].includes(work.status) ? 100 : 0
+      next.tasks.push(task)
+    }
+  })
+  if (imported.some((id) => graph.value.tasks.some((task) => task.id === id))) {
+    selectedId.value = imported[0] || ''
+    importDialog.value = false
+    importIds.value = []
+  }
+}
+function applyDrag(next: PlanGraph, drag: Drag) {
+  const task = next.tasks.find((row) => row.id === drag.id)
+  if (!task) return
+  if (drag.kind === 'move') shiftTask(next, task.id, drag.days)
+  else if (task.startDate && task.endDate) {
+    if (drag.kind === 'start')
+      task.startDate = dayString(Math.min(dayNumber(task.endDate), dayNumber(task.startDate) + drag.days))
+    else task.endDate = dayString(Math.max(dayNumber(task.startDate), dayNumber(task.endDate) + drag.days))
+  }
+}
+function startDrag(event: PointerEvent, row: PlanRow, kind: Drag['kind']) {
+  if (!canEdit.value || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  select(row.task.id)
+  dragging.value = {
+    id: row.task.id,
+    kind,
+    clientX: event.clientX,
+    scrollLeft: viewport.value?.scrollLeft || 0,
+    days: 0,
+    pointerId: event.pointerId,
+  }
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+}
+function pointerMove(event: PointerEvent) {
+  const drag = dragging.value
+  if (!drag || event.pointerId !== drag.pointerId) return
+  const days = Math.round(
+    (event.clientX - drag.clientX + (viewport.value?.scrollLeft || 0) - drag.scrollLeft) / dayWidth.value,
+  )
+  if (drag.days !== days) dragging.value = { ...drag, days }
+}
+function pointerUp(event: PointerEvent) {
+  const drag = dragging.value
+  if (!drag || event.pointerId !== drag.pointerId) return
+  dragging.value = null
+  if (drag.days) {
+    const oldStart = axis.value.start,
+      oldScroll = viewport.value?.scrollLeft || 0
+    commit((next) => applyDrag(next, drag))
+    void nextTick(() => {
+      if (viewport.value)
+        viewport.value.scrollLeft = Math.max(0, oldScroll + (oldStart - axis.value.start) * dayWidth.value)
+    })
+  } else properties.value = true
+}
+function pointerCancel() {
+  dragging.value = null
+}
+function setDateOnTimeline(event: MouseEvent, row: PlanRow) {
+  if (!canEdit.value || row.summary) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const date = dayString(axis.value.start + Math.floor((event.clientX - rect.left) / dayWidth.value))
+  changeDate(row.task.id, 'startDate', date)
+}
+async function showToday() {
+  await nextTick()
+  if (viewport.value)
+    viewport.value.scrollLeft = Math.max(
+      0,
+      (window.matchMedia('(max-width: 700px)').matches ? tableWidth : 0) +
+        (dayNumber(today) - axis.value.start) * dayWidth.value -
+        90,
+    )
+}
+async function changeZoom(value: typeof zoom.value) {
+  const container = viewport.value,
+    left = container?.scrollLeft || 0,
+    width = dayWidth.value,
+    narrow = window.matchMedia('(max-width: 700px)').matches
+  zoom.value = value
+  await nextTick()
+  if (container && container === viewport.value)
+    container.scrollLeft =
+      value === 'fit'
+        ? 0
+        : narrow && left < tableWidth
+          ? left
+          : Math.max(
+              0,
+              (narrow ? tableWidth : 0) + ((left - (narrow ? tableWidth : 0)) / width) * dayWidth.value,
+            )
+}
+async function reload() {
+  if (saveState.value.saving) return
+  if (saveState.value.dirty) {
+    try {
+      await ElMessageBox.confirm('重新加载会丢弃当前未保存的改动，使用服务端最新计划。', '重新加载计划', {
+        type: 'warning',
+        confirmButtonText: '重新加载',
+        cancelButtonText: '继续编辑',
+      })
+    } catch {
+      return
+    }
+  }
+  await load()
+}
+async function leave() {
+  if (!saveState.value.dirty) return true
+  clearTimeout(saveTimer)
+  if (await queue?.flush()) return true
+  try {
+    await ElMessageBox.confirm('当前改动尚未保存。离开页面将丢弃这些改动，是否离开？', '计划尚未保存', {
+      type: 'warning',
+      confirmButtonText: '离开并丢弃',
+      cancelButtonText: '继续编辑',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saveState.value.dirty) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+function keyboard(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    focusMode.value = false
+    return
+  }
+  if ((event.target as HTMLElement).closest('input,textarea,[contenteditable=true]')) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+    event.preventDefault()
+    undo(event.shiftKey)
+  }
+  if (event.key === 'Delete' && canEdit.value) {
+    event.preventDefault()
+    void deleteSelected()
+  }
+}
+watch(() => route.params.id, load, { immediate: true })
+watch(focusMode, async () => {
+  await nextTick()
+  attachSizeObserver()
+})
+onBeforeRouteLeave(leave)
+onBeforeRouteUpdate(leave)
+onMounted(() => {
+  window.addEventListener('pointermove', pointerMove)
+  window.addEventListener('pointerup', pointerUp)
+  window.addEventListener('pointercancel', pointerCancel)
+  window.addEventListener('beforeunload', beforeUnload)
+})
+onBeforeUnmount(() => {
+  loadVersion++
+  queue?.dispose()
+  clearTimeout(saveTimer)
+  observer?.disconnect()
+  window.removeEventListener('pointermove', pointerMove)
+  window.removeEventListener('pointerup', pointerUp)
+  window.removeEventListener('pointercancel', pointerCancel)
+  window.removeEventListener('beforeunload', beforeUnload)
+})
+</script>
+
+<template>
+  <section class="project-gantt-page" :class="{ 'gantt-focus': focusMode }" @keydown="keyboard">
+    <div class="gantt-page-heading">
+      <div>
+        <RouterLink :to="`/projects/${pid()}`" class="back-link">← 返回项目</RouterLink>
+        <h1>{{ project?.project.name || '项目' }} <span>甘特计划</span></h1>
+        <p>在线安排任务层级、日期与计划进度，变更自动保存。</p>
+      </div>
+      <div class="gantt-heading-actions">
+        <RouterLink :to="`/projects/${pid()}/schedule`"><ElButton>人员工时</ElButton></RouterLink>
+        <ElButton @click="focusMode = !focusMode">{{ focusMode ? '退出专注' : '展开画布' }}</ElButton>
+      </div>
+    </div>
+    <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
+    <div v-else-if="loadError" class="state-card">
+      <ElAlert :title="loadError" type="error" :closable="false" show-icon /><ElButton @click="load"
+        >重新加载</ElButton
+      >
+    </div>
+    <template v-else-if="plan">
+      <div v-if="saveState.error || editError" class="gantt-error">
+        <ElAlert :title="editError || saveState.error" type="error" :closable="false" show-icon />
+        <ElButton v-if="saveState.blocked" @click="reload">重新加载计划</ElButton>
+        <ElButton v-else-if="saveState.error" :loading="saveState.saving" @click="flushSave"
+          >重试保存</ElButton
+        >
+        <ElButton v-if="editError" text @click="editError = ''">关闭提示</ElButton>
+      </div>
+      <div class="gantt-editor" :class="{ 'has-properties': properties, 'is-readonly': !canEdit }">
+        <div class="gantt-toolbar">
+          <div class="gantt-tool-group">
+            <ElButton type="primary" :disabled="!canEdit" @click="addTask()">＋ 添加任务</ElButton>
+            <ElButton :disabled="!canEdit || !selected || selected.task.milestone" @click="addTask(true)"
+              >添加子任务</ElButton
+            >
+            <ElButton :disabled="!canEdit" @click="importDialog = true">关联工作项</ElButton>
+          </div>
+          <div class="gantt-tool-group hierarchy-tools">
+            <ElButton
+              :disabled="!canEdit || !selected?.task.parentId"
+              title="将所选任务提升一级"
+              @click="changeLevel(true)"
+              >↤ 升级</ElButton
+            >
+            <ElButton
+              :disabled="!canEdit || !selected"
+              title="将所选任务放入上方同级任务"
+              @click="changeLevel(false)"
+              >↦ 降级</ElButton
+            >
+            <ElButton :disabled="!canEdit || !selected" @click="move(-1)">↑ 上移</ElButton>
+            <ElButton :disabled="!canEdit || !selected" @click="move(1)">↓ 下移</ElButton>
+            <ElButton :disabled="!canEdit || !selected" type="danger" plain @click="deleteSelected"
+              >删除</ElButton
+            >
+          </div>
+          <div class="gantt-tool-group">
+            <ElButton :disabled="!canEdit || !selected || selected.summary" @click="properties = true"
+              >设置依赖</ElButton
+            >
+            <ElButton :disabled="!canEdit || !graph.dependencies.length" @click="commit(scheduleDependencies)"
+              >依赖排期</ElButton
+            >
+            <ElButton :disabled="!canEdit || !undoHistory.length" title="撤销 Ctrl/Cmd + Z" @click="undo()"
+              >↶ 撤销</ElButton
+            >
+            <ElButton :disabled="!canEdit || !redoHistory.length" @click="undo(true)">↷ 重做</ElButton>
+          </div>
+        </div>
+        <div class="gantt-viewbar">
+          <div class="gantt-view-controls">
+            <ElInput
+              v-model="query"
+              placeholder="查找任务"
+              clearable
+              aria-label="查找计划任务"
+              class="gantt-search"
+            />
+            <div class="gantt-zoom" role="group" aria-label="时间刻度">
+              <button
+                v-for="item in zoomOptions"
+                :key="item.value"
+                :class="{ active: zoom === item.value }"
+                @click="changeZoom(item.value)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+            <ElButton text @click="showToday">今天</ElButton
+            ><ElButton text @click="changeZoom('fit')">适合画布</ElButton>
+          </div>
+          <div
+            class="gantt-save-status"
+            :class="{ 'save-error': saveState.error, 'save-working': saveState.dirty }"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="save-dot"></span>{{ canEdit ? saveLabel : '只读计划'
+            }}<span v-if="canEdit && !saveState.dirty" class="save-revision">修订 {{ plan.revision }}</span>
+            <ElButton v-if="canEdit" text :disabled="!saveState.dirty || saveState.saving" @click="flushSave"
+              >立即保存</ElButton
+            >
+            <ElButton text :type="properties ? 'primary' : 'default'" @click="properties = !properties"
+              >任务属性</ElButton
+            >
+          </div>
+        </div>
+        <div class="gantt-workspace">
+          <div
+            ref="viewport"
+            class="gantt-viewport"
+            role="region"
+            aria-label="项目甘特编辑器，任务表和时间轴可滚动"
+            tabindex="0"
+            :style="{
+              '--day-width': `${dayWidth}px`,
+              '--table-width': `${tableWidth}px`,
+              '--week-offset': `${((7 - ((weekDay(dates[0] || today) + 6) % 7)) % 7) * dayWidth}px`,
+            }"
+          >
+            <div class="gantt-canvas" :style="{ width: `${tableWidth + timelineWidth}px` }">
+              <div class="gantt-grid-head">
+                <div class="gantt-table-head gantt-sticky-left">
+                  <span>#</span><span>任务</span><span>开始日期</span><span>完成日期</span><span>工期</span
+                  ><span>进度</span>
+                </div>
+                <div class="gantt-time-head" :style="{ width: `${timelineWidth}px` }">
+                  <div class="gantt-periods">
+                    <div
+                      v-for="tick in ticks"
+                      :key="tick.key"
+                      :style="{ width: `${tick.days * dayWidth}px` }"
+                    >
+                      {{ tick.title }}
+                    </div>
+                  </div>
+                  <div class="gantt-days">
+                    <div
+                      v-for="(date, index) in dates"
+                      :key="date"
+                      :class="{ weekend: [0, 6].includes(weekDay(date)), today: date === today }"
+                      :title="date"
+                      :style="{ width: `${dayWidth}px` }"
+                    >
+                      <span v-if="dayWidth >= 14 || index % 7 === 0">{{ Number(date.slice(8)) }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="gantt-rows" :style="{ minHeight: '360px' }">
+                <svg
+                  v-if="shownRows.length"
+                  class="gantt-links"
+                  :width="timelineWidth"
+                  :height="shownRows.length * rowHeight"
+                  :style="{ left: `${tableWidth}px` }"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <marker id="gantt-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                      <path d="M0,0 L6,3 L0,6" fill="#8caccb" />
+                    </marker>
+                    <marker
+                      id="gantt-arrow-conflict"
+                      markerWidth="6"
+                      markerHeight="6"
+                      refX="5"
+                      refY="3"
+                      orient="auto"
+                    >
+                      <path d="M0,0 L6,3 L0,6" fill="#df8172" />
+                    </marker>
+                  </defs>
+                  <path
+                    v-for="edge in dependencyPaths"
+                    :key="edge.key"
+                    :d="edge.path"
+                    fill="none"
+                    :stroke="edge.conflict ? '#df8172' : '#8caccb'"
+                    stroke-width="1.5"
+                    :marker-end="edge.conflict ? 'url(#gantt-arrow-conflict)' : 'url(#gantt-arrow)'"
+                  />
+                </svg>
+                <div
+                  v-for="(row, index) in shownRows"
+                  :key="row.task.id"
+                  class="gantt-grid-row"
+                  :class="{ selected: selectedId === row.task.id, summary: row.summary }"
+                  :data-task-id="row.task.id"
+                  @click="select(row.task.id)"
+                >
+                  <div class="gantt-table-row gantt-sticky-left">
+                    <span class="gantt-row-index">{{ index + 1 }}</span>
+                    <div class="gantt-task-title" :style="{ paddingLeft: `${7 + row.depth * 15}px` }">
+                      <button
+                        v-if="row.summary"
+                        class="gantt-tree-toggle"
+                        :aria-label="`${collapsed.has(row.task.id) ? '展开' : '收起'} ${row.task.title}`"
+                        @click.stop="toggle(row.task.id)"
+                      >
+                        {{ collapsed.has(row.task.id) ? '▸' : '▾' }}</button
+                      ><span v-else class="gantt-tree-spacer">{{ row.task.milestone ? '◆' : '·' }}</span>
+                      <input
+                        class="plan-task-name"
+                        :value="row.task.title"
+                        :aria-label="`任务名称 ${row.task.title}`"
+                        :title="row.task.title"
+                        :readonly="!canEdit"
+                        maxlength="200"
+                        @input="
+                          updateTask(row.task.id, { title: inputValue($event) }, `title-${row.task.id}`)
+                        "
+                        @dblclick="properties = true"
+                      />
+                      <span
+                        v-if="row.task.sourceWorkId"
+                        class="gantt-source-dot"
+                        :title="`关联 ${row.task.sourceWorkKey || '工作项'}`"
+                        >↗</span
+                      >
+                    </div>
+                    <input
+                      type="date"
+                      class="gantt-cell-date"
+                      :value="row.startDate || ''"
+                      :aria-label="`开始日期 ${row.task.title}`"
+                      :disabled="!canEdit || row.summary"
+                      min="2000-01-01"
+                      max="2099-12-31"
+                      @change="changeDate(row.task.id, 'startDate', inputValue($event))"
+                    />
+                    <input
+                      type="date"
+                      class="gantt-cell-date"
+                      :value="row.endDate || ''"
+                      :aria-label="`完成日期 ${row.task.title}`"
+                      :disabled="!canEdit || row.summary"
+                      min="2000-01-01"
+                      max="2099-12-31"
+                      @change="changeDate(row.task.id, 'endDate', inputValue($event))"
+                    />
+                    <div class="gantt-duration-cell">
+                      <input
+                        type="number"
+                        :value="row.duration"
+                        :aria-label="`工期 ${row.task.title}`"
+                        min="1"
+                        max="3651"
+                        :disabled="!canEdit || row.summary || row.task.milestone"
+                        @change="changeDuration(row.task.id, inputNumber($event))"
+                      /><span>d</span>
+                    </div>
+                    <div class="gantt-progress-cell">
+                      <input
+                        type="number"
+                        :value="row.progress"
+                        :aria-label="`进度 ${row.task.title}`"
+                        min="0"
+                        max="100"
+                        :disabled="!canEdit || row.summary"
+                        @change="updateTask(row.task.id, { progress: inputNumber($event) })"
+                      /><span>%</span>
+                    </div>
+                  </div>
+                  <div
+                    class="gantt-timeline-row"
+                    :style="{ width: `${timelineWidth}px` }"
+                    @dblclick="setDateOnTimeline($event, row)"
+                  >
+                    <div
+                      v-if="row.startDate"
+                      class="gantt-bar"
+                      :class="{
+                        'gantt-summary-bar': row.summary,
+                        'gantt-milestone': row.task.milestone,
+                        'has-conflict': conflicts.has(row.task.id),
+                        'is-dragging': dragging?.id === row.task.id,
+                      }"
+                      :style="{ left: `${barLeft(row)}px`, width: `${barWidth(row)}px` }"
+                      role="button"
+                      tabindex="0"
+                      :aria-label="`时间条 ${row.task.title}`"
+                      :title="`${row.task.title} · ${row.startDate} 至 ${row.endDate} · ${row.progress}%`"
+                      @pointerdown="startDrag($event, row, 'move')"
+                      @keydown.enter.stop="select(row.task.id, true)"
+                    >
+                      <div
+                        v-if="!row.summary && !row.task.milestone"
+                        class="gantt-bar-progress"
+                        :style="{ width: `${row.progress}%` }"
+                      ></div>
+                      <span
+                        v-if="!row.task.milestone && !row.summary && barWidth(row) > 95"
+                        class="gantt-bar-label"
+                        >{{ row.task.title }}</span
+                      >
+                      <span
+                        v-if="canEdit && !row.summary && !row.task.milestone"
+                        class="gantt-resize gantt-resize-start"
+                        :aria-label="`调整开始日期 ${row.task.title}`"
+                        @pointerdown.stop="startDrag($event, row, 'start')"
+                      ></span>
+                      <span
+                        v-if="canEdit && !row.summary && !row.task.milestone"
+                        class="gantt-resize gantt-resize-end"
+                        :aria-label="`调整完成日期 ${row.task.title}`"
+                        @pointerdown.stop="startDrag($event, row, 'end')"
+                      ></span>
+                      <span
+                        v-if="row.task.milestone || barWidth(row) <= 95 || row.summary"
+                        class="gantt-bar-outside-label"
+                        >{{ row.task.title }}</span
+                      >
+                    </div>
+                  </div>
+                </div>
+                <div v-if="!graph.tasks.length" class="gantt-empty">
+                  <ElEmpty description="还没有计划任务"
+                    ><ElButton v-if="canEdit" type="primary" @click="addTask()"
+                      >创建第一个任务</ElButton
+                    ></ElEmpty
+                  >
+                </div>
+                <div v-else-if="!shownRows.length" class="gantt-empty">
+                  <ElEmpty description="没有匹配的任务"
+                    ><ElButton @click="query = ''">清空查找</ElButton></ElEmpty
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside v-if="properties" class="gantt-properties" aria-label="任务属性面板">
+            <div class="gantt-properties-head">
+              <strong>任务属性</strong
+              ><button aria-label="收起任务属性" @click="properties = false">×</button>
+            </div>
+            <div v-if="selected && selectedTask" class="gantt-properties-body">
+              <ElFormItem label="名称"
+                ><ElInput
+                  :model-value="selectedTask.title"
+                  :disabled="!canEdit"
+                  maxlength="200"
+                  aria-label="属性任务名称"
+                  @update:model-value="updateTask(selectedId, { title: $event }, `title-${selectedId}`)"
+              /></ElFormItem>
+              <ElFormItem label="任务类型"
+                ><ElSelect
+                  :model-value="selectedTask.milestone ? 'milestone' : 'task'"
+                  :disabled="!canEdit || selected.summary"
+                  aria-label="计划任务类型"
+                  @change="setMilestone($event === 'milestone')"
+                  ><ElOption label="普通任务" value="task" /><ElOption
+                    label="里程碑"
+                    value="milestone" /></ElSelect
+              ></ElFormItem>
+              <p v-if="selected.summary" class="gantt-summary-note">
+                汇总任务的日期和进度由子任务计算。拖动汇总条可整体移动下级任务。
+              </p>
+              <ElFormItem label="开始日期"
+                ><input
+                  type="date"
+                  class="gantt-property-input"
+                  :value="selected.startDate || ''"
+                  :disabled="!canEdit || selected.summary"
+                  aria-label="属性开始日期"
+                  min="2000-01-01"
+                  max="2099-12-31"
+                  @change="changeDate(selectedId, 'startDate', inputValue($event))"
+              /></ElFormItem>
+              <ElFormItem label="完成日期"
+                ><input
+                  type="date"
+                  class="gantt-property-input"
+                  :value="selected.endDate || ''"
+                  :disabled="!canEdit || selected.summary"
+                  aria-label="属性完成日期"
+                  min="2000-01-01"
+                  max="2099-12-31"
+                  @change="changeDate(selectedId, 'endDate', inputValue($event))"
+              /></ElFormItem>
+              <div class="gantt-property-pair">
+                <ElFormItem label="工期（自然日）"
+                  ><input
+                    type="number"
+                    class="gantt-property-input"
+                    :value="selected.duration"
+                    :disabled="!canEdit || selected.summary || selectedTask.milestone"
+                    min="1"
+                    max="3651"
+                    aria-label="属性工期"
+                    @change="changeDuration(selectedId, inputNumber($event))" /></ElFormItem
+                ><ElFormItem label="计划进度（%）"
+                  ><input
+                    type="number"
+                    class="gantt-property-input"
+                    :value="selected.progress"
+                    :disabled="!canEdit || selected.summary"
+                    min="0"
+                    max="100"
+                    aria-label="属性进度"
+                    @change="updateTask(selectedId, { progress: inputNumber($event) })"
+                /></ElFormItem>
+              </div>
+              <ElFormItem label="负责人"
+                ><ElSelect
+                  :model-value="selectedTask.ownerId"
+                  clearable
+                  filterable
+                  :disabled="!canEdit"
+                  aria-label="计划负责人"
+                  placeholder="未分配"
+                  @change="updateTask(selectedId, { ownerId: $event || null })"
+                  ><ElOption
+                    v-for="member in members.filter(
+                      (item) => item.enabled || item.id === selectedTask?.ownerId,
+                    )"
+                    :key="member.id"
+                    :label="`${member.displayName}${member.enabled ? '' : '（已停用）'}`"
+                    :value="member.id"
+                    :disabled="!member.enabled" /></ElSelect
+              ></ElFormItem>
+              <ElFormItem label="上级任务"
+                ><ElSelect
+                  :model-value="selectedTask.parentId"
+                  clearable
+                  :disabled="!canEdit"
+                  aria-label="计划上级任务"
+                  placeholder="顶层任务"
+                  @change="updateTask(selectedId, { parentId: $event || null })"
+                  ><ElOption
+                    v-for="row in parentOptions"
+                    :key="row.task.id"
+                    :label="`${'  '.repeat(row.depth)}${row.task.title}`"
+                    :value="row.task.id" /></ElSelect
+              ></ElFormItem>
+              <ElFormItem label="计划范围"
+                ><ElSelect
+                  :model-value="selectedTask.subsystemId || ''"
+                  :disabled="!canEdit || !!selectedTask.sourceWorkId"
+                  aria-label="计划所属子系统"
+                  @change="updateTask(selectedId, { subsystemId: $event || null })"
+                  ><ElOption label="项目公共区" value="" /><ElOption
+                    v-for="scope in subsystems"
+                    :key="scope.id"
+                    :label="scope.name"
+                    :value="scope.id" /></ElSelect
+              ></ElFormItem>
+              <div class="gantt-property-divider">关联与依赖</div>
+              <ElFormItem label="关联工作项"
+                ><ElSelect
+                  :model-value="selectedTask.sourceWorkId"
+                  clearable
+                  filterable
+                  :disabled="!canEdit"
+                  placeholder="独立计划任务"
+                  aria-label="属性关联工作项"
+                  @change="linkWork($event || null)"
+                  ><ElOption
+                    v-for="work in works"
+                    :key="work.id"
+                    :label="`${work.itemKey} · ${work.title}`"
+                    :value="work.id" /></ElSelect
+              ></ElFormItem>
+              <RouterLink
+                v-if="selectedTask.sourceWorkId"
+                :to="workUrl(pid(), selectedTask.sourceWorkId)"
+                class="gantt-source-link"
+                >{{ selectedTask.sourceWorkKey || '查看工作项' }} ·
+                {{ workStatusLabel(selectedTask.sourceWorkStatus || '') }} ↗</RouterLink
+              >
+              <ElFormItem label="前置任务（结束后开始）"
+                ><ElSelect
+                  :model-value="selectedPredecessors"
+                  multiple
+                  filterable
+                  :disabled="!canEdit || selected.summary"
+                  placeholder="选择前置任务"
+                  aria-label="前置任务"
+                  @change="setPredecessors($event)"
+                  ><ElOption
+                    v-for="row in predecessorOptions"
+                    :key="row.task.id"
+                    :label="row.task.title"
+                    :value="row.task.id" /></ElSelect
+              ></ElFormItem>
+              <div
+                v-for="edge in graph.dependencies.filter((item) => item.successorId === selectedId)"
+                :key="edge.predecessorId"
+                class="gantt-lag-row"
+              >
+                <span>{{ graph.tasks.find((item) => item.id === edge.predecessorId)?.title }}</span
+                ><label
+                  >间隔
+                  <input
+                    type="number"
+                    :value="edge.lagDays"
+                    min="0"
+                    max="365"
+                    :disabled="!canEdit"
+                    :aria-label="`依赖间隔 ${graph.tasks.find((item) => item.id === edge.predecessorId)?.title}`"
+                    @change="setLag(edge.predecessorId, inputNumber($event))"
+                  />
+                  天</label
+                >
+              </div>
+              <ElFormItem label="备注"
+                ><ElInput
+                  :model-value="selectedTask.notes"
+                  type="textarea"
+                  :rows="3"
+                  maxlength="2000"
+                  :disabled="!canEdit"
+                  aria-label="计划任务备注"
+                  @update:model-value="updateTask(selectedId, { notes: $event }, `notes-${selectedId}`)"
+              /></ElFormItem>
+            </div>
+            <div v-else class="gantt-properties-empty">选择一个任务，编辑它的日期、负责人和依赖关系。</div>
+          </aside>
+        </div>
+        <div class="gantt-footer">
+          <div class="gantt-legend">
+            <span><i class="legend-task"></i>任务</span><span><i class="legend-summary"></i>汇总</span
+            ><span><i class="legend-milestone"></i>里程碑</span>
+          </div>
+          <span v-if="conflicts.size" class="gantt-conflict-note"
+            >{{ conflicts.size }} 个任务早于前置任务完成，可使用“依赖排期”调整。</span
+          >
+          <span v-else>{{
+            canEdit
+              ? '点击表格直接编辑 · 拖动条块改期 · 拖动边缘调整工期'
+              : '当前角色可查看计划；编辑需要经理权限及项目完整范围的访问权。'
+          }}</span>
+          <span>{{ graph.tasks.length }} 个可见任务</span>
+        </div>
+      </div>
+    </template>
+    <ElDialog v-model="importDialog" title="从工作项添加计划任务" width="min(600px, 92vw)" append-to-body>
+      <p class="muted">为选中的工作项创建可独立编辑的计划条目，并保留来源链接。</p>
+      <ElSelect
+        v-model="importIds"
+        multiple
+        filterable
+        placeholder="选择需求、任务或 BUG"
+        aria-label="选择关联工作项"
+        style="width: 100%"
+      >
+        <ElOption
+          v-for="work in works"
+          :key="work.id"
+          :value="work.id"
+          :label="`${workTypeLabel(work.type)} · ${work.itemKey} · ${work.title}`"
+        />
+      </ElSelect>
+      <template #footer
+        ><ElButton @click="importDialog = false">取消</ElButton
+        ><ElButton type="primary" :disabled="!importIds.length || !canEdit" @click="importWork"
+          >添加到计划</ElButton
+        ></template
+      >
+    </ElDialog>
+  </section>
+</template>

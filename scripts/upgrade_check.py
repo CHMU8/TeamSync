@@ -1,4 +1,4 @@
-"""Verify V4 data survives incremental upgrades through V9 on an isolated database."""
+"""Verify V4 data survives incremental upgrades through V10 on an isolated database."""
 import hashlib
 import json
 from pathlib import Path
@@ -118,7 +118,7 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
         if int(database.query(f'SELECT COUNT(*) FROM {prefix}ts_schedule_settings').strip()) != 1:
             raise AssertionError('排期默认设置未正确初始化')
         ops.validate_references(database.references(), ops.file_inventory(files))
-    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 9,
+    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 10,
               'existingContentPreserved': True, 'fixedVersionAndCommentsPreserved': True,
               'attachmentBindingPreserved': True, 'newScheduleDefaults': True,
               'creatorsRecoveredFromAudit': True, 'unknownCreatorsNotGuessed': True,

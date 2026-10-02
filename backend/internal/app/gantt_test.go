@@ -1,0 +1,175 @@
+package app
+
+import (
+	"context"
+	"testing"
+
+	"github.com/CHMU8/TeamSync/backend/internal/config"
+)
+
+// This suite is called only by the guarded disposable-database integration test.
+func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiClient, clients map[string]*apiClient, users map[string]string, adminID string) {
+	ctx := context.Background()
+	one := func(q string, args ...any) Object { return store.One(ctx, store.DB, q, args...) }
+	create := func(t *testing.T, title string) string {
+		p := object(admin.call("POST", "/api/v1/projects", Object{"name": title}).expect(t, 201).O()["project"])
+		base := "/api/v1/projects/" + p.String("id")
+		for role, user := range users {
+			admin.call("POST", base+"/members", Object{"userId": user, "roles": []string{role}}).expect(t, 201)
+		}
+		t.Cleanup(func() {
+			preview := admin.call("GET", base+"/deletion-preview", nil).expect(t, 200).O()
+			admin.call("DELETE", base, Object{"confirmName": p["name"], "confirmationToken": preview["confirmationToken"]}).expect(t, 204)
+		})
+		return base
+	}
+	task := func(title string) Object {
+		return Object{"id": id(), "title": title, "notes": "真实隔离数据库", "startDate": "2026-10-02", "endDate": "2026-10-04", "progress": 20, "milestone": false, "sortOrder": 0}
+	}
+	payload := func(revision int64, tasks Rows, edges Rows) Object {
+		return Object{"revision": revision, "requestKey": id(), "tasks": tasks, "dependencies": edges}
+	}
+	t.Run("gantt_roundtrip_preserves_work_and_retries_are_idempotent", func(t *testing.T) {
+		base := create(t, "独立甘特持久化验证")
+		manager := clients["MANAGER"]
+		empty := manager.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if !empty.Bool("canEdit") || empty.Int("revision") != 0 || len(objects(empty["tasks"])) != 0 {
+			t.Fatal("an empty project acquired fabricated plan data")
+		}
+		work := object(admin.call("POST", base+"/work-items", Object{"type": "TASK", "title": "现有业务任务", "description": "业务状态应独立", "priority": 2, "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
+		group, linked, milestone := task("交付阶段"), task("关联任务"), task("上线里程碑")
+		linked["parentId"], linked["sourceWorkId"], linked["ownerId"] = group["id"], work["id"], users["DEVELOPMENT"]
+		milestone["parentId"], milestone["milestone"], milestone["endDate"], milestone["sortOrder"] = group["id"], true, "2026-10-02", 2
+		linked["sortOrder"] = 1
+		edges := Rows{{"predecessorId": linked["id"], "successorId": milestone["id"], "lagDays": 2}}
+		body := payload(0, Rows{group, linked, milestone}, edges)
+		saved := manager.call("PUT", base+"/gantt", body).expect(t, 200).O()
+		if saved.Int("revision") != 1 || len(objects(saved["tasks"])) != 3 || len(objects(saved["dependencies"])) != 1 {
+			t.Fatal("complete graph did not persist atomically")
+		}
+		rows := objects(saved["tasks"])
+		if rows[0]["startDate"] != nil || rows[0]["endDate"] != nil || rows[0].Int("progress") != 0 || rows[1].String("sourceWorkKey") != work.String("itemKey") || rows[1].String("startDate") != "2026-10-02" {
+			t.Fatal("summary totals or linked work metadata were incorrectly stored")
+		}
+		if manager.call("PUT", base+"/gantt", body).expect(t, 200).O().Int("revision") != 1 {
+			t.Fatal("retry incremented the plan revision")
+		}
+		pid := one("SELECT project_id FROM ts_gantt_task WHERE id=?", linked["id"]).String("project_id")
+		if one("SELECT COUNT(*) AS total FROM ts_audit_event WHERE project_id=? AND action='GANTT_PLAN_SAVED'", pid).Int("total") != 1 {
+			t.Fatal("retry duplicated audit events")
+		}
+		linked["progress"] = 85
+		manager.call("PUT", base+"/gantt", body).expect(t, 409)
+		manager.call("PUT", base+"/gantt", payload(0, Rows{group, linked, milestone}, edges)).expect(t, 409)
+		manager.call("PUT", base+"/gantt", payload(1, Rows{group, linked, milestone}, edges)).expect(t, 200)
+		actual := object(admin.call("GET", base+"/work-items/"+work.String("id"), nil).expect(t, 200).O()["item"])
+		if actual.String("status") != work.String("status") || actual.Int("revision") != work.Int("revision") {
+			t.Fatal("changing independent plan progress changed its source work")
+		}
+		if one("SELECT updated_by FROM ts_gantt_plan WHERE project_id=?", pid).String("updated_by") != users["MANAGER"] {
+			t.Fatal("save audit did not retain actual manager identity")
+		}
+	})
+	t.Run("gantt_invalid_graph_rolls_back_without_losing_existing_tasks", func(t *testing.T) {
+		base := create(t, "甘特图完整图校验")
+		a, b := task("任务 A"), task("任务 B")
+		admin.call("PUT", base+"/gantt", payload(0, Rows{a, b}, Rows{})).expect(t, 200)
+		bad := []Rows{
+			{task("")},
+			{a, a},
+			{Object{"id": a["id"], "title": "不存在上级", "parentId": id()}},
+			{Object{"id": a["id"], "title": "非法日期", "startDate": "2026-02-30", "endDate": "2026-03-01"}},
+			{Object{"id": a["id"], "title": "半个日期", "startDate": "2026-10-02"}},
+			{Object{"id": a["id"], "title": "非法里程碑", "milestone": true, "startDate": "2026-10-02", "endDate": "2026-10-03"}},
+			{Object{"id": a["id"], "title": "过量进度", "progress": 101}},
+			{Object{"id": a["id"], "title": "循环 A", "parentId": b["id"]}, Object{"id": b["id"], "title": "循环 B", "parentId": a["id"]}},
+			{Object{"id": a["id"], "title": "非法负责人", "ownerId": id()}},
+		}
+		for _, tasks := range bad {
+			admin.call("PUT", base+"/gantt", payload(1, tasks, Rows{})).expect(t, 400)
+		}
+		for _, edges := range []Rows{
+			{{"predecessorId": a["id"], "successorId": a["id"], "lagDays": 0}},
+			{{"predecessorId": a["id"], "successorId": b["id"], "lagDays": 0}, {"predecessorId": b["id"], "successorId": a["id"], "lagDays": 0}},
+			{{"predecessorId": a["id"], "successorId": b["id"], "lagDays": 366}},
+		} {
+			admin.call("PUT", base+"/gantt", payload(1, Rows{a, b}, edges)).expect(t, 400)
+		}
+		other := create(t, "甘特工作项关联边界")
+		work := object(admin.call("POST", other+"/work-items", Object{"type": "TASK", "title": "其他项目任务", "description": "禁止跨项目关联", "priority": 2}).expect(t, 201).O()["item"])
+		foreign := task("跨项目关联")
+		foreign["sourceWorkId"] = work["id"]
+		admin.call("PUT", base+"/gantt", payload(1, Rows{foreign}, Rows{})).expect(t, 404)
+		actual := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if actual.Int("revision") != 1 || len(objects(actual["tasks"])) != 2 {
+			t.Fatal("invalid graph replaced or changed the existing plan")
+		}
+	})
+	t.Run("gantt_read_permissions_hide_scopes_and_selected_role_disables_editing", func(t *testing.T) {
+		base := create(t, "甘特权限和可见汇总")
+		private := object(clients["MANAGER"].call("POST", base+"/subsystems", Object{"name": "受限计划", "restricted": true, "memberIds": []string{adminID}}).expect(t, 201).O()["subsystem"])
+		group, public, hidden := task("公共汇总"), task("公开计划"), task("保密计划")
+		public["parentId"], public["sortOrder"] = group["id"], 1
+		hidden["parentId"], hidden["subsystemId"], hidden["sortOrder"] = group["id"], private["id"], 2
+		body := payload(0, Rows{group, public, hidden}, Rows{{"predecessorId": public["id"], "successorId": hidden["id"], "lagDays": 0}})
+		admin.call("PUT", base+"/gantt", body).expect(t, 200)
+		view := clients["DESIGN"].call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if view.Bool("canEdit") || len(objects(view["tasks"])) != 2 || len(objects(view["dependencies"])) != 0 || objects(view["tasks"])[0]["startDate"] != nil {
+			t.Fatal("hidden task, edge, or derived aggregate leaked to a nonmember")
+		}
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
+		// Creators retain explicit subsystem membership; remove only the manager's grant.
+		store.Exec(ctx, store.DB, "DELETE FROM ts_subsystem_member WHERE subsystem_id=? AND user_id=?", private["id"], users["MANAGER"])
+		clients["MANAGER"].call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
+		if clients["MANAGER"].call("GET", base+"/gantt", nil).expect(t, 200).O().Bool("canEdit") {
+			t.Fatal("manager without full scope was offered whole-plan editing")
+		}
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "DESIGN"}).expect(t, 200)
+		t.Cleanup(func() { admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200) })
+		if admin.call("GET", base+"/gantt", nil).expect(t, 200).O().Bool("canEdit") {
+			t.Fatal("selected UI role retained administrator editing")
+		}
+		admin.call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
+		admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200)
+	})
+	t.Run("gantt_archive_is_readonly_and_empty_replace_is_persistent", func(t *testing.T) {
+		base := create(t, "甘特归档和清空计划")
+		admin.call("PUT", base+"/gantt", payload(0, Rows{task("已有任务")}, Rows{})).expect(t, 200)
+		admin.call("POST", base+"/archive", Object{"revision": 0}).expect(t, 200)
+		if admin.call("GET", base+"/gantt", nil).expect(t, 200).O().Bool("canEdit") {
+			t.Fatal("archived project offered editable plans")
+		}
+		admin.call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 409)
+		admin.call("POST", base+"/restore", Object{"revision": 1}).expect(t, 200)
+		admin.call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 200)
+		view := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if view.Int("revision") != 2 || len(objects(view["tasks"])) != 0 || len(objects(view["dependencies"])) != 0 {
+			t.Fatal("clearing the graph did not persist")
+		}
+	})
+	t.Run("gantt_deletion_preview_is_invalidated_and_subsystem_removes_only_its_tasks", func(t *testing.T) {
+		base := create(t, "甘特删除边界")
+		sub := object(admin.call("POST", base+"/subsystems", Object{"name": "计划子系统", "restricted": false}).expect(t, 201).O()["subsystem"])
+		before := admin.call("GET", base+"/deletion-preview", nil).expect(t, 200).O()
+		inside, outside := task("范围内计划"), task("范围外计划")
+		inside["subsystemId"], outside["sortOrder"] = sub["id"], 1
+		body := payload(0, Rows{inside, outside}, Rows{{"predecessorId": inside["id"], "successorId": outside["id"], "lagDays": 0}})
+		admin.call("PUT", base+"/gantt", body).expect(t, 200)
+		admin.call("DELETE", base, Object{"confirmName": before["name"], "confirmationToken": before["confirmationToken"]}).expect(t, 409)
+		preview := admin.call("GET", base+"/deletion-preview", nil).expect(t, 200).O()
+		if preview.Int("ganttPlanCount") != 1 || preview.Int("ganttTaskCount") != 2 {
+			t.Fatal("project deletion omitted persisted gantt tasks")
+		}
+		path := base + "/subsystems/" + sub.String("id")
+		preview = admin.call("GET", path+"/deletion-preview", nil).expect(t, 200).O()
+		if preview.Int("ganttTaskCount") != 1 {
+			t.Fatal("subsystem deletion included another task scope")
+		}
+		admin.call("DELETE", path, Object{"confirmName": sub["name"], "confirmationToken": preview["confirmationToken"]}).expect(t, 204)
+		remaining := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if remaining.Int("revision") != 2 || len(objects(remaining["tasks"])) != 1 || objects(remaining["tasks"])[0].String("id") != outside.String("id") || len(objects(remaining["dependencies"])) != 0 {
+			t.Fatal("subsystem deletion failed to update revision or preserve outside tasks")
+		}
+		admin.call("PUT", base+"/gantt", body).expect(t, 409)
+	})
+}

@@ -14,6 +14,7 @@ type deletionScope struct {
 	Kind                                               string
 	Root                                               Object
 	Projects, Subsystems, Work, Documents, Attachments Rows
+	GanttPlans, GanttTasks                             Rows
 }
 
 func rowIDs(rows Rows) []string {
@@ -75,6 +76,12 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 	}
 	scope.Work = r.query("SELECT id,revision,updated_at FROM ts_work_item WHERE "+q+" ORDER BY id", args...)
 	scope.Documents = r.query("SELECT id,revision,current_version_id,updated_at FROM ts_document WHERE "+q+" ORDER BY id", args...)
+	scope.GanttTasks = r.query("SELECT id,project_id,subsystem_id FROM ts_gantt_task WHERE "+q+" ORDER BY project_id,id", args...)
+	planWhere, planArgs := idSet("project_id", rowIDs(scope.Projects))
+	if subsystem != "" {
+		planWhere, planArgs = "project_id=?", []any{project}
+	}
+	scope.GanttPlans = r.query("SELECT project_id,revision,updated_at FROM ts_gantt_plan WHERE "+planWhere+" ORDER BY project_id", planArgs...)
 	workWhere, workArgs := idSet("item_id", rowIDs(scope.Work))
 	docWhere, docArgs := idSet("document_id", rowIDs(scope.Documents))
 	scope.Attachments = append(scope.Attachments, r.query("SELECT id,storage_key,sha256,byte_size FROM ts_work_attachment WHERE "+workWhere+" ORDER BY id", workArgs...)...)
@@ -83,7 +90,7 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 }
 
 func (r *Request) deletionToken(scope deletionScope) string {
-	data, err := json.Marshal(Object{"kind": scope.Kind, "root": scope.Root, "projects": scope.Projects, "subsystems": scope.Subsystems, "work": scope.Work, "documents": scope.Documents, "attachments": scope.Attachments, "actor": r.actor()})
+	data, err := json.Marshal(Object{"kind": scope.Kind, "root": scope.Root, "projects": scope.Projects, "subsystems": scope.Subsystems, "work": scope.Work, "documents": scope.Documents, "attachments": scope.Attachments, "ganttPlans": scope.GanttPlans, "ganttTasks": scope.GanttTasks, "actor": r.actor()})
 	must(err)
 	hash := hmac.New(sha256.New, []byte(r.Session.CSRF))
 	_, _ = hash.Write(data)
@@ -95,7 +102,11 @@ func (r *Request) deletionPreview(scope deletionScope) Object {
 	if children < 0 {
 		children = 0
 	}
-	return Object{"id": scope.Root["id"], "name": scope.Root["name"], "kind": scope.Kind, "childProjectCount": children, "subsystemCount": len(scope.Subsystems), "workItemCount": len(scope.Work), "documentCount": len(scope.Documents), "attachmentCount": len(scope.Attachments), "confirmationToken": r.deletionToken(scope)}
+	plans := len(scope.GanttPlans)
+	if scope.Kind != "PROJECT" {
+		plans = 0
+	}
+	return Object{"id": scope.Root["id"], "name": scope.Root["name"], "kind": scope.Kind, "childProjectCount": children, "subsystemCount": len(scope.Subsystems), "workItemCount": len(scope.Work), "documentCount": len(scope.Documents), "attachmentCount": len(scope.Attachments), "ganttPlanCount": plans, "ganttTaskCount": len(scope.GanttTasks), "confirmationToken": r.deletionToken(scope)}
 }
 
 func (r *Request) deleteRows(table, column string, ids []string) {
@@ -139,6 +150,13 @@ func (r *Request) deleteEntity(scope deletionScope) {
 		conflict("DELETE_SCOPE_CHANGED", "对象或关联内容已变化，请重新查看删除范围并确认")
 	}
 	workIDs, docIDs, projectIDs := rowIDs(scope.Work), rowIDs(scope.Documents), rowIDs(scope.Projects)
+	if scope.Kind == "SUBSYSTEM" {
+		where, args := idSet("source_work_id", workIDs)
+		args = append([]any{scope.Root["project_id"], scope.Root["id"]}, args...)
+		// A scope deletion changes an independent plan too. Invalidate stale
+		// editors and old retry keys before the owning FK cascades run.
+		r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=NULL,request_hash=NULL,request_actor_id=NULL WHERE project_id IN (SELECT project_id FROM ts_gantt_task WHERE project_id=? AND (subsystem_id=? OR "+where+"))", append([]any{r.actor(), now()}, args...)...)
+	}
 	if len(workIDs) > 0 {
 		for _, column := range []string{"parent_id", "duplicate_of"} {
 			q, args := idSet(column, workIDs)

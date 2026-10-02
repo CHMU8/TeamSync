@@ -379,7 +379,8 @@ watch(() => route.params.id, load, { immediate: true })
             <RouterLink :to="`/projects/${projectId()}/work-items`"
               ><ElButton>需求、任务与 BUG</ElButton></RouterLink
             >
-            <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
+            <RouterLink :to="`/projects/${projectId()}/gantt`"><ElButton>项目甘特</ElButton></RouterLink>
+            <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员工时</ElButton></RouterLink>
             <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
           </div>
           <div v-if="canManage || isManager || detail.project.canDelete" class="project-action-admin">

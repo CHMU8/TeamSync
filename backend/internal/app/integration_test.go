@@ -383,7 +383,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		if err := Migrate(c); err != nil {
 			t.Fatal(err)
 		}
-		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 10 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 9 {
+		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 11 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 10 {
 			t.Fatal("schema history changed")
 		}
 		if err := Bootstrap(c, "shouldnotappear", "unused-password", "不应创建"); err != nil {
@@ -766,6 +766,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	outsideAdmin := newAPIClient(t, server.URL)
 	outsideAdmin.login("otheradmin", password)
 	testEntityWorkflow(t, c, store, admin, outsideAdmin, clients, users, adminID)
+	testProjectGantt(t, c, store, admin, clients, users, adminID)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {
 		t.Fatal(err)

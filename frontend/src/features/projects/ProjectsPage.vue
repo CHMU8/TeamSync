@@ -106,7 +106,7 @@ onMounted(load)
           <div class="project-quick-links">
             <RouterLink :to="`/projects/${project.id}/work-items`">工作项 →</RouterLink>
             <RouterLink :to="`/projects/${project.id}/documents`">资料</RouterLink>
-            <RouterLink :to="`/projects/${project.id}/schedule`">排期</RouterLink>
+            <RouterLink :to="`/projects/${project.id}/gantt`">甘特计划</RouterLink>
             <EntityDeleteButton
               v-if="project.canDelete"
               :project-id="project.id"

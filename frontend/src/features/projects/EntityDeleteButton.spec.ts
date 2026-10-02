@@ -16,6 +16,8 @@ const preview: DeletionPreview = {
   workItemCount: 8,
   documentCount: 4,
   attachmentCount: 5,
+  ganttPlanCount: 1,
+  ganttTaskCount: 6,
   confirmationToken: 'scope-token',
 }
 const wrappers: ReturnType<typeof mount>[] = []

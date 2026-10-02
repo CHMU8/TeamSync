@@ -58,7 +58,7 @@ def restricted_deletion_check(client, config, prefix):
                                           method=method)
         if status != expected:
             raise AssertionError(f'受限账号删除演练失败: {method} {path} => {status}: {response.decode()}')
-        return json.loads(response)['data'] if response else None
+        return json.loads(response).get('data') if response else None
 
     def upload(path):
         csrf = client.json('/api/v1/auth/csrf')
@@ -121,10 +121,29 @@ def restricted_deletion_check(client, config, prefix):
                                                'workDate': '2026-11-02', 'hours': 1})
     write('POST', base + '/schedule/publish', {'revision': 2})
 
+    plan_tasks = [
+        {'id': str(uuid.uuid4()), 'title': label + '独立计划', 'sourceWorkId': sample['item'],
+         'startDate': '2026-11-02', 'endDate': '2026-11-04', 'progress': 25, 'sortOrder': index}
+        for index, (sample, label) in enumerate(((inside, '范围内'), (outside, '范围外')))
+    ]
+    graph_body = {'revision': 0, 'requestKey': str(uuid.uuid4()), 'tasks': plan_tasks,
+                  'dependencies': [{'predecessorId': plan_tasks[0]['id'],
+                                    'successorId': plan_tasks[1]['id'], 'lagDays': 1}]}
+    saved_plan = write('PUT', base + '/gantt', graph_body)
+    if saved_plan['revision'] != 1 or len(saved_plan['tasks']) != 2 or saved_plan['tasks'][0]['subsystemId'] != subsystem['id']:
+        raise AssertionError('受限运行账号甘特写入失败或关联范围未继承')
+    if write('PUT', base + '/gantt', graph_body)['revision'] != 1:
+        raise AssertionError('受限运行账号甘特保存重试不是幂等操作')
+
     delete(base + '/subsystems/' + subsystem['id'], subsystem['name'],
-           {'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2})
+           {'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2, 'ganttTaskCount': 1})
     client.json(base + '/work-items/' + outside['item'])
     client.json(base + '/documents/' + outside['document'] + '/versions/' + outside['version'])
+    remaining_plan = client.json(base + '/gantt')
+    if (remaining_plan['revision'] != 2 or len(remaining_plan['tasks']) != 1
+            or remaining_plan['tasks'][0]['id'] != plan_tasks[1]['id'] or remaining_plan['dependencies']):
+        raise AssertionError('子系统删除改变了范围外甘特任务或未更新计划修订号')
+    write('PUT', base + '/gantt', graph_body, 409)
     with ops.Database(config) as database:
         if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_schedule_allocation WHERE item_id='{inside['item']}'").strip()) != 0:
             raise AssertionError('子系统删除后仍保留已删除任务的排期快照')
@@ -134,13 +153,15 @@ def restricted_deletion_check(client, config, prefix):
     if any((files / key).exists() for key in inside['files']) or not all((files / key).is_file() for key in outside['files']):
         raise AssertionError('子系统附件清理超出范围或未完成')
 
-    delete(base, project['name'], {'childProjectCount': 2, 'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2})
+    delete(base, project['name'], {'childProjectCount': 2, 'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2,
+                                  'ganttPlanCount': 1, 'ganttTaskCount': 1})
     if any(client.request('/api/v1/projects/' + row['id'])[0] != 404 for row in (child, grand)):
         raise AssertionError('受限账号删除没有清理全部下级项目')
     if any((files / key).exists() for key in outside['files']):
         raise AssertionError('项目删除没有清理附件文件')
     with ops.Database(config) as database:
-        for table in ('ts_audit_event', 'ts_schedule_version', 'ts_schedule_allocation', 'ts_project_member'):
+        for table in ('ts_audit_event', 'ts_schedule_version', 'ts_schedule_allocation', 'ts_project_member',
+                      'ts_gantt_plan', 'ts_gantt_task', 'ts_gantt_dependency'):
             if int(database.query(f"SELECT COUNT(*) FROM {prefix}{table} WHERE project_id='{project['id']}'").strip()) != 0:
                 raise AssertionError('项目删除仍保留关联行: ' + table)
         for sample in (inside, outside):
@@ -153,7 +174,8 @@ def restricted_deletion_check(client, config, prefix):
                                   f"AND action='PROJECT_DELETED_{deleted['id']}'").strip()) != 1:
                 raise AssertionError('删除审计没有保留原始操作者')
     return {'runtimeDeleteEmptyProjectHttp': True, 'runtimeDeleteNestedProjectHttp': True,
-            'runtimeDeleteSubsystemHttp': True, 'runtimeDeletionAuditPreserved': True}
+            'runtimeDeleteSubsystemHttp': True, 'runtimeDeletionAuditPreserved': True,
+            'runtimeGanttSaveAndRetryHttp': True, 'runtimeGanttDeletionScopePreserved': True}
 
 
 def recovery_check(root, work, vendor, connection, binaries, backend_binary, base_env, performance=False):

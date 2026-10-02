@@ -78,6 +78,12 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '工作项详情' },
           },
           {
+            path: 'projects/:id/gantt',
+            name: 'project-gantt',
+            component: () => import('../features/planning/ProjectGanttPage.vue'),
+            meta: { title: '项目甘特计划' },
+          },
+          {
             path: 'projects/:id/schedule',
             name: 'project-schedule',
             component: () => import('../features/planning/SchedulePage.vue'),

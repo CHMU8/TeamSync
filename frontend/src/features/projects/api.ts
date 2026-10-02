@@ -157,6 +157,8 @@ export interface DeletionPreview {
   workItemCount: number
   documentCount: number
   attachmentCount: number
+  ganttPlanCount: number
+  ganttTaskCount: number
   confirmationToken: string
 }
 const deletionPath = (projectId: string, subsystemId?: string) =>

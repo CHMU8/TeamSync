@@ -395,6 +395,7 @@ func New(c config.Config, s *Store) *App {
 	a.documentRoutes()
 	a.workRoutes()
 	a.planningRoutes()
+	a.ganttRoutes()
 	a.inboxRoutes()
 	return a
 }
