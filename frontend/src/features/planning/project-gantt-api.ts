@@ -1,5 +1,6 @@
 import { get, put } from '../../shared/http'
 
+export type PlanStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'PAUSED' | 'DONE'
 export interface PlanTask {
   id: string
   parentId: string | null
@@ -11,6 +12,10 @@ export interface PlanTask {
   startDate: string | null
   endDate: string | null
   progress: number
+  priority: number | null
+  actualStartDate: string | null
+  actualEndDate: string | null
+  status: PlanStatus
   milestone: boolean
   sortOrder: number
   sourceWorkKey?: string | null
@@ -53,6 +58,10 @@ export function graphPayload(graph: PlanGraph): PlanGraph {
       startDate: task.startDate,
       endDate: task.endDate,
       progress: task.progress,
+      priority: task.priority,
+      actualStartDate: task.actualStartDate,
+      actualEndDate: task.actualEndDate,
+      status: task.status,
       milestone: task.milestone,
       sortOrder: task.sortOrder,
     })),

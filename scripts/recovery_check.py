@@ -123,7 +123,8 @@ def restricted_deletion_check(client, config, prefix):
 
     plan_tasks = [
         {'id': str(uuid.uuid4()), 'title': label + '独立计划', 'sourceWorkId': sample['item'],
-         'startDate': '2026-11-02', 'endDate': '2026-11-04', 'progress': 25, 'sortOrder': index}
+         'startDate': '2026-11-02', 'endDate': '2026-11-04', 'progress': 25, 'priority': None,
+         'actualStartDate': None, 'actualEndDate': None, 'status': 'IN_PROGRESS', 'sortOrder': index}
         for index, (sample, label) in enumerate(((inside, '范围内'), (outside, '范围外')))
     ]
     graph_body = {'revision': 0, 'requestKey': str(uuid.uuid4()), 'tasks': plan_tasks,

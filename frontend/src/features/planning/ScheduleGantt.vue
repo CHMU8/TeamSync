@@ -36,13 +36,13 @@ function weekend(value: string) {
 </script>
 
 <template>
-  <section class="gantt-panel detail-panel section-panel" aria-label="工时甘特图">
+  <section class="gantt-panel detail-panel section-panel" aria-label="四周工时分配图">
     <div class="section-title gantt-intro">
       <div>
         <span class="eyebrow">TIMELINE</span>
-        <h2>四周工时甘特图</h2>
+        <h2>四周工时分配图</h2>
         <p class="muted">
-          每条色块表示当日计划投入，空白表示未排期。{{
+          每条色块表示该成员在某日安排的小时数，空白表示未分配工时。{{
             canEdit ? '点击色块可带入草案编辑。' : '点击工作项可查看详情。'
           }}
         </p>
@@ -57,7 +57,7 @@ function weekend(value: string) {
       </div>
     </div>
     <ElEmpty v-if="!rows.length" description="未来四周还没有可查看的计划投入" :image-size="90" />
-    <div v-else class="gantt-scroll" role="region" aria-label="四周工时甘特图，可横向滚动" tabindex="0">
+    <div v-else class="gantt-scroll" role="region" aria-label="四周工时分配图，可横向滚动" tabindex="0">
       <div class="gantt-canvas">
         <div class="gantt-week-header">
           <div class="gantt-label-cell gantt-sticky">工作项与负责人</div>

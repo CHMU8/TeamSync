@@ -87,7 +87,7 @@ export function createAppRouter(pinia: Pinia) {
             path: 'projects/:id/schedule',
             name: 'project-schedule',
             component: () => import('../features/planning/SchedulePage.vue'),
-            meta: { title: '人员排期' },
+            meta: { title: '人员工时与容量' },
           },
           {
             path: 'projects/:id/board',

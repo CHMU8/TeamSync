@@ -1,4 +1,4 @@
-import type { PlanDependency, PlanGraph, PlanTask } from './project-gantt-api'
+import type { PlanDependency, PlanGraph, PlanStatus, PlanTask } from './project-gantt-api'
 
 const dayMs = 86400000
 export const dayNumber = (value: string) => Date.parse(`${value}T00:00:00Z`) / dayMs
@@ -31,6 +31,9 @@ export interface PlanRow {
   endDate: string | null
   progress: number
   duration: number
+  actualStartDate: string | null
+  actualEndDate: string | null
+  status: PlanStatus
 }
 function tree(tasks: PlanTask[]) {
   const children = new Map<string | null, PlanTask[]>()
@@ -57,7 +60,15 @@ export function descendants(tasks: PlanTask[], id: string): Set<string> {
 }
 export function planRows(tasks: PlanTask[], collapsed = new Set<string>()): PlanRow[] {
   const children = tree(tasks)
-  type Span = { startDate: string | null; endDate: string | null; weight: number; completed: number }
+  type Span = {
+    startDate: string | null
+    endDate: string | null
+    actualStartDate: string | null
+    actualEndDate: string | null
+    states: PlanStatus[]
+    weight: number
+    completed: number
+  }
   const spans = new Map<string, Span>()
   function span(task: PlanTask): Span {
     const cached = spans.get(task.id)
@@ -71,10 +82,30 @@ export function planRows(tasks: PlanTask[], collapsed = new Set<string>()): Plan
       ? {
           startDate: starts.sort()[0] || null,
           endDate: ends.sort().at(-1) || null,
+          actualStartDate:
+            values
+              .map((item) => item.actualStartDate)
+              .filter((date): date is string => !!date)
+              .sort()[0] || null,
+          actualEndDate: values.every((item) => item.actualEndDate)
+            ? values
+                .map((item) => item.actualEndDate!)
+                .sort()
+                .at(-1) || null
+            : null,
+          states: values.flatMap((item) => item.states),
           weight: values.reduce((sum, item) => sum + item.weight, 0),
           completed: values.reduce((sum, item) => sum + item.completed, 0),
         }
-      : { startDate: task.startDate, endDate: task.endDate, weight, completed: task.progress * weight }
+      : {
+          startDate: task.startDate,
+          endDate: task.endDate,
+          actualStartDate: task.actualStartDate,
+          actualEndDate: task.actualEndDate,
+          states: [task.status],
+          weight,
+          completed: task.progress * weight,
+        }
     spans.set(task.id, value)
     return value
   }
@@ -93,6 +124,17 @@ export function planRows(tasks: PlanTask[], collapsed = new Set<string>()): Plan
       endDate: value.endDate,
       progress: Math.round(value.completed / value.weight),
       duration: taskDuration({ ...value, milestone: summary ? false : task.milestone }),
+      actualStartDate: value.actualStartDate,
+      actualEndDate: value.actualEndDate,
+      status: summary
+        ? value.states.every((status) => status === 'DONE')
+          ? 'DONE'
+          : value.states.every((status) => status === 'NOT_STARTED')
+            ? 'NOT_STARTED'
+            : value.states.every((status) => status === 'PAUSED')
+              ? 'PAUSED'
+              : 'IN_PROGRESS'
+        : task.status,
     })
     if (!collapsed.has(task.id)) for (const child of children.get(task.id) || []) visit(child, depth + 1)
   }
@@ -108,11 +150,128 @@ export function normalizeGraph(graph: PlanGraph): PlanGraph {
       const item = indexes.get(task.id)
       if (!item) return task
       return item.row.summary
-        ? { ...task, sortOrder: item.index, startDate: null, endDate: null, progress: 0 }
+        ? {
+            ...task,
+            sortOrder: item.index,
+            startDate: null,
+            endDate: null,
+            progress: 0,
+            actualStartDate: null,
+            actualEndDate: null,
+            status: 'NOT_STARTED' as PlanStatus,
+          }
         : { ...task, sortOrder: item.index }
     })
     .sort((a, b) => a.sortOrder - b.sortOrder)
   return next
+}
+
+export interface TimingWindow {
+  earliestStartDate: string | null
+  earliestFinishDate: string | null
+  latestStartDate: string | null
+  latestFinishDate: string | null
+}
+const emptyWindow = (): TimingWindow => ({
+  earliestStartDate: null,
+  earliestFinishDate: null,
+  latestStartDate: null,
+  latestFinishDate: null,
+})
+
+// Forward and backward passes use natural days, inclusive task duration and
+// finish-to-start dependencies. Only tasks returned by the current scope enter
+// this graph, so a hidden task cannot contribute to another member's dates.
+export function timingWindows(graph: PlanGraph, projectTargetDate: string | null): Map<string, TimingWindow> {
+  const rows = planRows(graph.tasks)
+  const leaves = new Map(rows.filter((row) => !row.summary).map((row) => [row.task.id, row]))
+  const incoming = new Map<string, PlanDependency[]>()
+  const outgoing = new Map<string, PlanDependency[]>()
+  for (const edge of graph.dependencies) {
+    if (!leaves.has(edge.predecessorId) || !leaves.has(edge.successorId)) continue
+    incoming.set(edge.successorId, [...(incoming.get(edge.successorId) || []), edge])
+    outgoing.set(edge.predecessorId, [...(outgoing.get(edge.predecessorId) || []), edge])
+  }
+  const remaining = new Map([...leaves.keys()].map((id) => [id, incoming.get(id)?.length || 0]))
+  const pending = [...leaves.keys()].filter((id) => !remaining.get(id))
+  const order: string[] = []
+  for (let index = 0; index < pending.length; index++) {
+    const id = pending[index]!
+    order.push(id)
+    for (const edge of outgoing.get(id) || []) {
+      const left = (remaining.get(edge.successorId) || 0) - 1
+      remaining.set(edge.successorId, left)
+      if (!left) pending.push(edge.successorId)
+    }
+  }
+  const earliest = new Map<string, { start: number; finish: number }>()
+  for (const id of order) {
+    const row = leaves.get(id)!
+    const before = incoming.get(id) || []
+    if (!row.startDate || !row.endDate || before.some((edge) => !earliest.has(edge.predecessorId))) continue
+    const start = Math.max(
+      dayNumber(row.startDate),
+      ...before.map((edge) => earliest.get(edge.predecessorId)!.finish + edge.lagDays + 1),
+    )
+    earliest.set(id, { start, finish: start + Math.max(1, row.duration) - 1 })
+  }
+  const finish = projectTargetDate
+    ? dayNumber(projectTargetDate)
+    : earliest.size
+      ? Math.max(...[...earliest.values()].map((dates) => dates.finish))
+      : null
+  const latest = new Map<string, { start: number; finish: number }>()
+  if (finish !== null)
+    for (const id of [...order].reverse()) {
+      if (!earliest.has(id)) continue
+      const after = outgoing.get(id) || []
+      if (after.some((edge) => !latest.has(edge.successorId))) continue
+      const end = after.length
+        ? Math.min(...after.map((edge) => latest.get(edge.successorId)!.start - edge.lagDays - 1))
+        : finish
+      latest.set(id, { start: end - Math.max(1, leaves.get(id)!.duration) + 1, finish: end })
+    }
+  const result = new Map<string, TimingWindow>()
+  for (const id of leaves.keys()) {
+    const early = earliest.get(id),
+      late = latest.get(id)
+    result.set(id, {
+      earliestStartDate: early ? dayString(early.start) : null,
+      earliestFinishDate: early ? dayString(early.finish) : null,
+      latestStartDate: late ? dayString(late.start) : null,
+      latestFinishDate: late ? dayString(late.finish) : null,
+    })
+  }
+  const children = tree(graph.tasks)
+  function summary(task: PlanTask): TimingWindow {
+    const cached = result.get(task.id)
+    if (cached) return cached
+    const values = (children.get(task.id) || []).map(summary)
+    if (!values.length) {
+      const empty = emptyWindow()
+      result.set(task.id, empty)
+      return empty
+    }
+    const bounds = (field: keyof TimingWindow, last: boolean) =>
+      values.every((item) => item[field])
+        ? last
+          ? values
+              .map((item) => item[field]!)
+              .sort()
+              .at(-1)!
+          : values.map((item) => item[field]!).sort()[0]!
+        : null
+    const value: TimingWindow = {
+      earliestStartDate: bounds('earliestStartDate', false),
+      earliestFinishDate: bounds('earliestFinishDate', true),
+      latestStartDate: bounds('latestStartDate', false),
+      latestFinishDate: bounds('latestFinishDate', true),
+    }
+    result.set(task.id, value)
+    return value
+  }
+  for (const task of graph.tasks) if (!result.has(task.id)) summary(task)
+  return result
 }
 export function validatePlan(graph: PlanGraph, checkTitles = true): string | null {
   if (graph.tasks.length > 1000 || graph.dependencies.length > 4000)
@@ -125,6 +284,33 @@ export function validatePlan(graph: PlanGraph, checkTitles = true): string | nul
       return '请填写任务名称；名称最多 200 字，备注最多 2000 字'
     if (!Number.isInteger(task.progress) || task.progress < 0 || task.progress > 100)
       return '计划进度须为 0 至 100 的整数'
+    if (
+      task.priority !== null &&
+      (!Number.isInteger(task.priority) || task.priority < 1 || task.priority > 3)
+    )
+      return '优先级须为高、中、低，或留空'
+    if (!['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'DONE'].includes(task.status)) return '请选择有效的计划状态'
+    for (const date of [task.actualStartDate, task.actualEndDate]) {
+      if (!date) continue
+      const number = dayNumber(date)
+      if (
+        !Number.isFinite(number) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        dayString(number) !== date ||
+        date < '2000-01-01' ||
+        date > '2099-12-31'
+      )
+        return '实际日期须为 2000 至 2099 年内的有效日期'
+    }
+    if (task.actualStartDate && task.actualEndDate && task.actualEndDate < task.actualStartDate)
+      return '实际结束时间不能早于实际开始时间'
+    if (
+      task.milestone &&
+      task.actualStartDate &&
+      task.actualEndDate &&
+      task.actualStartDate !== task.actualEndDate
+    )
+      return '里程碑的实际开始和结束须在同一天'
     if (Boolean(task.startDate) !== Boolean(task.endDate)) return '请同时填写开始日期和完成日期，或同时留空'
     if (task.startDate && task.endDate) {
       for (const value of [task.startDate, task.endDate]) {
@@ -203,6 +389,10 @@ export function newPlanTask(
     startDate: date,
     endDate: shiftDate(date, 2),
     progress: 0,
+    priority: null,
+    actualStartDate: null,
+    actualEndDate: null,
+    status: 'NOT_STARTED',
     milestone: false,
     sortOrder: 100000,
   }

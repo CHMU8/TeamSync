@@ -93,6 +93,58 @@
 .gantt-search {
   width: 160px;
 }
+.gantt-columns-trigger {
+  white-space: nowrap;
+}
+.gantt-column-picker {
+  max-height: min(60vh, 470px);
+  overflow: auto;
+  font-size: 12px;
+}
+.gantt-column-picker > p {
+  margin: 0 0 9px;
+  color: #7e8fa3;
+  font-size: 11px;
+}
+.gantt-column-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 5px;
+  border-bottom: 1px solid #f0f3f7;
+}
+.gantt-column-option:hover {
+  background: #f5f9fe;
+}
+.gantt-column-grip {
+  color: #acb9c8;
+  cursor: grab;
+  user-select: none;
+  letter-spacing: -2px;
+}
+.gantt-column-option label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gantt-column-option input {
+  accent-color: #398fd4;
+}
+.gantt-column-option button {
+  border: 0;
+  background: transparent;
+  color: #8294a7;
+  cursor: pointer;
+  padding: 3px;
+}
+.gantt-column-option button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
 .gantt-search .el-input__wrapper {
   border-radius: 6px;
   min-height: 30px;
@@ -182,33 +234,43 @@
   position: sticky;
   left: 0;
   flex-shrink: 0;
-  width: var(--table-width);
+  width: var(--task-width);
   z-index: 4;
   border-right: 2px solid #ccd8e5;
 }
-.gantt-table-head,
-.gantt-table-row {
+.gantt-task-head,
+.gantt-task-cell {
   display: grid;
-  grid-template-columns: 28px minmax(130px, 1fr) 98px 98px 56px 62px;
+  grid-template-columns: 28px minmax(0, 1fr);
 }
-.gantt-table-head {
+.gantt-data-head,
+.gantt-data-cells {
+  display: grid;
+  grid-template-columns: var(--data-columns);
+  flex-shrink: 0;
+}
+.gantt-task-head,
+.gantt-data-head {
   align-items: stretch;
-  z-index: 10;
   background: #f2f5f9;
   font-size: 12px;
   font-weight: 600;
 }
-.gantt-table-head > span {
+.gantt-task-head {
+  z-index: 10;
+}
+.gantt-task-head > span,
+.gantt-data-head > span {
   display: flex;
   align-items: center;
   justify-content: center;
   border-right: 1px solid #dde5ee;
 }
-.gantt-table-head > span:nth-child(2) {
+.gantt-task-head > span:nth-child(2) {
   justify-content: flex-start;
   padding-left: 22px;
 }
-.gantt-table-head > span:first-child {
+.gantt-task-head > span:first-child {
   font-size: 10px;
   color: #9aa7b6;
 }
@@ -262,22 +324,28 @@
   height: 40px;
   border-bottom: 1px solid #e8edf3;
 }
-.gantt-table-row {
+.gantt-task-cell,
+.gantt-data-cells {
   align-items: stretch;
   background: #fff;
   font-size: 12px;
 }
-.gantt-grid-row:nth-of-type(even) .gantt-table-row {
+.gantt-grid-row:nth-of-type(even) .gantt-task-cell,
+.gantt-grid-row:nth-of-type(even) .gantt-data-cells {
   background: #fcfdff;
 }
-.gantt-grid-row:hover .gantt-table-row,
-.gantt-grid-row.selected .gantt-table-row {
+.gantt-grid-row:hover .gantt-task-cell,
+.gantt-grid-row:hover .gantt-data-cells,
+.gantt-grid-row.selected .gantt-task-cell,
+.gantt-grid-row.selected .gantt-data-cells {
   background: #edf5ff;
 }
-.gantt-grid-row.summary .gantt-table-row {
+.gantt-grid-row.summary .gantt-task-cell,
+.gantt-grid-row.summary .gantt-data-cells {
   font-weight: 600;
 }
-.gantt-table-row > * {
+.gantt-task-cell > *,
+.gantt-data-cells > * {
   min-width: 0;
   border-right: 1px solid #e8edf3;
 }
@@ -341,6 +409,44 @@
   padding: 0 5px 0 2px;
   font-size: 10px;
   color: #76a4ca;
+}
+.gantt-cell-detail,
+.gantt-cell-derived,
+.gantt-cell-select {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: #667b94;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gantt-cell-detail {
+  cursor: pointer;
+}
+.gantt-cell-detail:hover {
+  color: #307fc0;
+  background: #eaf5ff;
+}
+.gantt-cell-select {
+  cursor: pointer;
+  outline-color: #82b9e7;
+}
+.gantt-cell-select:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.gantt-cell-derived {
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
 }
 .gantt-cell-date {
   width: 100%;
@@ -688,6 +794,12 @@
   border-radius: 6px;
   margin: 0 0 13px;
 }
+.gantt-calculation-note {
+  margin: -3px 0 14px;
+  color: #8294ab;
+  font-size: 10px;
+  line-height: 1.6;
+}
 .gantt-source-link {
   display: block;
   color: #448bbf;
@@ -823,7 +935,7 @@
 .gantt-focus .gantt-viewport {
   height: auto;
 }
-@media (min-width: 1650px) {
+@media (min-width: 1050px) {
   .gantt-properties {
     position: static;
     width: 280px;
@@ -873,6 +985,10 @@
 @media (max-width: 700px) {
   .gantt-sticky-left {
     position: static;
+  }
+  .gantt-view-controls {
+    width: 100%;
+    flex-wrap: wrap;
   }
   .gantt-page-heading {
     align-items: flex-start;

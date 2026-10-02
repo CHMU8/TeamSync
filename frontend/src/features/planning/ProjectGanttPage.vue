@@ -11,16 +11,26 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
+  ElPopover,
   ElSelect,
   ElSkeleton,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import { useAuthStore } from '../auth/store'
 import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
-import type { PlanGraph, PlanTask, ProjectGanttPlan } from './project-gantt-api'
+import type { PlanGraph, PlanStatus, PlanTask, ProjectGanttPlan } from './project-gantt-api'
+import {
+  ganttColumns,
+  ganttColumnStorageKey,
+  moveGanttColumn,
+  normalizeGanttColumns,
+  toggleGanttColumn,
+} from './project-gantt-columns'
+import type { GanttColumnKey, GanttColumnPreferences } from './project-gantt-columns'
 import {
   copyGraph,
   dayNumber,
@@ -39,6 +49,7 @@ import {
   setTaskDate,
   shiftDate,
   shiftTask,
+  timingWindows,
   validatePlan,
 } from './project-gantt'
 import type { PlanRow } from './project-gantt'
@@ -47,6 +58,7 @@ import type { PlanSaveState } from './project-gantt-save'
 import './project-gantt.css'
 
 const route = useRoute()
+const auth = useAuthStore()
 const pid = () => String(route.params.id)
 const project = ref<ProjectDetail | null>(null)
 const plan = ref<ProjectGanttPlan | null>(null)
@@ -71,16 +83,39 @@ const zoomOptions = [
   { value: 'month', label: '月' },
 ] as const
 const viewportWidth = ref(1000)
+const columnPreferences = ref<GanttColumnPreferences>(normalizeGanttColumns(null))
+const columnByKey = Object.fromEntries(ganttColumns.map((column) => [column.key, column])) as Record<
+  GanttColumnKey,
+  (typeof ganttColumns)[number]
+>
+const columnPicker = computed(() => columnPreferences.value.order.map((key) => columnByKey[key]))
+const visibleDataColumns = computed(() =>
+  columnPreferences.value.order
+    .filter((key) => key !== 'task' && columnPreferences.value.visible.includes(key))
+    .map((key) => columnByKey[key]),
+)
+const taskWidth = 28 + columnByKey.task.width
+const dataWidth = computed(() => visibleDataColumns.value.reduce((sum, column) => sum + column.width, 0))
+const tableWidth = computed(() => taskWidth + dataWidth.value)
+const dataGridColumns = computed(() =>
+  visibleDataColumns.value.map((column) => `${column.width}px`).join(' '),
+)
+const draggingColumn = ref<GanttColumnKey | null>(null)
 const importDialog = ref(false),
   importIds = ref<string[]>([])
 const undoHistory = ref<PlanGraph[]>([]),
   redoHistory = ref<PlanGraph[]>([])
 const today = localToday(),
-  rowHeight = 40,
-  tableWidth = 528
+  rowHeight = 40
 const canEdit = computed(() => Boolean(plan.value?.canEdit && !saveState.value.blocked))
+const statusLabels: Record<PlanStatus, string> = {
+  NOT_STARTED: '未开始',
+  IN_PROGRESS: '进行中',
+  PAUSED: '已暂停',
+  DONE: '已完成',
+}
 const ownerName = (id: string | null) =>
-  members.value.find((member) => member.id === id)?.displayName || '未分配'
+  id ? members.value.find((member) => member.id === id)?.displayName || '原负责人' : '未分配'
 const inputValue = (event: Event) => (event.target as HTMLInputElement).value
 const inputNumber = (event: Event) => Number(inputValue(event))
 let queue: PlanSaveQueue | null = null,
@@ -134,6 +169,78 @@ const shownRows = computed(() => {
     }
   return allRows.value.filter((row) => visible.has(row.task.id))
 })
+const timing = computed(() => timingWindows(renderedGraph.value, project.value?.project.targetDate || null))
+const nameById = computed(() => new Map(graph.value.tasks.map((task) => [task.id, task.title])))
+const predecessors = (id: string) =>
+  graph.value.dependencies
+    .filter((edge) => edge.successorId === id)
+    .map((edge) => nameById.value.get(edge.predecessorId) || '')
+    .filter(Boolean)
+const successors = (id: string) =>
+  graph.value.dependencies
+    .filter((edge) => edge.predecessorId === id)
+    .map((edge) => nameById.value.get(edge.successorId) || '')
+    .filter(Boolean)
+const names = (values: string[]) => (values.length ? values.join('、') : '—')
+function timingValue(id: string, key: GanttColumnKey): string | null {
+  const value = timing.value.get(id)
+  switch (key) {
+    case 'earliestStartDate':
+      return value?.earliestStartDate || null
+    case 'earliestFinishDate':
+      return value?.earliestFinishDate || null
+    case 'latestStartDate':
+      return value?.latestStartDate || null
+    case 'latestFinishDate':
+      return value?.latestFinishDate || null
+    default:
+      return null
+  }
+}
+function readColumns(projectId: string) {
+  const userId = auth.user?.id
+  if (!userId) {
+    columnPreferences.value = normalizeGanttColumns(null)
+    return
+  }
+  try {
+    columnPreferences.value = normalizeGanttColumns(
+      JSON.parse(localStorage.getItem(ganttColumnStorageKey(projectId, userId)) || 'null'),
+    )
+  } catch {
+    columnPreferences.value = normalizeGanttColumns(null)
+  }
+}
+async function applyColumns(value: GanttColumnPreferences) {
+  const priorWidth = tableWidth.value,
+    priorScroll = viewport.value?.scrollLeft || 0
+  const origin = priorWidth - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
+  columnPreferences.value = value
+  if (auth.user?.id)
+    try {
+      localStorage.setItem(ganttColumnStorageKey(pid(), auth.user.id), JSON.stringify(value))
+    } catch {
+      /* The selection still works for this page if browser storage is unavailable. */
+    }
+  await nextTick()
+  if (viewport.value && priorScroll >= origin - 20)
+    viewport.value.scrollLeft = Math.max(0, priorScroll + tableWidth.value - priorWidth)
+}
+function moveColumnTo(target: GanttColumnKey) {
+  if (draggingColumn.value)
+    void applyColumns(moveGanttColumn(columnPreferences.value, draggingColumn.value, target))
+  draggingColumn.value = null
+}
+function moveColumnBy(key: GanttColumnKey, direction: -1 | 1) {
+  const index = columnPreferences.value.order.indexOf(key),
+    target = columnPreferences.value.order[index + direction]
+  if (!target || target === 'task' || index < 1) return
+  void applyColumns(
+    direction < 0
+      ? moveGanttColumn(columnPreferences.value, key, target)
+      : moveGanttColumn(columnPreferences.value, target, key),
+  )
+}
 const axis = computed(() => {
   const scheduled = graph.value.tasks.filter((task) => task.startDate && task.endDate)
   const starts = scheduled.map((task) => dayNumber(task.startDate!))
@@ -142,7 +249,10 @@ const axis = computed(() => {
   const end = ends.length ? Math.max(...ends) + 7 : start + 41
   return {
     start,
-    days: Math.max(zoom.value === 'month' ? 90 : zoom.value === 'week' ? 56 : 42, end - start + 1),
+    days: Math.max(
+      zoom.value === 'month' ? 90 : zoom.value === 'week' ? 56 : zoom.value === 'fit' ? 21 : 42,
+      end - start + 1,
+    ),
   }
 })
 const dayWidth = computed(() =>
@@ -152,7 +262,14 @@ const dayWidth = computed(() =>
       ? 18
       : zoom.value === 'month'
         ? 7
-        : Math.max(4, Math.min(52, (viewportWidth.value - tableWidth - 18) / axis.value.days)),
+        : Math.max(
+            4,
+            Math.min(
+              52,
+              (viewportWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) - 18) /
+                axis.value.days,
+            ),
+          ),
 )
 const timelineWidth = computed(() => axis.value.days * dayWidth.value)
 const dates = computed(() =>
@@ -182,9 +299,15 @@ const selectedPredecessors = computed(() =>
     .filter((edge) => edge.successorId === selectedId.value)
     .map((edge) => edge.predecessorId),
 )
+const selectedSuccessors = computed(() =>
+  graph.value.dependencies
+    .filter((edge) => edge.predecessorId === selectedId.value)
+    .map((edge) => edge.successorId),
+)
 const predecessorOptions = computed(() =>
   allRows.value.filter((row) => !row.summary && row.task.id !== selectedId.value),
 )
+const successorOptions = predecessorOptions
 const parentOptions = computed(() =>
   allRows.value.filter((row) => !row.task.milestone && !selectedDescendants.value.has(row.task.id)),
 )
@@ -235,6 +358,7 @@ async function load() {
   busy.value = true
   loadError.value = ''
   editError.value = ''
+  readColumns(projectId)
   try {
     const [detail, data, people, scopes, items] = await Promise.all([
       getProject(projectId),
@@ -273,11 +397,7 @@ async function load() {
     busy.value = false
     await nextTick()
     attachSizeObserver()
-    const first = planRows(data.tasks)[0]
-    if (viewport.value && first?.startDate)
-      viewport.value.scrollLeft = window.matchMedia('(max-width: 700px)').matches
-        ? 0
-        : Math.max(0, (dayNumber(first.startDate) - axis.value.start) * dayWidth.value - 70)
+    if (viewport.value) viewport.value.scrollLeft = 0
   } catch (cause) {
     if (ticket === loadVersion) {
       loadError.value = errorMessage(cause)
@@ -345,6 +465,16 @@ function changeDate(id: string, field: 'startDate' | 'endDate', value: string) {
     if (task) setTaskDate(task, field, value || null)
   })
 }
+function changeActualDate(id: string, field: 'actualStartDate' | 'actualEndDate', value: string) {
+  commit((next) => {
+    const task = next.tasks.find((row) => row.id === id)
+    if (!task) return
+    task[field] = value || null
+    if (task.milestone && task.actualStartDate && task.actualEndDate) {
+      task.actualStartDate = task.actualEndDate = value || null
+    }
+  })
+}
 function changeDuration(id: string, days: number) {
   commit((next) => {
     const task = next.tasks.find((row) => row.id === id)
@@ -357,6 +487,23 @@ function changeDuration(id: string, days: number) {
 function select(id: string, open = false) {
   selectedId.value = id
   if (open) properties.value = true
+}
+async function openProperty(id: string, field: 'owner' | 'notes' | 'predecessors' | 'successors') {
+  select(id, true)
+  await nextTick()
+  const label = {
+    owner: '计划负责人',
+    notes: '计划任务备注',
+    predecessors: '前置任务',
+    successors: '后置任务',
+  }[field]
+  const body = document.querySelector<HTMLElement>('.gantt-properties-body')
+  const input = [...(body?.querySelectorAll<HTMLElement>('[aria-label]') || [])].find(
+    (item) => item.getAttribute('aria-label') === label,
+  )
+  if (body && input) {
+    body.scrollTop += input.getBoundingClientRect().top - body.getBoundingClientRect().top - 50
+  }
 }
 function toggle(id: string) {
   const next = new Set(collapsed.value)
@@ -388,10 +535,7 @@ async function addTask(child = false) {
   selectedId.value = id
   query.value = ''
   await nextTick()
-  if (viewport.value)
-    viewport.value.scrollLeft = window.matchMedia('(max-width: 700px)').matches
-      ? 0
-      : Math.max(0, (dayNumber(today) - axis.value.start) * dayWidth.value - 70)
+  if (viewport.value) viewport.value.scrollLeft = 0
   const input = viewport.value?.querySelector<HTMLInputElement>(`[data-task-id="${id}"] .plan-task-name`)
   input?.focus()
   input?.select()
@@ -477,10 +621,31 @@ function setPredecessors(ids: string[]) {
     )
   })
 }
+function setSuccessors(ids: string[]) {
+  commit((next) => {
+    const previous = next.dependencies.filter((edge) => edge.predecessorId === selectedId.value)
+    next.dependencies = next.dependencies.filter((edge) => edge.predecessorId !== selectedId.value)
+    next.dependencies.push(
+      ...ids.map((id) => ({
+        predecessorId: selectedId.value,
+        successorId: id,
+        lagDays: previous.find((edge) => edge.successorId === id)?.lagDays || 0,
+      })),
+    )
+  })
+}
 function setLag(id: string, value: number) {
   commit((next) => {
     const edge = next.dependencies.find(
       (row) => row.successorId === selectedId.value && row.predecessorId === id,
+    )
+    if (edge) edge.lagDays = value
+  })
+}
+function setSuccessorLag(id: string, value: number) {
+  commit((next) => {
+    const edge = next.dependencies.find(
+      (row) => row.predecessorId === selectedId.value && row.successorId === id,
     )
     if (edge) edge.lagDays = value
   })
@@ -500,6 +665,8 @@ function importWork() {
         ? work.ownerId
         : null
       task.progress = ['DONE', 'CLOSED'].includes(work.status) ? 100 : 0
+      task.status = task.progress === 100 ? 'DONE' : 'NOT_STARTED'
+      task.priority = [1, 2, 3].includes(work.priority) ? work.priority : null
       next.tasks.push(task)
     }
   })
@@ -570,28 +737,38 @@ async function showToday() {
   if (viewport.value)
     viewport.value.scrollLeft = Math.max(
       0,
-      (window.matchMedia('(max-width: 700px)').matches ? tableWidth : 0) +
+      tableWidth.value -
+        (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) +
         (dayNumber(today) - axis.value.start) * dayWidth.value -
         90,
+    )
+}
+async function showTimeline() {
+  await nextTick()
+  const first = allRows.value.find((row) => row.startDate)
+  const dateOffset = first?.startDate
+    ? (dayNumber(first.startDate) - axis.value.start) * dayWidth.value - 70
+    : 0
+  if (viewport.value)
+    viewport.value.scrollLeft = Math.max(
+      0,
+      tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) + dateOffset,
     )
 }
 async function changeZoom(value: typeof zoom.value) {
   const container = viewport.value,
     left = container?.scrollLeft || 0,
     width = dayWidth.value,
-    narrow = window.matchMedia('(max-width: 700px)').matches
+    origin = tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
   zoom.value = value
   await nextTick()
   if (container && container === viewport.value)
     container.scrollLeft =
       value === 'fit'
-        ? 0
-        : narrow && left < tableWidth
+        ? tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
+        : left < origin
           ? left
-          : Math.max(
-              0,
-              (narrow ? tableWidth : 0) + ((left - (narrow ? tableWidth : 0)) / width) * dayWidth.value,
-            )
+          : Math.max(0, origin + ((left - origin) / width) * dayWidth.value)
 }
 async function reload() {
   if (saveState.value.saving) return
@@ -675,10 +852,10 @@ onBeforeUnmount(() => {
       <div>
         <RouterLink :to="`/projects/${pid()}`" class="back-link">← 返回项目</RouterLink>
         <h1>{{ project?.project.name || '项目' }} <span>甘特计划</span></h1>
-        <p>在线安排任务层级、日期与计划进度，变更自动保存。</p>
+        <p>这里安排任务时间、依赖和进度；“人员工时”按成员和日期分配工作小时。</p>
       </div>
       <div class="gantt-heading-actions">
-        <RouterLink :to="`/projects/${pid()}/schedule`"><ElButton>人员工时</ElButton></RouterLink>
+        <RouterLink :to="`/projects/${pid()}/schedule`"><ElButton>人员工时与容量</ElButton></RouterLink>
         <ElButton @click="focusMode = !focusMode">{{ focusMode ? '退出专注' : '展开画布' }}</ElButton>
       </div>
     </div>
@@ -740,6 +917,56 @@ onBeforeUnmount(() => {
         </div>
         <div class="gantt-viewbar">
           <div class="gantt-view-controls">
+            <ElPopover placement="bottom-start" trigger="click" :width="270">
+              <template #reference
+                ><ElButton class="gantt-columns-trigger"
+                  >显示列（{{ columnPreferences.visible.length }}）</ElButton
+                ></template
+              >
+              <div class="gantt-column-picker" aria-label="甘特列选择">
+                <p>选择显示的列；拖动 ⋮⋮ 或用箭头调整顺序。</p>
+                <div
+                  v-for="(column, index) in columnPicker"
+                  :key="column.key"
+                  class="gantt-column-option"
+                  @dragover.prevent
+                  @drop.prevent="moveColumnTo(column.key)"
+                >
+                  <span
+                    class="gantt-column-grip"
+                    :draggable="column.key !== 'task'"
+                    :title="column.key === 'task' ? '任务列固定在首位' : '拖动调整顺序'"
+                    @dragstart="draggingColumn = column.key"
+                    @dragend="draggingColumn = null"
+                    >⋮⋮</span
+                  >
+                  <label>
+                    <input
+                      type="checkbox"
+                      :checked="columnPreferences.visible.includes(column.key)"
+                      :disabled="column.key === 'task'"
+                      @change="applyColumns(toggleGanttColumn(columnPreferences, column.key))"
+                    />{{ column.label }}
+                  </label>
+                  <button
+                    type="button"
+                    :disabled="index < 2"
+                    :aria-label="`上移${column.label}`"
+                    @click="moveColumnBy(column.key, -1)"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="index < 1 || index === columnPicker.length - 1"
+                    :aria-label="`下移${column.label}`"
+                    @click="moveColumnBy(column.key, 1)"
+                  >
+                    ↓
+                  </button>
+                </div>
+              </div>
+            </ElPopover>
             <ElInput
               v-model="query"
               placeholder="查找任务"
@@ -757,6 +984,7 @@ onBeforeUnmount(() => {
                 {{ item.label }}
               </button>
             </div>
+            <ElButton text @click="showTimeline">时间轴 →</ElButton>
             <ElButton text @click="showToday">今天</ElButton
             ><ElButton text @click="changeZoom('fit')">适合画布</ElButton>
           </div>
@@ -786,14 +1014,16 @@ onBeforeUnmount(() => {
             :style="{
               '--day-width': `${dayWidth}px`,
               '--table-width': `${tableWidth}px`,
+              '--task-width': `${taskWidth}px`,
+              '--data-columns': dataGridColumns || 'none',
               '--week-offset': `${((7 - ((weekDay(dates[0] || today) + 6) % 7)) % 7) * dayWidth}px`,
             }"
           >
             <div class="gantt-canvas" :style="{ width: `${tableWidth + timelineWidth}px` }">
               <div class="gantt-grid-head">
-                <div class="gantt-table-head gantt-sticky-left">
-                  <span>#</span><span>任务</span><span>开始日期</span><span>完成日期</span><span>工期</span
-                  ><span>进度</span>
+                <div class="gantt-task-head gantt-sticky-left"><span>#</span><span>任务</span></div>
+                <div class="gantt-data-head" :style="{ width: `${dataWidth}px` }">
+                  <span v-for="column in visibleDataColumns" :key="column.key">{{ column.label }}</span>
                 </div>
                 <div class="gantt-time-head" :style="{ width: `${timelineWidth}px` }">
                   <div class="gantt-periods">
@@ -860,7 +1090,7 @@ onBeforeUnmount(() => {
                   :data-task-id="row.task.id"
                   @click="select(row.task.id)"
                 >
-                  <div class="gantt-table-row gantt-sticky-left">
+                  <div class="gantt-task-cell gantt-sticky-left">
                     <span class="gantt-row-index">{{ index + 1 }}</span>
                     <div class="gantt-task-title" :style="{ paddingLeft: `${7 + row.depth * 15}px` }">
                       <button
@@ -890,48 +1120,124 @@ onBeforeUnmount(() => {
                         >↗</span
                       >
                     </div>
-                    <input
-                      type="date"
-                      class="gantt-cell-date"
-                      :value="row.startDate || ''"
-                      :aria-label="`开始日期 ${row.task.title}`"
-                      :disabled="!canEdit || row.summary"
-                      min="2000-01-01"
-                      max="2099-12-31"
-                      @change="changeDate(row.task.id, 'startDate', inputValue($event))"
-                    />
-                    <input
-                      type="date"
-                      class="gantt-cell-date"
-                      :value="row.endDate || ''"
-                      :aria-label="`完成日期 ${row.task.title}`"
-                      :disabled="!canEdit || row.summary"
-                      min="2000-01-01"
-                      max="2099-12-31"
-                      @change="changeDate(row.task.id, 'endDate', inputValue($event))"
-                    />
-                    <div class="gantt-duration-cell">
+                  </div>
+                  <div class="gantt-data-cells" :style="{ width: `${dataWidth}px` }">
+                    <template v-for="column in visibleDataColumns" :key="column.key">
                       <input
-                        type="number"
-                        :value="row.duration"
-                        :aria-label="`工期 ${row.task.title}`"
-                        min="1"
-                        max="3651"
-                        :disabled="!canEdit || row.summary || row.task.milestone"
-                        @change="changeDuration(row.task.id, inputNumber($event))"
-                      /><span>d</span>
-                    </div>
-                    <div class="gantt-progress-cell">
-                      <input
-                        type="number"
-                        :value="row.progress"
-                        :aria-label="`进度 ${row.task.title}`"
-                        min="0"
-                        max="100"
+                        v-if="column.key === 'startDate' || column.key === 'endDate'"
+                        type="date"
+                        class="gantt-cell-date"
+                        :value="(column.key === 'startDate' ? row.startDate : row.endDate) || ''"
+                        :aria-label="`${column.label} ${row.task.title}`"
                         :disabled="!canEdit || row.summary"
-                        @change="updateTask(row.task.id, { progress: inputNumber($event) })"
-                      /><span>%</span>
-                    </div>
+                        min="2000-01-01"
+                        max="2099-12-31"
+                        @change="changeDate(row.task.id, column.key, inputValue($event))"
+                      />
+                      <div v-else-if="column.key === 'duration'" class="gantt-duration-cell">
+                        <input
+                          type="number"
+                          :value="row.duration"
+                          :aria-label="`工期 ${row.task.title}`"
+                          min="1"
+                          max="3651"
+                          :disabled="!canEdit || row.summary || row.task.milestone"
+                          @change="changeDuration(row.task.id, inputNumber($event))"
+                        /><span>d</span>
+                      </div>
+                      <div v-else-if="column.key === 'progress'" class="gantt-progress-cell">
+                        <input
+                          type="number"
+                          :value="row.progress"
+                          :aria-label="`进度 ${row.task.title}`"
+                          min="0"
+                          max="100"
+                          :disabled="!canEdit || row.summary"
+                          @change="updateTask(row.task.id, { progress: inputNumber($event) })"
+                        /><span>%</span>
+                      </div>
+                      <button
+                        v-else-if="column.key === 'predecessors' || column.key === 'successors'"
+                        type="button"
+                        class="gantt-cell-detail"
+                        :aria-label="`编辑${column.label} ${row.task.title}`"
+                        :title="
+                          names(
+                            column.key === 'predecessors'
+                              ? predecessors(row.task.id)
+                              : successors(row.task.id),
+                          )
+                        "
+                        @click.stop="openProperty(row.task.id, column.key)"
+                      >
+                        {{
+                          names(
+                            column.key === 'predecessors'
+                              ? predecessors(row.task.id)
+                              : successors(row.task.id),
+                          )
+                        }}
+                      </button>
+                      <select
+                        v-else-if="column.key === 'priority'"
+                        class="gantt-cell-select"
+                        :aria-label="`优先级 ${row.task.title}`"
+                        :value="row.task.priority ?? ''"
+                        :disabled="!canEdit"
+                        @change="
+                          updateTask(row.task.id, {
+                            priority: inputValue($event) ? inputNumber($event) : null,
+                          })
+                        "
+                      >
+                        <option value="">未设置</option>
+                        <option value="1">高</option>
+                        <option value="2">中</option>
+                        <option value="3">低</option>
+                      </select>
+                      <button
+                        v-else-if="column.key === 'owner' || column.key === 'notes'"
+                        type="button"
+                        class="gantt-cell-detail"
+                        :aria-label="`编辑${column.label} ${row.task.title}`"
+                        :title="column.key === 'owner' ? ownerName(row.task.ownerId) : row.task.notes"
+                        @click.stop="openProperty(row.task.id, column.key)"
+                      >
+                        {{ column.key === 'owner' ? ownerName(row.task.ownerId) : row.task.notes || '—' }}
+                      </button>
+                      <input
+                        v-else-if="column.key === 'actualStartDate' || column.key === 'actualEndDate'"
+                        type="date"
+                        class="gantt-cell-date"
+                        :value="
+                          (column.key === 'actualStartDate' ? row.actualStartDate : row.actualEndDate) || ''
+                        "
+                        :aria-label="`${column.label} ${row.task.title}`"
+                        :disabled="!canEdit || row.summary"
+                        min="2000-01-01"
+                        max="2099-12-31"
+                        @change="changeActualDate(row.task.id, column.key, inputValue($event))"
+                      />
+                      <select
+                        v-else-if="column.key === 'status'"
+                        class="gantt-cell-select"
+                        :aria-label="`状态 ${row.task.title}`"
+                        :value="row.status"
+                        :disabled="!canEdit || row.summary"
+                        @change="updateTask(row.task.id, { status: inputValue($event) as PlanStatus })"
+                      >
+                        <option v-for="(label, value) in statusLabels" :key="value" :value="value">
+                          {{ label }}
+                        </option>
+                      </select>
+                      <span
+                        v-else
+                        class="gantt-cell-derived"
+                        :aria-label="`${column.label} ${row.task.title}`"
+                        :title="`按可见任务的依赖和项目目标日期计算：${timingValue(row.task.id, column.key) || '未排期'}`"
+                        >{{ timingValue(row.task.id, column.key) || '—' }}</span
+                      >
+                    </template>
                   </div>
                   <div
                     class="gantt-timeline-row"
@@ -1025,7 +1331,7 @@ onBeforeUnmount(() => {
                     value="milestone" /></ElSelect
               ></ElFormItem>
               <p v-if="selected.summary" class="gantt-summary-note">
-                汇总任务的日期和进度由子任务计算。拖动汇总条可整体移动下级任务。
+                汇总任务的日期、实际日期、状态和进度由当前可见子任务计算。拖动汇总条可整体移动下级任务。
               </p>
               <ElFormItem label="开始日期"
                 ><input
@@ -1072,6 +1378,63 @@ onBeforeUnmount(() => {
                     @change="updateTask(selectedId, { progress: inputNumber($event) })"
                 /></ElFormItem>
               </div>
+              <div class="gantt-property-pair">
+                <ElFormItem label="优先级">
+                  <ElSelect
+                    :model-value="selectedTask.priority"
+                    clearable
+                    :disabled="!canEdit"
+                    aria-label="属性优先级"
+                    placeholder="未设置"
+                    @change="updateTask(selectedId, { priority: $event == null ? null : Number($event) })"
+                  >
+                    <ElOption label="高" :value="1" /><ElOption label="中" :value="2" /><ElOption
+                      label="低"
+                      :value="3"
+                    />
+                  </ElSelect>
+                </ElFormItem>
+                <ElFormItem label="状态">
+                  <ElSelect
+                    :model-value="selected.status"
+                    :disabled="!canEdit || selected.summary"
+                    aria-label="属性状态"
+                    @change="updateTask(selectedId, { status: $event as PlanStatus })"
+                  >
+                    <ElOption
+                      v-for="(label, value) in statusLabels"
+                      :key="value"
+                      :label="label"
+                      :value="value"
+                    />
+                  </ElSelect>
+                </ElFormItem>
+              </div>
+              <div class="gantt-property-pair">
+                <ElFormItem label="实际开始时间"
+                  ><input
+                    type="date"
+                    class="gantt-property-input"
+                    :value="selected.actualStartDate || ''"
+                    :disabled="!canEdit || selected.summary"
+                    aria-label="属性实际开始时间"
+                    min="2000-01-01"
+                    max="2099-12-31"
+                    @change="changeActualDate(selectedId, 'actualStartDate', inputValue($event))"
+                /></ElFormItem>
+                <ElFormItem label="实际结束时间"
+                  ><input
+                    type="date"
+                    class="gantt-property-input"
+                    :value="selected.actualEndDate || ''"
+                    :disabled="!canEdit || selected.summary"
+                    aria-label="属性实际结束时间"
+                    min="2000-01-01"
+                    max="2099-12-31"
+                    @change="changeActualDate(selectedId, 'actualEndDate', inputValue($event))"
+                /></ElFormItem>
+              </div>
+              <p class="gantt-calculation-note">实际日期由人填写；最早和最晚日期按依赖及项目目标日期计算。</p>
               <ElFormItem label="负责人"
                 ><ElSelect
                   :model-value="selectedTask.ownerId"
@@ -1088,7 +1451,14 @@ onBeforeUnmount(() => {
                     :key="member.id"
                     :label="`${member.displayName}${member.enabled ? '' : '（已停用）'}`"
                     :value="member.id"
-                    :disabled="!member.enabled" /></ElSelect
+                    :disabled="!member.enabled"
+                  />
+                  <ElOption
+                    v-if="selectedTask.ownerId && !members.some((item) => item.id === selectedTask?.ownerId)"
+                    label="原负责人"
+                    :value="selectedTask.ownerId"
+                    disabled
+                  /> </ElSelect
               ></ElFormItem>
               <ElFormItem label="上级任务"
                 ><ElSelect
@@ -1170,6 +1540,43 @@ onBeforeUnmount(() => {
                     :disabled="!canEdit"
                     :aria-label="`依赖间隔 ${graph.tasks.find((item) => item.id === edge.predecessorId)?.title}`"
                     @change="setLag(edge.predecessorId, inputNumber($event))"
+                  />
+                  天</label
+                >
+              </div>
+              <ElFormItem label="后置任务（结束后开始）"
+                ><ElSelect
+                  :model-value="selectedSuccessors"
+                  multiple
+                  filterable
+                  :disabled="!canEdit || selected.summary"
+                  placeholder="选择后置任务"
+                  aria-label="后置任务"
+                  @change="setSuccessors($event)"
+                >
+                  <ElOption
+                    v-for="row in successorOptions"
+                    :key="row.task.id"
+                    :label="row.task.title"
+                    :value="row.task.id"
+                  /> </ElSelect
+              ></ElFormItem>
+              <div
+                v-for="edge in graph.dependencies.filter((item) => item.predecessorId === selectedId)"
+                :key="edge.successorId"
+                class="gantt-lag-row"
+              >
+                <span>{{ graph.tasks.find((item) => item.id === edge.successorId)?.title }}</span>
+                <label
+                  >间隔
+                  <input
+                    type="number"
+                    :value="edge.lagDays"
+                    min="0"
+                    max="365"
+                    :disabled="!canEdit"
+                    :aria-label="`后置间隔 ${graph.tasks.find((item) => item.id === edge.successorId)?.title}`"
+                    @change="setSuccessorLag(edge.successorId, inputNumber($event))"
                   />
                   天</label
                 >

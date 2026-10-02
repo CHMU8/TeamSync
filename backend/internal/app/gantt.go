@@ -21,6 +21,10 @@ type ganttTaskInput struct {
 	StartDate    *string `json:"startDate"`
 	EndDate      *string `json:"endDate"`
 	Progress     int     `json:"progress"`
+	Priority     *int    `json:"priority"`
+	ActualStart  *string `json:"actualStartDate"`
+	ActualEnd    *string `json:"actualEndDate"`
+	Status       string  `json:"status"`
 	Milestone    bool    `json:"milestone"`
 	SortOrder    int     `json:"sortOrder"`
 }
@@ -80,7 +84,7 @@ func (r *Request) ganttPlan(project string) Object {
 	}
 	tasks := Rows{}
 	for _, task := range rows {
-		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "milestone", "sort_order", "source_work_key", "source_work_status")
+		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_status")
 		if !visible[task.String("parent_id")] {
 			view["parentId"] = nil
 		}
@@ -109,6 +113,7 @@ func validateGantt(input *ganttInput) []int {
 		task.ParentID, task.SubsystemID = ganttPointer(task.ParentID), ganttPointer(task.SubsystemID)
 		task.SourceWorkID, task.OwnerID = ganttPointer(task.SourceWorkID), ganttPointer(task.OwnerID)
 		task.StartDate, task.EndDate = ganttPointer(task.StartDate), ganttPointer(task.EndDate)
+		task.ActualStart, task.ActualEnd = ganttPointer(task.ActualStart), ganttPointer(task.ActualEnd)
 		if !ganttID(task.ID) || task.Title == "" || length(task.Title) > 200 || length(task.Notes) > 2000 {
 			ganttInvalid("任务需要有效编号和名称，名称最多 200 字，备注最多 2000 字")
 		}
@@ -118,6 +123,12 @@ func validateGantt(input *ganttInput) []int {
 		byID[task.ID] = index
 		if task.Progress < 0 || task.Progress > 100 || task.SortOrder < 0 || task.SortOrder > 100000 {
 			ganttInvalid("进度须为 0 至 100 的整数，任务顺序不能为负数")
+		}
+		if task.Priority != nil && (*task.Priority < 1 || *task.Priority > 3) {
+			ganttInvalid("优先级须为高、中、低，或留空")
+		}
+		if !contains([]string{"NOT_STARTED", "IN_PROGRESS", "PAUSED", "DONE"}, task.Status) {
+			ganttInvalid("任务状态不正确")
 		}
 		if (task.StartDate == nil) != (task.EndDate == nil) {
 			ganttInvalid("请同时填写开始日期和完成日期，或同时留空")
@@ -129,6 +140,23 @@ func validateGantt(input *ganttInput) []int {
 			}
 			if task.Milestone && !start.Equal(end) {
 				ganttInvalid("里程碑的开始日期与完成日期须相同")
+			}
+		}
+		for _, actual := range []*string{task.ActualStart, task.ActualEnd} {
+			if actual == nil {
+				continue
+			}
+			day := parseDay(*actual)
+			if day.Year() < 2000 || day.Year() > 2099 {
+				ganttInvalid("实际日期须在 2000 至 2099 年内")
+			}
+		}
+		if task.ActualStart != nil && task.ActualEnd != nil {
+			if *task.ActualEnd < *task.ActualStart {
+				ganttInvalid("实际结束时间不能早于实际开始时间")
+			}
+			if task.Milestone && *task.ActualStart != *task.ActualEnd {
+				ganttInvalid("里程碑的实际开始和结束须在同一天")
 			}
 		}
 		if task.ParentID != nil {
@@ -227,6 +255,21 @@ func (r *Request) saveGantt(project string) Object {
 	if !ganttID(key) || body["tasks"] == nil || body["dependencies"] == nil {
 		ganttInvalid("请提供当前修订号、保存请求编号及完整任务和依赖")
 	}
+	rawTasks, ok := body["tasks"].([]any)
+	if !ok {
+		ganttInvalid("任务列表格式不正确")
+	}
+	for _, raw := range rawTasks {
+		row, valid := raw.(map[string]any)
+		if !valid {
+			ganttInvalid("任务字段格式不正确")
+		}
+		for _, field := range []string{"priority", "actualStartDate", "actualEndDate", "status"} {
+			if _, exists := row[field]; !exists {
+				abort(409, "GANTT_CLIENT_OUTDATED", "甘特页面已更新，请刷新后再保存计划")
+			}
+		}
+	}
 	encoded, err := json.Marshal(body)
 	must(err)
 	var input ganttInput
@@ -278,8 +321,12 @@ func (r *Request) saveGantt(project string) Object {
 	r.exec("DELETE FROM ts_gantt_task WHERE project_id=?", project)
 	for _, index := range order {
 		task := input.Tasks[index]
-		r.exec(`INSERT INTO ts_gantt_task(project_id,id,parent_id,subsystem_id,source_work_id,owner_id,title,notes,start_date,end_date,progress,milestone,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			project, task.ID, nullable(ganttString(task.ParentID)), nullable(ganttString(task.SubsystemID)), nullable(ganttString(task.SourceWorkID)), nullable(ganttString(task.OwnerID)), task.Title, task.Notes, nullable(ganttString(task.StartDate)), nullable(ganttString(task.EndDate)), task.Progress, task.Milestone, task.SortOrder)
+		var priority any
+		if task.Priority != nil {
+			priority = *task.Priority
+		}
+		r.exec(`INSERT INTO ts_gantt_task(project_id,id,parent_id,subsystem_id,source_work_id,owner_id,title,notes,start_date,end_date,progress,priority,actual_start_date,actual_end_date,status,milestone,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			project, task.ID, nullable(ganttString(task.ParentID)), nullable(ganttString(task.SubsystemID)), nullable(ganttString(task.SourceWorkID)), nullable(ganttString(task.OwnerID)), task.Title, task.Notes, nullable(ganttString(task.StartDate)), nullable(ganttString(task.EndDate)), task.Progress, priority, nullable(ganttString(task.ActualStart)), nullable(ganttString(task.ActualEnd)), task.Status, task.Milestone, task.SortOrder)
 	}
 	sort.Slice(input.Dependencies, func(i, j int) bool {
 		a, b := input.Dependencies[i], input.Dependencies[j]

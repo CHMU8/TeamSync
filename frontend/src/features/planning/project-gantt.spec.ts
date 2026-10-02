@@ -13,6 +13,7 @@ import {
   setTaskDate,
   shiftTask,
   taskDuration,
+  timingWindows,
   validatePlan,
 } from './project-gantt'
 import type { PlanGraph, PlanTask } from './project-gantt-api'
@@ -142,5 +143,80 @@ describe('项目甘特的日期、层级和依赖', () => {
     copied.tasks[1]!.progress = 80
     expect(original.tasks[1]!.progress).toBe(70)
     expect(normalizeGraph(copied).tasks[0]).toMatchObject({ progress: 0, startDate: null, endDate: null })
+  })
+  it('最早和最晚日期按自然日依赖正向、反向计算，并给无依赖任务保留时差', () => {
+    const input = graph(
+      task('a', { startDate: '2026-10-02', endDate: '2026-10-04' }),
+      task('b', { startDate: '2026-10-03', endDate: '2026-10-05' }),
+      task('independent', { startDate: '2026-10-01', endDate: '2026-10-02' }),
+    )
+    input.dependencies = [{ predecessorId: 'a', successorId: 'b', lagDays: 1 }]
+    const dates = timingWindows(input, null)
+    expect(dates.get('a')).toEqual({
+      earliestStartDate: '2026-10-02',
+      earliestFinishDate: '2026-10-04',
+      latestStartDate: '2026-10-02',
+      latestFinishDate: '2026-10-04',
+    })
+    expect(dates.get('b')).toMatchObject({
+      earliestStartDate: '2026-10-06',
+      earliestFinishDate: '2026-10-08',
+    })
+    expect(dates.get('independent')).toMatchObject({
+      latestStartDate: '2026-10-07',
+      latestFinishDate: '2026-10-08',
+    })
+  })
+  it('项目目标日期作为最晚完成约束，早于依赖所需日期时显示冲突的负时差', () => {
+    const input = graph(
+      task('a', { startDate: '2026-10-02', endDate: '2026-10-04' }),
+      task('b', { startDate: '2026-10-03', endDate: '2026-10-05' }),
+    )
+    input.dependencies = [{ predecessorId: 'a', successorId: 'b', lagDays: 1 }]
+    const dates = timingWindows(input, '2026-10-07')
+    expect(dates.get('b')).toMatchObject({
+      earliestStartDate: '2026-10-06',
+      latestStartDate: '2026-10-05',
+      latestFinishDate: '2026-10-07',
+    })
+    expect(dates.get('a')).toMatchObject({ latestStartDate: '2026-10-01', latestFinishDate: '2026-10-03' })
+  })
+  it('未排期前置任务不产生虚构的最早日期，汇总只使用当前传入的可见任务', () => {
+    const input = graph(
+      task('group', { startDate: null, endDate: null }),
+      task('unplanned', { parentId: 'group', startDate: null, endDate: null }),
+      task('b', { parentId: 'group', startDate: '2026-10-05', endDate: '2026-10-07' }),
+      task('public', { startDate: '2026-10-02', endDate: '2026-10-04' }),
+    )
+    input.dependencies = [{ predecessorId: 'unplanned', successorId: 'b', lagDays: 0 }]
+    const dates = timingWindows(input, null)
+    expect(dates.get('b')?.earliestStartDate).toBeNull()
+    expect(dates.get('group')?.earliestStartDate).toBeNull()
+    expect(dates.get('public')).toMatchObject({
+      earliestStartDate: '2026-10-02',
+      latestFinishDate: '2026-10-04',
+    })
+  })
+  it('实际日期只从输入推导汇总，未完成的子任务不虚构阶段结束时间', () => {
+    const input = graph(
+      task('group', { startDate: null, endDate: null }),
+      task('done', {
+        parentId: 'group',
+        status: 'DONE',
+        actualStartDate: '2026-10-03',
+        actualEndDate: '2026-10-04',
+      }),
+      task('working', { parentId: 'group', status: 'IN_PROGRESS', actualStartDate: '2026-10-05' }),
+    )
+    const row = planRows(input.tasks)[0]!
+    expect(row).toMatchObject({ actualStartDate: '2026-10-03', actualEndDate: null, status: 'IN_PROGRESS' })
+    expect(normalizeGraph(input).tasks[0]).toMatchObject({
+      actualStartDate: null,
+      actualEndDate: null,
+      status: 'NOT_STARTED',
+    })
+    expect(
+      validatePlan(graph(task('bad', { actualStartDate: '2026-10-08', actualEndDate: '2026-10-07' }))),
+    ).toContain('实际结束')
   })
 })

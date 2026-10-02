@@ -383,7 +383,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		if err := Migrate(c); err != nil {
 			t.Fatal(err)
 		}
-		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 11 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 10 {
+		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 12 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 11 {
 			t.Fatal("schema history changed")
 		}
 		if err := Bootstrap(c, "shouldnotappear", "unused-password", "不应创建"); err != nil {

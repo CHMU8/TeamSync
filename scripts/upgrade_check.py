@@ -1,4 +1,4 @@
-"""Verify V4 data survives incremental upgrades through V10 on an isolated database."""
+"""Verify V4 data and an existing V10 gantt plan survive upgrades through V11."""
 import hashlib
 import json
 from pathlib import Path
@@ -91,6 +91,24 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
     with ops.Database(config) as database:
         database.query(sql)
         before = database.table_inventory()
+    migrate(10)
+    group, linked, milestone = [str(uuid.uuid4()) for _ in range(3)]
+    gantt_sql = f"""
+        INSERT INTO {prefix}ts_gantt_plan(project_id,revision,updated_by,updated_at)
+          VALUES('{project}',2,'{user}',CURRENT_TIMESTAMP);
+        INSERT INTO {prefix}ts_gantt_task(project_id,id,title,notes,progress,milestone,sort_order)
+          VALUES('{project}','{group}','原有甘特阶段','原阶段备注',0,FALSE,0);
+        INSERT INTO {prefix}ts_gantt_task(project_id,id,parent_id,source_work_id,title,notes,start_date,end_date,progress,milestone,sort_order)
+          VALUES('{project}','{linked}','{group}','{item}','原有甘特任务','原任务备注','2026-10-02','2026-10-04',100,FALSE,1);
+        INSERT INTO {prefix}ts_gantt_task(project_id,id,parent_id,title,notes,start_date,end_date,progress,milestone,sort_order)
+          VALUES('{project}','{milestone}','{group}','原有甘特里程碑','原里程碑备注','2026-10-06','2026-10-06',40,TRUE,2);
+        INSERT INTO {prefix}ts_gantt_dependency(project_id,predecessor_id,successor_id,lag_days)
+          VALUES('{project}','{linked}','{milestone}',1);
+    """
+    old_gantt_columns = 'id,parent_id,source_work_id,title,notes,start_date,end_date,progress,milestone,sort_order'
+    with ops.Database(config) as database:
+        database.query(gantt_sql)
+        original_gantt = database.query(f"SELECT {old_gantt_columns} FROM {prefix}ts_gantt_task WHERE project_id='{project}' ORDER BY id")
     migrate()
     with ops.Database(config) as database:
         after = database.table_inventory()
@@ -115,14 +133,25 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
             expected = 'NEW' if previous in ('TRIAGE', 'REOPENED') else 'CLOSED'
             if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_work_item WHERE id='{bug}' AND status='{expected}' AND revision=1 AND description='保留历史描述'").strip()) != 1:
                 raise AssertionError('旧 BUG 状态归并改变了原内容或使用了错误状态')
+        restored_gantt = database.query(f"SELECT {old_gantt_columns} FROM {prefix}ts_gantt_task WHERE project_id='{project}' ORDER BY id")
+        if restored_gantt != original_gantt:
+            raise AssertionError('V11 升级改变了原有甘特任务字段或层级')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_gantt_plan WHERE project_id='{project}' AND revision=2").strip()) != 1:
+            raise AssertionError('V11 升级改变了原有甘特计划修订号')
+        if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_gantt_dependency WHERE project_id='{project}' AND predecessor_id='{linked}' AND successor_id='{milestone}' AND lag_days=1").strip()) != 1:
+            raise AssertionError('V11 升级丢失了原有甘特依赖')
+        for task_id, expected_status in ((group, 'NOT_STARTED'), (linked, 'DONE'), (milestone, 'IN_PROGRESS')):
+            if int(database.query(f"SELECT COUNT(*) FROM {prefix}ts_gantt_task WHERE id='{task_id}' AND status='{expected_status}' AND priority IS NULL AND actual_start_date IS NULL AND actual_end_date IS NULL").strip()) != 1:
+                raise AssertionError('V11 没有按旧进度回填状态，或虚构了实际日期和优先级')
         if int(database.query(f'SELECT COUNT(*) FROM {prefix}ts_schedule_settings').strip()) != 1:
             raise AssertionError('排期默认设置未正确初始化')
         ops.validate_references(database.references(), ops.file_inventory(files))
-    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 10,
+    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 11,
               'existingContentPreserved': True, 'fixedVersionAndCommentsPreserved': True,
               'attachmentBindingPreserved': True, 'newScheduleDefaults': True,
               'creatorsRecoveredFromAudit': True, 'unknownCreatorsNotGuessed': True,
-              'legacyBugStatesNormalized': True}
+              'legacyBugStatesNormalized': True, 'existingV10GanttPreserved': True,
+              'ganttStatusBackfillVerified': True}
     report = root / '.runtime/verification' / vendor / 'upgrade.json'
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps(result, ensure_ascii=False), flush=True)

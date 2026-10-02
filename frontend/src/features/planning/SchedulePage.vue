@@ -354,10 +354,13 @@ async function saveSettings() {
     <div class="page-heading">
       <div>
         <span class="eyebrow">PROJECT SCHEDULE</span>
-        <h1>人员排期</h1>
-        <p class="muted">草案由项目经理编制；发布后团队才能看到。容量按所有已发布项目计划合计。</p>
+        <h1>人员工时与容量</h1>
+        <p class="muted">
+          按成员和日期安排工作项每天投入的小时数；经理发布后计入团队容量。任务日期、依赖和进度在项目甘特计划中编辑。
+        </p>
       </div>
       <div class="heading-actions">
+        <RouterLink :to="`/projects/${projectId()}/gantt`"><ElButton>项目甘特计划</ElButton></RouterLink>
         <ElButton @click="weekStart = addDays(weekStart, -7)">上一周</ElButton>
         <ElButton @click="weekStart = mondayOf(new Date())">本周</ElButton>
         <ElButton @click="weekStart = addDays(weekStart, 7)">下一周</ElButton>
@@ -408,12 +411,12 @@ async function saveSettings() {
       <template v-if="tab !== 'capacity'">
         <div class="planning-view-bar">
           <div>
-            <strong>计划视图</strong>
-            <span>{{ viewMode === 'gantt' ? '当前周起连续四周' : '当前一周的逐日明细' }}</span>
+            <strong>工时视图</strong>
+            <span>{{ viewMode === 'gantt' ? '当前周起连续四周的每日投入' : '当前一周的逐日工时' }}</span>
           </div>
           <div class="planning-view-toggle" role="group" aria-label="计划视图">
             <ElButton :type="viewMode === 'gantt' ? 'primary' : 'default'" @click="viewMode = 'gantt'"
-              >甘特图</ElButton
+              >四周工时图</ElButton
             >
             <ElButton :type="viewMode === 'list' ? 'primary' : 'default'" @click="viewMode = 'list'"
               >明细列表</ElButton

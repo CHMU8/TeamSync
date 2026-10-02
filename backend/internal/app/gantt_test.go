@@ -24,7 +24,7 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 		return base
 	}
 	task := func(title string) Object {
-		return Object{"id": id(), "title": title, "notes": "真实隔离数据库", "startDate": "2026-10-02", "endDate": "2026-10-04", "progress": 20, "milestone": false, "sortOrder": 0}
+		return Object{"id": id(), "title": title, "notes": "真实隔离数据库", "startDate": "2026-10-02", "endDate": "2026-10-04", "progress": 20, "priority": nil, "actualStartDate": nil, "actualEndDate": nil, "status": "IN_PROGRESS", "milestone": false, "sortOrder": 0}
 	}
 	payload := func(revision int64, tasks Rows, edges Rows) Object {
 		return Object{"revision": revision, "requestKey": id(), "tasks": tasks, "dependencies": edges}
@@ -86,6 +86,14 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 			{Object{"id": a["id"], "title": "非法负责人", "ownerId": id()}},
 		}
 		for _, tasks := range bad {
+			defaults := Object{"priority": nil, "actualStartDate": nil, "actualEndDate": nil, "status": "NOT_STARTED"}
+			for _, row := range tasks {
+				for key, fallback := range defaults {
+					if _, exists := row[key]; !exists {
+						row[key] = fallback
+					}
+				}
+			}
 			admin.call("PUT", base+"/gantt", payload(1, tasks, Rows{})).expect(t, 400)
 		}
 		for _, edges := range []Rows{
@@ -103,6 +111,61 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 		actual := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
 		if actual.Int("revision") != 1 || len(objects(actual["tasks"])) != 2 {
 			t.Fatal("invalid graph replaced or changed the existing plan")
+		}
+	})
+	t.Run("gantt_selected_columns_roundtrip_and_legacy_client_cannot_clear_them", func(t *testing.T) {
+		base := create(t, "甘特补充列与旧客户端保护")
+		first, milestone := task("手动实绩"), task("交付点")
+		first["priority"], first["actualStartDate"], first["actualEndDate"], first["status"] = 1, "2026-10-03", "2026-10-05", "PAUSED"
+		milestone["milestone"], milestone["startDate"], milestone["endDate"] = true, "2026-10-08", "2026-10-08"
+		milestone["priority"], milestone["actualStartDate"], milestone["actualEndDate"], milestone["status"], milestone["progress"] = 3, "2026-10-08", "2026-10-08", "DONE", 100
+		body := payload(0, Rows{first, milestone}, Rows{{"predecessorId": first["id"], "successorId": milestone["id"], "lagDays": 1}})
+		saved := admin.call("PUT", base+"/gantt", body).expect(t, 200).O()
+		if saved.Int("revision") != 1 || len(objects(saved["dependencies"])) != 1 {
+			t.Fatal("new columns or dependency failed to save")
+		}
+		rows := objects(admin.call("GET", base+"/gantt", nil).expect(t, 200).O()["tasks"])
+		byID := map[string]Object{}
+		for _, row := range rows {
+			byID[row.String("id")] = row
+		}
+		actualFirst, actualMilestone := byID[first.String("id")], byID[milestone.String("id")]
+		if actualFirst.Int("priority") != 1 || actualFirst.String("actualStartDate") != "2026-10-03" || actualFirst.String("actualEndDate") != "2026-10-05" || actualFirst.String("status") != "PAUSED" || actualMilestone.String("status") != "DONE" || actualMilestone.Int("progress") != 100 {
+			t.Fatal("priority, actual dates or independent status were not returned")
+		}
+		if admin.call("PUT", base+"/gantt", body).expect(t, 200).O().Int("revision") != 1 {
+			t.Fatal("retry changed the revision for the expanded graph")
+		}
+		oldClient := Object{}
+		for key, value := range first {
+			if key != "priority" && key != "actualStartDate" && key != "actualEndDate" && key != "status" {
+				oldClient[key] = value
+			}
+		}
+		admin.call("PUT", base+"/gantt", payload(1, Rows{oldClient}, Rows{})).expect(t, 409)
+		for _, change := range []Object{
+			{"priority": 0},
+			{"priority": 4},
+			{"status": "UNKNOWN"},
+			{"actualStartDate": "2026-02-30"},
+			{"actualStartDate": "2026-10-06", "actualEndDate": "2026-10-05"},
+		} {
+			bad := Object{}
+			for key, value := range first {
+				bad[key] = value
+			}
+			for key, value := range change {
+				bad[key] = value
+			}
+			admin.call("PUT", base+"/gantt", payload(1, Rows{bad}, Rows{})).expect(t, 400)
+		}
+		actual := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		preserved := map[string]Object{}
+		for _, row := range objects(actual["tasks"]) {
+			preserved[row.String("id")] = row
+		}
+		if actual.Int("revision") != 1 || len(preserved) != 2 || preserved[first.String("id")].String("status") != "PAUSED" {
+			t.Fatal("invalid or old-client writes changed the saved graph")
 		}
 	})
 	t.Run("gantt_read_permissions_hide_scopes_and_selected_role_disables_editing", func(t *testing.T) {
