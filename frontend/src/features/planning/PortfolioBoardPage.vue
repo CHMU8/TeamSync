@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, reactive, ref } from 'vue'
 import {
@@ -143,15 +145,23 @@ onMounted(load)
             >已逾期 <strong>{{ card.overdueItems }}</strong></span
           >
         </div>
-        <div class="inbox-actions">
-          <RouterLink :to="`/projects/${card.project.id}/board`"
-            ><ElButton type="primary">任务看板</ElButton></RouterLink
+        <div class="portfolio-actions">
+          <RouterLink :to="`/projects/${card.project.id}/board`" class="inline-navigation"
+            ><AppIcon name="portfolio" />任务看板</RouterLink
           >
-          <RouterLink :to="`/projects/${card.project.id}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
-          <RouterLink :to="`/projects/${card.project.id}`"><ElButton>项目详情</ElButton></RouterLink>
-          <ElButton v-if="card.canManage && card.project.status !== 'ARCHIVED'" @click="openEdit(card)"
-            >调整优先级与目标</ElButton
+          <RouterLink :to="`/projects/${card.project.id}/schedule`" class="inline-navigation"
+            ><AppIcon name="calendar" />人员工时</RouterLink
           >
+          <RouterLink :to="`/projects/${card.project.id}`" class="inline-navigation"
+            >项目详情 <AppIcon name="next"
+          /></RouterLink>
+          <ActionMenu
+            v-if="card.canManage && card.project.status !== 'ARCHIVED'"
+            label="项目优先级设置"
+            icon="settings"
+            :actions="[{ key: 'priority', label: '调整优先级与目标', icon: 'edit' }]"
+            @select="openEdit(card)"
+          />
         </div>
       </article>
     </div>

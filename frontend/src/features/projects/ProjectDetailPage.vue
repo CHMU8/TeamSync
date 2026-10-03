@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -8,6 +11,7 @@ import {
   ElCheckbox,
   ElCheckboxGroup,
   ElDialog,
+  ElDropdownItem,
   ElEmpty,
   ElForm,
   ElFormItem,
@@ -51,6 +55,7 @@ import type {
 } from './api'
 import type { AccountOption } from '../accounts/api'
 import EntityDeleteButton from './EntityDeleteButton.vue'
+
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
@@ -368,40 +373,44 @@ watch(() => route.params.id, load, { immediate: true })
             <ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
           </div>
         </div>
-        <div class="project-action-bar">
-          <div class="project-action-main">
-            <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`"
-              ><ElButton type="primary">发起工作项</ElButton></RouterLink
-            >
-            <RouterLink :to="`/projects/${projectId()}/documents`"
-              ><ElButton>进入资料中心</ElButton></RouterLink
-            >
-            <RouterLink :to="`/projects/${projectId()}/work-items`"
-              ><ElButton>需求、任务与 BUG</ElButton></RouterLink
-            >
-            <RouterLink :to="`/projects/${projectId()}/gantt`"><ElButton>项目甘特</ElButton></RouterLink>
-            <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员工时</ElButton></RouterLink>
-            <RouterLink :to="`/projects/${projectId()}/board`"><ElButton>任务看板</ElButton></RouterLink>
-          </div>
-          <div v-if="canManage || isManager || detail.project.canDelete" class="project-action-admin">
-            <ElButton v-if="canManage" @click="editProject">编辑项目</ElButton>
-            <ElButton
-              v-if="isManager"
-              :type="archived ? 'primary' : 'warning'"
-              plain
-              :loading="saving"
-              @click="changeArchive"
-              >{{ archived ? '恢复项目' : '归档项目' }}</ElButton
-            >
-            <EntityDeleteButton
-              v-if="detail.project.canDelete"
-              :project-id="projectId()"
-              :kind="detail.project.parentId ? '子项目' : '项目'"
-              @deleted="router.replace('/projects')"
-            />
-          </div>
+        <div class="heading-actions">
+          <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`">
+            <ElButton type="primary"><AppIcon name="plus" />新建工作项</ElButton>
+          </RouterLink>
+          <ActionMenu
+            v-if="canManage || isManager || detail.project.canDelete"
+            label="项目设置"
+            icon="settings"
+            text
+            :disabled="saving"
+            :actions="[
+              ...(canManage ? [{ key: 'edit', label: '编辑项目', icon: 'edit' as const }] : []),
+              ...(isManager
+                ? [{ key: 'archive', label: archived ? '恢复项目' : '归档项目', icon: 'archive' as const }]
+                : []),
+            ]"
+            @select="$event === 'edit' ? editProject() : changeArchive()"
+          >
+            <template #extra>
+              <EntityDeleteButton
+                v-if="detail.project.canDelete"
+                :project-id="projectId()"
+                :kind="detail.project.parentId ? '子项目' : '项目'"
+                @deleted="router.replace('/projects')"
+              >
+                <template #trigger="{ open, loading }"
+                  ><ElDropdownItem divided class="is-danger" :disabled="loading || saving" @click="open"
+                    ><AppIcon name="trash" />删除{{
+                      detail.project.parentId ? '子项目' : '项目'
+                    }}</ElDropdownItem
+                  ></template
+                >
+              </EntityDeleteButton>
+            </template>
+          </ActionMenu>
         </div>
       </div>
+      <ProjectNavigation :project-id="projectId()" />
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
       <article class="detail-panel section-panel">
         <h2>项目说明</h2>
@@ -499,8 +508,14 @@ watch(() => route.params.id, load, { immediate: true })
                   }}</ElTag>
                 </td>
                 <td v-if="canManage" class="row-actions">
-                  <ElButton text type="primary" @click="editMember(member)">设置角色</ElButton
-                  ><ElButton text type="danger" @click="deleteMember(member)">移出项目</ElButton>
+                  <ActionMenu
+                    :label="`${member.displayName}的成员操作`"
+                    :actions="[
+                      { key: 'roles', label: '设置角色', icon: 'users' },
+                      { key: 'remove', label: '移出项目', icon: 'trash', danger: true, divided: true },
+                    ]"
+                    @select="$event === 'roles' ? editMember(member) : deleteMember(member)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -542,22 +557,35 @@ watch(() => route.params.id, load, { immediate: true })
               ><span>创建者：{{ sub.creatorName || '待核验' }}</span
               ><RouterLink v-if="sub.accessible" :to="`/projects/${projectId()}/subsystems/${sub.id}`"
                 ><ElButton text type="primary">进入子系统</ElButton></RouterLink
-              ><span v-if="sub.restricted && isManager">已授权 {{ sub.memberIds.length }} 人</span
-              ><ElButton
-                v-if="canManage"
-                text
-                type="primary"
-                @click="editSubsystem(managedSubsystems.find((item) => item.subsystem.id === sub.id) || null)"
-                >管理</ElButton
+              ><span v-if="sub.restricted && isManager">已授权 {{ sub.memberIds.length }} 人</span>
+              <ActionMenu
+                v-if="canManage || sub.canDelete"
+                :label="`${sub.name}的子系统操作`"
+                :actions="canManage ? [{ key: 'manage', label: '管理子系统', icon: 'settings' }] : []"
+                @select="
+                  editSubsystem(managedSubsystems.find((item) => item.subsystem.id === sub.id) || null)
+                "
               >
-              <EntityDeleteButton
-                v-if="sub.canDelete"
-                :project-id="projectId()"
-                :subsystem-id="sub.id"
-                kind="子系统"
-                text
-                @deleted="load"
-              />
+                <template #extra>
+                  <EntityDeleteButton
+                    v-if="sub.canDelete"
+                    :project-id="projectId()"
+                    :subsystem-id="sub.id"
+                    kind="子系统"
+                    @deleted="load"
+                  >
+                    <template #trigger="{ open, loading }"
+                      ><ElDropdownItem
+                        :divided="canManage"
+                        class="is-danger"
+                        :disabled="loading"
+                        @click="open"
+                        ><AppIcon name="trash" />删除子系统</ElDropdownItem
+                      ></template
+                    >
+                  </EntityDeleteButton>
+                </template>
+              </ActionMenu>
             </div>
           </div>
         </div>

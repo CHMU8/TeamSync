@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppIcon from '../shared/AppIcon.vue'
+import ActionMenu from '../shared/ActionMenu.vue'
 import { useVisibleErrors } from '../shared/useVisibleErrors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -6,7 +8,7 @@ import { ElAlert, ElAvatar, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
 import { getInboxCounts, inboxPendingCount } from '../features/inbox/api'
-import AppIcon from '../shared/AppIcon.vue'
+
 import ProjectSidebarTree from '../features/projects/ProjectSidebarTree.vue'
 const auth = useAuthStore()
 const router = useRouter()
@@ -61,6 +63,10 @@ async function logout() {
     busy.value = false
   }
 }
+function accountAction(key: string) {
+  if (key === 'password') void router.push('/settings/password')
+  if (key === 'logout') void logout()
+}
 </script>
 <template>
   <div class="app-frame">
@@ -70,7 +76,6 @@ async function logout() {
         ><span>合拍 <small>TeamSync</small></span></RouterLink
       >
       <p class="sidebar-label">协作空间</p>
-      <ProjectSidebarTree />
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><AppIcon name="projects" /> 项目空间</RouterLink>
         <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>
@@ -85,6 +90,7 @@ async function logout() {
           ><AppIcon name="users" /> 成员账号</RouterLink
         >
       </nav>
+      <ProjectSidebarTree />
       <div class="sidebar-foot">信息同步 · 责任清晰 · 交付有序</div>
     </aside>
     <div class="main-frame">
@@ -125,8 +131,16 @@ async function logout() {
               </ElDropdownMenu>
             </template>
           </ElDropdown>
-          <RouterLink to="/settings/password" class="account-link">修改密码</RouterLink
-          ><ElButton text :loading="busy" @click="logout">退出登录</ElButton>
+          <ActionMenu
+            label="账号设置"
+            icon="settings"
+            :disabled="busy"
+            :actions="[
+              { key: 'password', label: '修改密码', icon: 'lock' },
+              { key: 'logout', label: '退出登录', icon: 'logout', divided: true },
+            ]"
+            @select="accountAction"
+          />
         </div>
       </header>
       <main class="page-content">

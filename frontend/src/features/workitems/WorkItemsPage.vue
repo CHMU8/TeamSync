@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
+import { ElDropdownItem } from 'element-plus'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -242,24 +246,40 @@ function changePage(value: number) {
         <p v-if="currentSubsystem" class="field-help">此处新增的需求、任务、BUG 均归属当前子系统。</p>
       </div>
       <div v-if="project" class="heading-actions">
-        <template v-if="project.project.status !== 'ARCHIVED'">
-          <ElButton
-            v-if="project.roles.some((role) => ['PRODUCT', 'MANAGER'].includes(role))"
-            @click="openCreate('REQUIREMENT')"
-            >新建需求</ElButton
-          ><ElButton type="primary" @click="openCreate('TASK')">新建任务</ElButton
-          ><ElButton @click="openCreate('BUG')">提交 BUG</ElButton>
-        </template>
-        <EntityDeleteButton
-          v-if="currentSubsystem?.canDelete"
-          :project-id="projectId()"
-          :subsystem-id="currentSubsystem.id"
-          kind="子系统"
-          @deleted="router.replace(`/projects/${projectId()}`)"
-        />
+        <div v-if="project.project.status !== 'ARCHIVED'" class="split-action">
+          <ElButton type="primary" @click="openCreate('TASK')"><AppIcon name="plus" />新建任务</ElButton>
+          <ActionMenu
+            label="更多工作项操作"
+            icon="down"
+            :actions="[
+              ...(project.roles.some((role) => ['PRODUCT', 'MANAGER'].includes(role))
+                ? [{ key: 'REQUIREMENT', label: '新建需求', icon: 'document' as const }]
+                : []),
+              { key: 'BUG', label: '提交 BUG', icon: 'tasks' },
+            ]"
+            @select="openCreate($event as 'REQUIREMENT' | 'TASK' | 'BUG')"
+          />
+        </div>
+        <ActionMenu v-if="currentSubsystem?.canDelete" label="子系统设置" icon="settings">
+          <template #extra
+            ><EntityDeleteButton
+              :project-id="projectId()"
+              :subsystem-id="currentSubsystem.id"
+              kind="子系统"
+              @deleted="router.replace(`/projects/${projectId()}`)"
+            >
+              <template #trigger="{ open, loading }"
+                ><ElDropdownItem class="is-danger" :disabled="loading" @click="open"
+                  ><AppIcon name="trash" />删除子系统</ElDropdownItem
+                ></template
+              >
+            </EntityDeleteButton></template
+          >
+        </ActionMenu>
       </div>
     </div>
-    <div class="detail-panel section-panel work-filters">
+    <ProjectNavigation :project-id="projectId()" />
+    <div class="filter-toolbar section-panel work-filters">
       <ElSelect v-model="filters.type" placeholder="全部类型" aria-label="工作项类型" @change="filterChanged"
         ><ElOption value="" label="全部类型" /><ElOption value="REQUIREMENT" label="需求" /><ElOption
           value="TASK"
@@ -288,7 +308,6 @@ function changePage(value: number) {
           :label="`${member.displayName} (${member.username})`"
       /></ElSelect>
       <ElButton v-if="hasFilters" text @click="clearFilters">清除筛选</ElButton>
-      <RouterLink :to="`/projects/${projectId()}/board`"><ElButton text>切换看板</ElButton></RouterLink>
     </div>
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"

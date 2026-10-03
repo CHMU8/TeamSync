@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import AppIcon from '../../shared/AppIcon.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -129,9 +131,10 @@ watch(
         type="primary"
         size="large"
         @click="openCreate"
-        >＋ 新建资料</ElButton
+        ><AppIcon name="plus" />新建资料</ElButton
       >
     </div>
+    <ProjectNavigation :project-id="projectId()" />
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
         >重试</ElButton

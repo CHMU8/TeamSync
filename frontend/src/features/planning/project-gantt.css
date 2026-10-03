@@ -1030,3 +1030,193 @@
     font-size: 16px;
   }
 }
+
+/* 操作与视图分层，共享控件与全站工作空间保持一致。 */
+.project-gantt-page .gantt-editor {
+  border-color: #e3e3e8;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgb(0 0 0 / 3%);
+}
+.project-gantt-page .gantt-page-heading {
+  margin-bottom: 22px;
+}
+.project-gantt-page .gantt-page-heading h1 {
+  color: #1d1d1f;
+  font-weight: 700;
+}
+.project-gantt-page .gantt-page-heading h1 span,
+.project-gantt-page .gantt-page-heading p {
+  color: #6e6e73;
+}
+.project-gantt-page .gantt-toolbar {
+  padding: 14px 16px;
+  justify-content: space-between;
+  gap: 12px;
+}
+.project-gantt-page .gantt-toolbar .el-button,
+.project-gantt-page .gantt-viewbar .el-button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.project-gantt-page .gantt-toolbar .icon-button,
+.project-gantt-page .gantt-viewbar .icon-button {
+  padding: 0;
+}
+.project-gantt-page .gantt-toolbar .split-action > .el-button {
+  border-radius: 9px 0 0 9px;
+}
+.project-gantt-page .gantt-toolbar .split-action .action-menu-trigger {
+  border-radius: 0 9px 9px 0;
+}
+.project-gantt-page .gantt-tool-group {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gantt-history-tools {
+  display: flex;
+  gap: 2px;
+  border-left: 1px solid #e8e8ed;
+  padding-left: 8px;
+}
+.project-gantt-page .gantt-history-tools .el-button {
+  border-color: transparent;
+  background: transparent;
+}
+.project-gantt-page .gantt-save-status {
+  margin-left: auto;
+  font-size: 11px;
+  gap: 7px;
+  color: #6e6e73;
+}
+.project-gantt-page .gantt-viewbar {
+  gap: 14px;
+  padding: 10px 16px;
+  border-color: #e8e8ed;
+  background: #fafafc;
+}
+.project-gantt-page .gantt-search {
+  flex: 1 1 160px;
+  max-width: 250px;
+}
+.project-gantt-page .gantt-search .el-input__wrapper {
+  min-height: 36px;
+  border-radius: 9px;
+  background: #fff;
+}
+.project-gantt-page .gantt-view-controls {
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.project-gantt-page .gantt-view-controls .segmented-control {
+  padding: 3px;
+}
+.project-gantt-page .gantt-view-controls .segmented-control button {
+  min-height: 28px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.control-count {
+  color: #86868b;
+  font-size: 11px;
+  font-weight: 400;
+}
+.project-gantt-page .gantt-grid-head {
+  background: #f5f5f7;
+}
+.project-gantt-page .gantt-task-head,
+.project-gantt-page .gantt-data-head {
+  background: #f5f5f7;
+}
+.project-gantt-page .gantt-properties {
+  background: #fafafc;
+  border-color: #e8e8ed;
+}
+.project-gantt-page .gantt-properties .el-input__wrapper,
+.project-gantt-page .gantt-properties .el-select__wrapper,
+.project-gantt-page .gantt-properties .el-textarea__inner {
+  border-radius: 8px;
+}
+.project-gantt-page .gantt-footer {
+  background: #fafafc;
+  color: #6e6e73;
+  border-color: #e8e8ed;
+}
+.project-gantt-page.gantt-focus {
+  background: #f5f5f7;
+}
+@media (max-width: 1000px) {
+  .project-gantt-page .gantt-heading-actions {
+    display: flex;
+  }
+}
+@media (max-width: 700px) {
+  .project-gantt-page .gantt-page-heading {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .project-gantt-page .gantt-page-heading h1 {
+    font-size: 23px;
+  }
+  .project-gantt-page .gantt-page-heading h1 span {
+    font-size: 14px;
+  }
+  .project-gantt-page .gantt-heading-actions {
+    flex-shrink: 0;
+  }
+  .project-gantt-page .gantt-heading-actions .el-button {
+    height: 34px;
+    min-height: 34px;
+    padding-inline: 9px;
+    font-size: 11px;
+  }
+  .project-gantt-page .gantt-heading-actions .app-icon {
+    display: none;
+  }
+  .project-gantt-page .gantt-toolbar {
+    padding: 12px;
+    gap: 10px;
+  }
+  .project-gantt-page .gantt-tool-group {
+    width: 100%;
+    gap: 8px;
+  }
+  .project-gantt-page .gantt-toolbar .el-button {
+    padding-inline: 10px;
+  }
+  .project-gantt-page .gantt-history-tools {
+    padding-left: 0;
+    border: 0;
+    margin-left: auto;
+  }
+  .project-gantt-page .gantt-save-status {
+    margin-left: 0;
+  }
+  .project-gantt-page .gantt-viewbar {
+    padding: 10px 12px;
+  }
+  .project-gantt-page .gantt-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .project-gantt-page .gantt-view-controls {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .project-gantt-page .gantt-view-controls .segmented-control {
+    width: auto;
+  }
+  .project-gantt-page .gantt-view-controls .el-button {
+    padding-inline: 7px;
+  }
+  .project-gantt-page .gantt-save-status .save-revision {
+    display: none;
+  }
+  .project-gantt-page .gantt-properties {
+    width: min(300px, 100%);
+  }
+}

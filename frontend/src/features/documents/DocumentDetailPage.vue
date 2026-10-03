@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SegmentedControl from '../../shared/SegmentedControl.vue'
+import ActionMenu from '../../shared/ActionMenu.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -143,7 +145,12 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
           ><ElButton v-if="shownVersion && !fixedVersionId()" :loading="acting" @click="follow">{{
             detail.following ? '取消关注' : '关注更新'
           }}</ElButton
-          ><ElButton v-if="shownVersion" @click="copyFixed">复制固定版本链接</ElButton>
+          ><ActionMenu
+            v-if="shownVersion"
+            label="资料操作"
+            :actions="[{ key: 'copy', label: '复制固定版本链接', icon: 'copy' }]"
+            @select="copyFixed"
+          />
         </div>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
@@ -152,26 +159,19 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
           >查看当前正式版与草稿 →</RouterLink
         >
       </div>
-      <div class="document-tabs">
-        <ElButton
-          :type="tab === 'published' ? 'primary' : 'default'"
-          :disabled="!shownVersion"
-          @click="tab = 'published'"
-          >正式内容</ElButton
-        ><ElButton
-          v-if="detail.draft && !fixedVersionId()"
-          :type="tab === 'draft' ? 'primary' : 'default'"
-          @click="tab = 'draft'"
-          >编辑草稿{{ detail.document.draftDirty ? ' · 待发布' : '' }}</ElButton
-        ><ElButton :type="tab === 'versions' ? 'primary' : 'default'" @click="tab = 'versions'"
-          >版本历史</ElButton
-        ><ElButton
-          :type="tab === 'discussion' ? 'primary' : 'default'"
-          :disabled="!shownVersion"
-          @click="tab = 'discussion'"
-          >版本讨论</ElButton
-        >
-      </div>
+      <SegmentedControl
+        v-model="tab"
+        label="资料视图"
+        class="section-tabs"
+        :options="[
+          { value: 'published', label: '正式内容', disabled: !shownVersion },
+          ...(detail.draft && !fixedVersionId()
+            ? [{ value: 'draft', label: `编辑草稿${detail.document.draftDirty ? ' · 待发布' : ''}` }]
+            : []),
+          { value: 'versions', label: '版本历史' },
+          { value: 'discussion', label: '版本讨论', disabled: !shownVersion },
+        ]"
+      />
       <VersionReader
         v-if="tab === 'published' && shownVersion"
         :version="shownVersion"

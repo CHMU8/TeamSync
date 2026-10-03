@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
@@ -172,32 +173,30 @@ onUnmounted(() => {
       </div>
       <RouterLink to="/work-items/mine"><ElButton type="primary">我的工作项</ElButton></RouterLink>
     </div>
-    <div class="inbox-tabs">
-      <ElButton :type="tab === 'todos' ? 'primary' : 'default'" @click="tab = 'todos'"
-        >资料待办 · {{ counts.openTodos }}</ElButton
-      ><ElButton :type="tab === 'notifications' ? 'primary' : 'default'" @click="tab = 'notifications'"
-        >资料通知 · {{ counts.unreadNotifications }}</ElButton
-      ><ElButton :type="tab === 'work' ? 'primary' : 'default'" @click="tab = 'work'"
-        >工作项通知 · {{ counts.unreadWorkNotifications }}</ElButton
-      ><ElButton :type="tab === 'schedule' ? 'primary' : 'default'" @click="tab = 'schedule'"
-        >排期通知 · {{ counts.unreadScheduleNotifications }}</ElButton
-      >
-    </div>
+    <SegmentedControl
+      v-model="tab"
+      label="通知类别"
+      class="section-tabs"
+      :options="[
+        { value: 'todos', label: `资料待办 · ${counts.openTodos}` },
+        { value: 'notifications', label: `资料通知 · ${counts.unreadNotifications}` },
+        { value: 'work', label: `工作项 · ${counts.unreadWorkNotifications}` },
+        { value: 'schedule', label: `排期 · ${counts.unreadScheduleNotifications}` },
+      ]"
+    />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
-    <template v-else-if="tab === 'todos'"
-      ><div class="list-filter">
-        <ElButton :type="todoStatus === 'OPEN' ? 'primary' : 'default'" text @click="todoStatus = 'OPEN'"
-          >待处理</ElButton
-        ><ElButton :type="todoStatus === 'DONE' ? 'primary' : 'default'" text @click="todoStatus = 'DONE'"
-          >已完成</ElButton
-        ><ElButton
-          :type="todoStatus === 'CANCELLED' ? 'primary' : 'default'"
-          text
-          @click="todoStatus = 'CANCELLED'"
-          >已取消</ElButton
-        >
-      </div>
+    <template v-else-if="tab === 'todos'">
+      <SegmentedControl
+        v-model="todoStatus"
+        label="待办状态"
+        class="list-filter"
+        :options="[
+          { value: 'OPEN', label: '待处理' },
+          { value: 'DONE', label: '已完成' },
+          { value: 'CANCELLED', label: '已取消' },
+        ]"
+      />
       <div v-if="!todos.length" class="state-card empty-card">
         <ElEmpty
           :description="

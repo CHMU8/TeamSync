@@ -1,6 +1,18 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import {
+  ElAlert,
+  ElButton,
+  ElDropdownItem,
+  ElEmpty,
+  ElInput,
+  ElOption,
+  ElSelect,
+  ElSkeleton,
+  ElTag,
+} from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
 import { listProjectTree, priorityLabel, projectStatusLabel, projectStatusType } from './api'
@@ -53,8 +65,9 @@ onMounted(load)
         <p class="muted">先处理待办工作，或选择项目查看任务、资料和排期。左侧目录保留完整项目层级。</p>
       </div>
       <div class="heading-actions">
-        <RouterLink to="/work-items/mine"><ElButton type="primary">处理我的工作</ElButton></RouterLink>
-        <RouterLink to="/boards/projects"><ElButton>项目优先级看板</ElButton></RouterLink>
+        <RouterLink to="/work-items/mine"
+          ><ElButton type="primary"><AppIcon name="tasks" />处理我的工作</ElButton></RouterLink
+        >
       </div>
     </div>
     <div v-if="error" class="state-card">
@@ -73,7 +86,7 @@ onMounted(load)
       <p class="muted">加入项目后，就能查看资料、接收任务并参与协作。</p>
     </div>
     <template v-else>
-      <div class="detail-panel section-panel project-search">
+      <div class="filter-toolbar section-panel project-search">
         <ElInput v-model="query" clearable placeholder="搜索项目名称或编号" aria-label="搜索项目" />
         <ElSelect v-model="status" aria-label="项目状态">
           <ElOption value="OPEN" label="未结束的项目" />
@@ -89,10 +102,29 @@ onMounted(load)
       <div v-else class="project-grid">
         <article v-for="project in visible" :key="project.id" class="project-card">
           <div class="project-card-top">
-            <span class="project-key">{{ project.projectKey }}</span
-            ><ElTag :type="projectStatusType(project.status)" effect="light">{{
-              projectStatusLabel(project.status)
-            }}</ElTag>
+            <span class="project-key">{{ project.projectKey }}</span>
+            <div class="card-state-actions">
+              <ElTag :type="projectStatusType(project.status)" effect="light">{{
+                projectStatusLabel(project.status)
+              }}</ElTag>
+              <ActionMenu v-if="project.canDelete" :label="`${project.name}的项目操作`">
+                <template #extra>
+                  <EntityDeleteButton
+                    :project-id="project.id"
+                    :kind="project.parentId ? '子项目' : '项目'"
+                    @deleted="load"
+                  >
+                    <template #trigger="{ open, loading }">
+                      <ElDropdownItem class="is-danger" :disabled="loading" @click="open"
+                        ><AppIcon name="trash" />删除{{
+                          project.parentId ? '子项目' : '项目'
+                        }}</ElDropdownItem
+                      >
+                    </template>
+                  </EntityDeleteButton>
+                </template>
+              </ActionMenu>
+            </div>
           </div>
           <RouterLink :to="`/projects/${project.id}`"
             ><h2>{{ project.name }}</h2></RouterLink
@@ -107,13 +139,6 @@ onMounted(load)
             <RouterLink :to="`/projects/${project.id}/work-items`">工作项 →</RouterLink>
             <RouterLink :to="`/projects/${project.id}/documents`">资料</RouterLink>
             <RouterLink :to="`/projects/${project.id}/gantt`">甘特计划</RouterLink>
-            <EntityDeleteButton
-              v-if="project.canDelete"
-              :project-id="project.id"
-              :kind="project.parentId ? '子项目' : '项目'"
-              text
-              @deleted="load"
-            />
           </div>
         </article>
       </div>

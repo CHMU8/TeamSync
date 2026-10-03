@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -233,13 +234,10 @@ function changeDisposition(value: string) {
         <h1>任务状态看板</h1>
         <p class="muted">按实际工作项状态分列；拖动卡片时仍需确认合法流转及必要记录。</p>
       </div>
-      <div class="heading-actions">
-        <RouterLink :to="`/projects/${projectId()}/work-items`"><ElButton>工作项列表</ElButton></RouterLink>
-        <RouterLink :to="`/projects/${projectId()}/schedule`"><ElButton>人员排期</ElButton></RouterLink>
-      </div>
     </div>
+    <ProjectNavigation :project-id="projectId()" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
-    <div class="board-filters detail-panel section-panel">
+    <div class="board-filters filter-toolbar section-panel">
       <ElSelect v-model="filters.type" placeholder="全部类型">
         <ElOption value="" label="全部类型" />
         <ElOption value="REQUIREMENT" label="需求" />

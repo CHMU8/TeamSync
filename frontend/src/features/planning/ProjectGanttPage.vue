@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
+import type { MenuAction } from '../../shared/icons'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import {
@@ -16,6 +21,7 @@ import {
   ElSkeleton,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+
 import { useAuthStore } from '../auth/store'
 import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
@@ -821,6 +827,40 @@ function keyboard(event: KeyboardEvent) {
     void deleteSelected()
   }
 }
+const taskActions = computed<MenuAction[]>(() => [
+  { key: 'properties', label: '任务属性', icon: 'settings' },
+  {
+    key: 'dependencies',
+    label: '设置前置依赖',
+    icon: 'link',
+    disabled: !canEdit.value || !!selected.value?.summary,
+  },
+  {
+    key: 'outdent',
+    label: '提升一级',
+    disabled: !canEdit.value || !selected.value?.task.parentId,
+    divided: true,
+  },
+  { key: 'indent', label: '下沉一级', disabled: !canEdit.value },
+  { key: 'up', label: '上移任务', disabled: !canEdit.value },
+  { key: 'down', label: '下移任务', disabled: !canEdit.value },
+  { key: 'delete', label: '删除任务', icon: 'trash', danger: true, divided: true, disabled: !canEdit.value },
+])
+function taskAction(key: string) {
+  if (!selected.value) return
+  if (key === 'properties' || key === 'dependencies') properties.value = true
+  if (key === 'outdent') changeLevel(true)
+  if (key === 'indent') changeLevel(false)
+  if (key === 'up') move(-1)
+  if (key === 'down') move(1)
+  if (key === 'delete') void deleteSelected()
+}
+function planAction(key: string) {
+  if (key === 'schedule') commit(scheduleDependencies)
+  if (key === 'timeline') showTimeline()
+  if (key === 'fit') changeZoom('fit')
+  if (key === 'focus') focusMode.value = !focusMode.value
+}
 watch(() => route.params.id, load, { immediate: true })
 watch(focusMode, async () => {
   await nextTick()
@@ -855,10 +895,12 @@ onBeforeUnmount(() => {
         <p>这里安排任务时间、依赖和进度；“人员工时”按成员和日期分配工作小时。</p>
       </div>
       <div class="gantt-heading-actions">
-        <RouterLink :to="`/projects/${pid()}/schedule`"><ElButton>人员工时与容量</ElButton></RouterLink>
-        <ElButton @click="focusMode = !focusMode">{{ focusMode ? '退出专注' : '展开画布' }}</ElButton>
+        <ElButton class="canvas-focus-button" @click="focusMode = !focusMode"
+          ><AppIcon name="expand" />{{ focusMode ? '退出专注' : '展开画布' }}</ElButton
+        >
       </div>
     </div>
+    <ProjectNavigation v-if="!focusMode" :project-id="pid()" />
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="loadError" class="state-card">
       <ElAlert :title="loadError" type="error" :closable="false" show-icon /><ElButton @click="load"
@@ -875,52 +917,88 @@ onBeforeUnmount(() => {
         <ElButton v-if="editError" text @click="editError = ''">关闭提示</ElButton>
       </div>
       <div class="gantt-editor" :class="{ 'has-properties': properties, 'is-readonly': !canEdit }">
-        <div class="gantt-toolbar">
+        <div class="gantt-toolbar" role="toolbar" aria-label="计划编辑工具">
           <div class="gantt-tool-group">
-            <ElButton type="primary" :disabled="!canEdit" @click="addTask()">＋ 添加任务</ElButton>
-            <ElButton :disabled="!canEdit || !selected || selected.task.milestone" @click="addTask(true)"
-              >添加子任务</ElButton
-            >
-            <ElButton :disabled="!canEdit" @click="importDialog = true">关联工作项</ElButton>
+            <div class="split-action">
+              <ElButton type="primary" :disabled="!canEdit" @click="addTask()"
+                ><AppIcon name="plus" />添加任务</ElButton
+              >
+              <ActionMenu
+                label="更多新增方式"
+                :disabled="!canEdit"
+                icon="down"
+                :actions="[
+                  {
+                    key: 'child',
+                    label: '添加子任务',
+                    icon: 'plus',
+                    disabled: !selected || selected.task.milestone,
+                  },
+                  { key: 'link', label: '关联现有工作项', icon: 'link' },
+                ]"
+                @select="$event === 'child' ? addTask(true) : (importDialog = true)"
+              />
+            </div>
+            <ActionMenu
+              label="任务操作"
+              text
+              :disabled="!selected"
+              :actions="taskActions"
+              @select="taskAction"
+            />
+            <div class="gantt-history-tools">
+              <ElButton
+                class="icon-button"
+                :disabled="!canEdit || !undoHistory.length"
+                aria-label="撤销"
+                title="撤销 · Ctrl/Cmd + Z"
+                @click="undo()"
+                ><AppIcon name="undo"
+              /></ElButton>
+              <ElButton
+                class="icon-button"
+                :disabled="!canEdit || !redoHistory.length"
+                aria-label="重做"
+                title="重做 · Ctrl/Cmd + Shift + Z"
+                @click="undo(true)"
+                ><AppIcon name="redo"
+              /></ElButton>
+            </div>
           </div>
-          <div class="gantt-tool-group hierarchy-tools">
-            <ElButton
-              :disabled="!canEdit || !selected?.task.parentId"
-              title="将所选任务提升一级"
-              @click="changeLevel(true)"
-              >↤ 升级</ElButton
+          <div
+            class="gantt-save-status"
+            :class="{ 'save-error': saveState.error, 'save-working': saveState.dirty }"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="save-dot"></span>{{ canEdit ? saveLabel : '只读计划' }}
+            <span v-if="canEdit && !saveState.dirty" class="save-revision">修订 {{ plan.revision }}</span>
+            <ElButton v-if="canEdit && saveState.dirty" text :loading="saveState.saving" @click="flushSave"
+              >立即保存</ElButton
             >
-            <ElButton
-              :disabled="!canEdit || !selected"
-              title="将所选任务放入上方同级任务"
-              @click="changeLevel(false)"
-              >↦ 降级</ElButton
-            >
-            <ElButton :disabled="!canEdit || !selected" @click="move(-1)">↑ 上移</ElButton>
-            <ElButton :disabled="!canEdit || !selected" @click="move(1)">↓ 下移</ElButton>
-            <ElButton :disabled="!canEdit || !selected" type="danger" plain @click="deleteSelected"
-              >删除</ElButton
-            >
-          </div>
-          <div class="gantt-tool-group">
-            <ElButton :disabled="!canEdit || !selected || selected.summary" @click="properties = true"
-              >设置依赖</ElButton
-            >
-            <ElButton :disabled="!canEdit || !graph.dependencies.length" @click="commit(scheduleDependencies)"
-              >依赖排期</ElButton
-            >
-            <ElButton :disabled="!canEdit || !undoHistory.length" title="撤销 Ctrl/Cmd + Z" @click="undo()"
-              >↶ 撤销</ElButton
-            >
-            <ElButton :disabled="!canEdit || !redoHistory.length" @click="undo(true)">↷ 重做</ElButton>
           </div>
         </div>
-        <div class="gantt-viewbar">
+        <div class="gantt-viewbar" role="toolbar" aria-label="计划视图工具">
+          <ElInput
+            v-model="query"
+            placeholder="查找任务"
+            clearable
+            aria-label="查找计划任务"
+            class="gantt-search"
+          />
           <div class="gantt-view-controls">
+            <SegmentedControl
+              :model-value="zoom"
+              :options="zoomOptions"
+              label="时间刻度"
+              @update:model-value="changeZoom"
+            />
+            <ElButton text @click="showToday">今天</ElButton>
             <ElPopover placement="bottom-start" trigger="click" :width="270">
               <template #reference
                 ><ElButton class="gantt-columns-trigger"
-                  >显示列（{{ columnPreferences.visible.length }}）</ElButton
+                  ><AppIcon name="settings" />显示列
+                  <span class="control-count">{{ columnPreferences.visible.length }}</span></ElButton
                 ></template
               >
               <div class="gantt-column-picker" aria-label="甘特列选择">
@@ -967,41 +1045,23 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </ElPopover>
-            <ElInput
-              v-model="query"
-              placeholder="查找任务"
-              clearable
-              aria-label="查找计划任务"
-              class="gantt-search"
+            <ActionMenu
+              label="计划与视图设置"
+              icon="more"
+              :actions="[
+                { key: 'timeline', label: '定位时间轴', icon: 'gantt' },
+                { key: 'fit', label: '适合画布', icon: 'expand' },
+                { key: 'focus', label: focusMode ? '退出专注' : '展开画布', icon: 'expand' },
+                {
+                  key: 'schedule',
+                  label: '按依赖自动排期',
+                  icon: 'calendar',
+                  divided: true,
+                  disabled: !canEdit || !graph.dependencies.length,
+                },
+              ]"
+              @select="planAction"
             />
-            <div class="gantt-zoom" role="group" aria-label="时间刻度">
-              <button
-                v-for="item in zoomOptions"
-                :key="item.value"
-                :class="{ active: zoom === item.value }"
-                @click="changeZoom(item.value)"
-              >
-                {{ item.label }}
-              </button>
-            </div>
-            <ElButton text @click="showTimeline">时间轴 →</ElButton>
-            <ElButton text @click="showToday">今天</ElButton
-            ><ElButton text @click="changeZoom('fit')">适合画布</ElButton>
-          </div>
-          <div
-            class="gantt-save-status"
-            :class="{ 'save-error': saveState.error, 'save-working': saveState.dirty }"
-            role="status"
-            aria-live="polite"
-          >
-            <span class="save-dot"></span>{{ canEdit ? saveLabel : '只读计划'
-            }}<span v-if="canEdit && !saveState.dirty" class="save-revision">修订 {{ plan.revision }}</span>
-            <ElButton v-if="canEdit" text :disabled="!saveState.dirty || saveState.saving" @click="flushSave"
-              >立即保存</ElButton
-            >
-            <ElButton text :type="properties ? 'primary' : 'default'" @click="properties = !properties"
-              >任务属性</ElButton
-            >
           </div>
         </div>
         <div class="gantt-workspace">

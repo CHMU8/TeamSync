@@ -4,6 +4,7 @@ import { ElButton, ElInput } from 'element-plus'
 import EntityDeleteButton from './EntityDeleteButton.vue'
 import { deleteEntity, previewEntityDeletion } from './api'
 import { ApiError } from '../../shared/http'
+import { h } from 'vue'
 import type { DeletionPreview } from './api'
 
 vi.mock('./api', () => ({ deleteEntity: vi.fn(), previewEntityDeletion: vi.fn() }))
@@ -48,6 +49,22 @@ async function open() {
 }
 
 describe('级联删除二次确认', () => {
+  it('从菜单自定义入口打开时仍先读取删除范围，取消不会删除', async () => {
+    const wrapper = mount(EntityDeleteButton, {
+      props: { projectId: 'project', kind: '项目' },
+      attachTo: document.body,
+      slots: { trigger: ({ open }: { open: () => void }) => h('button', { onClick: open }, '菜单删除入口') },
+    })
+    wrappers.push(wrapper)
+    expect(wrapper.text()).not.toContain('删除项目')
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(previewEntityDeletion).toHaveBeenCalledExactlyOnceWith('project', undefined)
+    expect(button(wrapper, '确认删除全部关联内容').props('disabled')).toBe(true)
+    await button(wrapper, '取消').trigger('click')
+    expect(deleteEntity).not.toHaveBeenCalled()
+  })
+
   it('显示影响范围，名称完整匹配后才提交确认令牌', async () => {
     const wrapper = await open()
     expect(document.body.textContent).toContain('2 个下级项目')

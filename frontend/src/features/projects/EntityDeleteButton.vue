@@ -69,9 +69,11 @@ async function confirm() {
 </script>
 
 <template>
-  <ElButton type="danger" :text="text" :plain="!text" :loading="loading" @click="open">
-    删除{{ kind || '对象' }}
-  </ElButton>
+  <slot name="trigger" :open="open" :loading="loading">
+    <ElButton type="danger" :text="text" :plain="!text" :loading="loading" @click="open">
+      删除{{ kind || '对象' }}
+    </ElButton>
+  </slot>
   <ElDialog
     v-model="dialog"
     :title="`确认删除${kind || '对象'}`"

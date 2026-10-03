@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import AppIcon from '../../shared/AppIcon.vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -359,20 +362,26 @@ async function saveSettings() {
           按成员和日期安排工作项每天投入的小时数；经理发布后计入团队容量。任务日期、依赖和进度在项目甘特计划中编辑。
         </p>
       </div>
-      <div class="heading-actions">
-        <RouterLink :to="`/projects/${projectId()}/gantt`"><ElButton>项目甘特计划</ElButton></RouterLink>
-        <ElButton @click="weekStart = addDays(weekStart, -7)">上一周</ElButton>
-        <ElButton @click="weekStart = mondayOf(new Date())">本周</ElButton>
-        <ElButton @click="weekStart = addDays(weekStart, 7)">下一周</ElButton>
-      </div>
     </div>
+    <ProjectNavigation :project-id="projectId()" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="7" animated class="state-card" />
     <template v-else-if="schedule && project">
       <div class="planning-summary detail-panel section-panel">
         <div>
           <span class="eyebrow">{{ project.project.projectKey }}</span>
-          <h2>{{ formatDate(weekStart) }} — {{ formatDate(addDays(weekStart, 6)) }}</h2>
+          <div class="planning-week-title">
+            <h2>{{ formatDate(weekStart) }} — {{ formatDate(addDays(weekStart, 6)) }}</h2>
+            <div class="week-controls" role="group" aria-label="周切换">
+              <ElButton class="icon-button" aria-label="上一周" @click="weekStart = addDays(weekStart, -7)"
+                ><AppIcon name="previous"
+              /></ElButton>
+              <ElButton text @click="weekStart = mondayOf(new Date())">本周</ElButton>
+              <ElButton class="icon-button" aria-label="下一周" @click="weekStart = addDays(weekStart, 7)"
+                ><AppIcon name="next"
+              /></ElButton>
+            </div>
+          </div>
           <p class="muted">
             {{ schedule.publishedVersion ? `已发布 v${schedule.publishedVersion}` : '尚未发布排期' }}
             <template v-if="schedule.canManage"> · 草案修订 {{ schedule.draftRevision }}</template>
@@ -383,23 +392,20 @@ async function saveSettings() {
           <ElButton v-if="canManage" type="primary" @click="openPublish">发布草案</ElButton>
         </div>
       </div>
-      <div class="document-tabs">
-        <ElButton :type="tab === 'published' ? 'primary' : 'default'" @click="tab = 'published'"
-          >团队已发布</ElButton
-        >
-        <ElButton
-          v-if="schedule.canManage"
-          :type="tab === 'draft' ? 'primary' : 'default'"
-          @click="tab = 'draft'"
-          >经理草案</ElButton
-        >
-        <ElButton
-          v-if="schedule.canManage"
-          :type="tab === 'capacity' ? 'primary' : 'default'"
-          @click="tab = 'capacity'"
-          >人员周视图</ElButton
-        >
-      </div>
+      <SegmentedControl
+        v-model="tab"
+        label="工时工作区"
+        :options="[
+          { value: 'published', label: '团队已发布' },
+          ...(schedule.canManage
+            ? [
+                { value: 'draft', label: '经理草案' },
+                { value: 'capacity', label: '人员周视图' },
+              ]
+            : []),
+        ]"
+        class="section-tabs"
+      />
       <ElAlert
         v-if="formError && !publishDialog && !capacityDialog && !settingsDialog"
         :title="formError"
@@ -414,14 +420,14 @@ async function saveSettings() {
             <strong>工时视图</strong>
             <span>{{ viewMode === 'gantt' ? '当前周起连续四周的每日投入' : '当前一周的逐日工时' }}</span>
           </div>
-          <div class="planning-view-toggle" role="group" aria-label="计划视图">
-            <ElButton :type="viewMode === 'gantt' ? 'primary' : 'default'" @click="viewMode = 'gantt'"
-              >四周工时图</ElButton
-            >
-            <ElButton :type="viewMode === 'list' ? 'primary' : 'default'" @click="viewMode = 'list'"
-              >明细列表</ElButton
-            >
-          </div>
+          <SegmentedControl
+            v-model="viewMode"
+            label="工时显示方式"
+            :options="[
+              { value: 'gantt', label: '四周工时图' },
+              { value: 'list', label: '明细列表' },
+            ]"
+          />
         </div>
         <article v-if="tab === 'draft' && canManage" id="schedule-entry" class="detail-panel section-panel">
           <div class="section-title">

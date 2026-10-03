@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import AppIcon from '../../shared/AppIcon.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
@@ -132,7 +134,7 @@ onMounted(load)
         <h1>成员账号</h1>
         <p class="muted">创建真实成员账号，维护姓名、登录状态与平台管理员权限。</p>
       </div>
-      <ElButton type="primary" size="large" @click="open('create')">＋ 新建账号</ElButton>
+      <ElButton type="primary" size="large" @click="open('create')"><AppIcon name="plus" />新建账号</ElButton>
     </div>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
@@ -163,19 +165,26 @@ onMounted(load)
             </td>
             <td class="row-actions">
               <ElButton text type="primary" @click="open('rename', user)">修改姓名</ElButton>
-              <ElButton v-if="user.id !== auth.user?.id" text type="primary" @click="open('reset', user)"
-                >重置密码</ElButton
-              >
-              <ElButton
+              <ActionMenu
                 v-if="user.id !== auth.user?.id"
-                text
-                :type="user.enabled ? 'danger' : 'primary'"
-                @click="changeStatus(user, 'enabled')"
-                >{{ user.enabled ? '停用' : '启用' }}</ElButton
-              >
-              <ElButton v-if="user.id !== auth.user?.id" text @click="changeStatus(user, 'platformAdmin')">{{
-                user.platformAdmin ? '撤销管理员' : '设为管理员'
-              }}</ElButton>
+                :label="`${user.displayName}的账号操作`"
+                :actions="[
+                  { key: 'reset', label: '重置密码', icon: 'lock' },
+                  { key: 'admin', label: user.platformAdmin ? '撤销管理员' : '设为管理员', icon: 'users' },
+                  {
+                    key: 'enabled',
+                    label: user.enabled ? '停用账号' : '启用账号',
+                    icon: user.enabled ? 'archive' : 'users',
+                    danger: user.enabled,
+                    divided: true,
+                  },
+                ]"
+                @select="
+                  $event === 'reset'
+                    ? open('reset', user)
+                    : changeStatus(user, $event === 'admin' ? 'platformAdmin' : 'enabled')
+                "
+              />
             </td>
           </tr>
         </tbody>

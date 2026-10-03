@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActionMenu from '../../shared/ActionMenu.vue'
+import type { MenuAction } from '../../shared/icons'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
@@ -432,6 +434,32 @@ async function postComment() {
     saving.value = false
   }
 }
+const preferredTransition = computed(() =>
+  detail.value?.allowedTransitions.find((status) => !['CANCELLED', 'WONT_FIX'].includes(status)),
+)
+const canMarkBlocked = computed(
+  () =>
+    !!detail.value?.canEdit &&
+    (detail.value.item.ownerId === auth.user?.id || !!project.value?.roles.includes('MANAGER')),
+)
+const otherWorkActions = computed<MenuAction[]>(() => {
+  const current = detail.value
+  if (!current) return []
+  const actions: MenuAction[] = current.allowedTransitions
+    .filter((status) => status !== preferredTransition.value)
+    .map((status) => ({
+      key: status,
+      label: transitionLabel(current.item.status, status),
+      danger: ['CANCELLED', 'WONT_FIX'].includes(status),
+    }))
+  if (canMarkBlocked.value)
+    actions.push({
+      key: 'blocked',
+      label: current.item.blocked ? '解除阻塞' : '标记阻塞',
+      divided: !!actions.length,
+    })
+  return actions
+})
 watch(
   () => [route.params.id, route.params.itemId],
   () => {
@@ -487,20 +515,17 @@ watch(
           <h2>工作项信息</h2>
           <div v-if="!archived()" class="heading-actions">
             <ElButton
-              v-for="status in detail.allowedTransitions"
-              :key="status"
-              :type="['CANCELLED', 'WONT_FIX'].includes(status) ? 'danger' : 'primary'"
-              :plain="['CANCELLED', 'WONT_FIX'].includes(status)"
-              @click="openTransition(status)"
-              >{{ transitionLabel(detail.item.status, status) }}</ElButton
-            ><ElButton
-              v-if="
-                detail.canEdit &&
-                (detail.item.ownerId === auth.user?.id || project?.roles.includes('MANAGER'))
-              "
-              @click="openBlocked"
-              >{{ detail.item.blocked ? '解除阻塞' : '标记阻塞' }}</ElButton
+              v-if="preferredTransition"
+              type="primary"
+              @click="openTransition(preferredTransition)"
+              >{{ transitionLabel(detail.item.status, preferredTransition) }}</ElButton
             >
+            <ActionMenu
+              v-if="otherWorkActions.length"
+              label="更多工作项操作"
+              :actions="otherWorkActions"
+              @select="$event === 'blocked' ? openBlocked() : openTransition($event)"
+            />
           </div>
         </div>
         <p class="workflow-next-step">{{ workNextStep(detail.item, nameOf(detail.item.reviewerId)) }}</p>
