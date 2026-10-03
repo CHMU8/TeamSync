@@ -356,6 +356,7 @@ func (a *App) documentRoutes() {
 		return r.documentDetail(r.document(false))
 	})
 	a.route("POST", base+"/{documentId}/publish", false, func(r *Request) any { return r.publishDocument() })
+	a.route("POST", base+"/{documentId}/attachments/reuse", false, func(r *Request) any { return r.reuseDocumentAttachments() })
 	a.route("GET", base+"/{documentId}/versions", false, func(r *Request) any {
 		d := r.document(false)
 		out := Rows{}

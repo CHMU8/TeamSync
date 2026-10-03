@@ -48,6 +48,9 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 			t.Fatal("complete graph did not persist atomically")
 		}
 		rows := objects(saved["tasks"])
+		if _, ok := rows[1]["milestone"].(bool); !ok {
+			t.Fatal("milestone was not returned as a JSON boolean")
+		}
 		if rows[0]["startDate"] != nil || rows[0]["endDate"] != nil || rows[0].Int("progress") != 0 || rows[1].String("sourceWorkKey") != work.String("itemKey") || rows[1].String("startDate") != "2026-10-02" {
 			t.Fatal("summary totals or linked work metadata were incorrectly stored")
 		}
@@ -58,6 +61,7 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 		if one("SELECT COUNT(*) AS total FROM ts_audit_event WHERE project_id=? AND action='GANTT_PLAN_SAVED'", pid).Int("total") != 1 {
 			t.Fatal("retry duplicated audit events")
 		}
+		linked["title"] = rows[1]["title"]
 		linked["progress"] = 85
 		manager.call("PUT", base+"/gantt", body).expect(t, 409)
 		manager.call("PUT", base+"/gantt", payload(0, Rows{group, linked, milestone}, edges)).expect(t, 409)
@@ -69,6 +73,43 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 		if one("SELECT updated_by FROM ts_gantt_plan WHERE project_id=?", pid).String("updated_by") != users["MANAGER"] {
 			t.Fatal("save audit did not retain actual manager identity")
 		}
+	})
+	t.Run("linked_business_fields_are_live_and_plan_cannot_edit_them", func(t *testing.T) {
+		base := create(t, "关联计划单一业务来源")
+		input := Object{"type": "TASK", "title": "业务名称一", "description": "保持业务和计划分工", "priority": 2, "ownerId": users["DEVELOPMENT"]}
+		work := object(admin.call("POST", base+"/work-items", input).expect(t, 201).O()["item"])
+		linked := task("手工副本")
+		linked["sourceWorkId"] = work["id"]
+		saved := clients["MANAGER"].call("PUT", base+"/gantt", payload(0, Rows{linked}, Rows{})).expect(t, 200).O()
+		stored := objects(saved["tasks"])[0]
+		input["title"], input["ownerId"], input["revision"] = "业务名称二", users["TEST"], work["revision"]
+		work = object(admin.call("PUT", base+"/work-items/"+work.String("id"), input).expect(t, 200).O()["item"])
+		work = object(admin.call("POST", base+"/work-items/"+work.String("id")+"/transition", Object{"toStatus": "IN_PROGRESS", "revision": work["revision"]}).expect(t, 200).O()["item"])
+		current := objects(clients["MANAGER"].call("GET", base+"/gantt", nil).expect(t, 200).O()["tasks"])[0]
+		if current.String("sourceWorkTitle") != "业务名称二" || current.String("sourceWorkOwnerId") != users["TEST"] || current.String("sourceWorkStatus") != "IN_PROGRESS" || current.String("title") != stored.String("title") {
+			t.Fatal("live business source did not stay separate from historical plan storage")
+		}
+		for _, field := range []string{"title", "ownerId", "status"} {
+			changed := Object{}
+			for key, value := range current {
+				changed[key] = value
+			}
+			changed[field] = map[string]any{"title": "计划乱改业务名称", "ownerId": users["MANAGER"], "status": "DONE"}[field]
+			response := clients["MANAGER"].call("PUT", base+"/gantt", payload(1, Rows{changed}, Rows{})).expect(t, 400).Error
+			if response.String("code") != "GANTT_LINKED_FIELDS_READONLY" {
+				t.Fatal("linked business edit failed for an unrelated reason")
+			}
+		}
+		current["startDate"], current["endDate"], current["progress"] = "2026-10-06", "2026-10-09", 70
+		clients["MANAGER"].call("PUT", base+"/gantt", payload(1, Rows{current}, Rows{})).expect(t, 200)
+		actual := object(admin.call("GET", base+"/work-items/"+work.String("id"), nil).expect(t, 200).O()["item"])
+		if actual.Int("revision") != work.Int("revision") || actual.String("title") != work.String("title") || actual.String("ownerId") != work.String("ownerId") || actual.String("status") != work.String("status") {
+			t.Fatal("a plan-only date/progress edit changed its business source")
+		}
+		child := task("下级计划任务")
+		child["parentId"] = current["id"]
+		current["status"], current["startDate"], current["endDate"], current["progress"] = "NOT_STARTED", nil, nil, 0
+		clients["MANAGER"].call("PUT", base+"/gantt", payload(2, Rows{current, child}, Rows{})).expect(t, 200)
 	})
 	t.Run("gantt_invalid_graph_rolls_back_without_losing_existing_tasks", func(t *testing.T) {
 		base := create(t, "甘特图完整图校验")

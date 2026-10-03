@@ -20,6 +20,7 @@ import {
   listMentionCandidates,
   publishDocument,
   removeDraftAttachment,
+  reuseDocumentAttachments,
   saveDraft,
   uploadAttachment,
 } from './api'
@@ -35,6 +36,8 @@ const props = defineProps<{
   nextVersionNumber: number
   draftDirty: boolean
   archived: boolean
+  reusableVersionId?: string | null
+  reusableAttachmentCount?: number
 }>()
 const emit = defineEmits<{ changed: []; published: [] }>()
 const form = reactive({
@@ -115,6 +118,34 @@ async function save() {
     emit('changed')
   } catch (cause) {
     error.value = errorMessage(cause)
+  } finally {
+    busy.value = false
+  }
+}
+async function reuseAttachments() {
+  if (!props.reusableVersionId || busy.value || uploadingImages.value || props.archived) return
+  if (unsaved.value) {
+    error.value = '请先保存草稿，再沿用上一版附件'
+    return
+  }
+  const projectId = props.projectId,
+    documentId = props.documentId
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await reuseDocumentAttachments(
+      projectId,
+      documentId,
+      props.reusableVersionId,
+      localRevision.value,
+    )
+    if (props.projectId !== projectId || props.documentId !== documentId) return
+    localRevision.value = result.draft!.revision
+    localAttachments.value = [...result.draft!.attachments]
+    emit('changed')
+    ElMessage.success('上一版附件已沿用到草稿，已发布版本保持原样')
+  } catch (cause) {
+    if (props.projectId === projectId && props.documentId === documentId) error.value = errorMessage(cause)
   } finally {
     busy.value = false
   }
@@ -354,11 +385,15 @@ async function publish() {
           /><ElButton :disabled="archived || busy || !!uploadingImages" @click="fileInput?.click()"
             >上传图片或 PDF</ElButton
           >
+          <ElButton
+            v-if="reusableVersionId && reusableAttachmentCount"
+            :disabled="archived || busy || !!uploadingImages"
+            @click="reuseAttachments"
+            >沿用上一版附件（{{ reusableAttachmentCount }}）</ElButton
+          >
         </div>
       </div>
-      <p class="field-help">
-        每次正式发布固定当时的附件；新版本如需沿用，请重新上传。单个文件不超过 20 MiB。
-      </p>
+      <p class="field-help">正式发布固定当时的附件；新版本可沿用上一版或继续上传。单个文件不超过 20 MiB。</p>
       <div class="attachment-list">
         <div v-for="attachment in localAttachments" :key="attachment.id" class="attachment-link">
           <a :href="attachmentUrl(projectId, documentId, attachment.id)">{{ attachment.fileName }}</a

@@ -95,6 +95,12 @@ export const getDocument = (projectId: string, documentId: string) =>
   get<DocumentDetail>(path(projectId, documentId))
 export const saveDraft = (projectId: string, documentId: string, body: DraftFields & { revision: number }) =>
   put<DocumentDetail>(`${path(projectId, documentId)}/draft`, body)
+export const reuseDocumentAttachments = (
+  projectId: string,
+  documentId: string,
+  versionId: string,
+  revision: number,
+) => post<DocumentDetail>(`${path(projectId, documentId)}/attachments/reuse`, { versionId, revision })
 export const publishDocument = (
   projectId: string,
   documentId: string,

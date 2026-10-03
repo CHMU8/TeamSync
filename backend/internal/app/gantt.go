@@ -70,10 +70,12 @@ func (r *Request) ganttPlan(project string) Object {
 		result["revision"], result["updatedAt"], result["updatedBy"] = plan["revision"], plan["updated_at"], plan["updated_by"]
 	}
 	visible := map[string]bool{}
-	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.status AS source_work_status FROM ts_gantt_task t
+	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.status AS source_work_status,
+		w.title AS source_work_title,w.owner_id AS source_work_owner_id,u.display_name AS source_work_owner_name FROM ts_gantt_task t
 		LEFT JOIN ts_subsystem s ON s.project_id=t.project_id AND s.id=t.subsystem_id
 		LEFT JOIN ts_subsystem_member m ON m.project_id=s.project_id AND m.subsystem_id=s.id AND m.user_id=?
 		LEFT JOIN ts_work_item w ON w.project_id=t.project_id AND w.id=t.source_work_id
+		LEFT JOIN ts_user u ON u.id=w.owner_id
 		LEFT JOIN ts_subsystem ws ON ws.project_id=w.project_id AND ws.id=w.subsystem_id
 		LEFT JOIN ts_subsystem_member wm ON wm.project_id=ws.project_id AND wm.subsystem_id=ws.id AND wm.user_id=?
 		WHERE t.project_id=? AND (t.subsystem_id IS NULL OR s.restricted=FALSE OR m.user_id IS NOT NULL)
@@ -84,7 +86,7 @@ func (r *Request) ganttPlan(project string) Object {
 	}
 	tasks := Rows{}
 	for _, task := range rows {
-		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_status")
+		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_status", "source_work_title", "source_work_owner_id", "source_work_owner_name")
 		if !visible[task.String("parent_id")] {
 			view["parentId"] = nil
 		}
@@ -294,8 +296,14 @@ func (r *Request) saveGantt(project string) Object {
 		conflict("STALE_GANTT", "计划已被其他人更新，请重新加载后再编辑")
 	}
 	previous := map[string]Object{}
-	for _, task := range r.query("SELECT id,owner_id,subsystem_id FROM ts_gantt_task WHERE project_id=?", project) {
+	for _, task := range r.query("SELECT id,owner_id,subsystem_id,source_work_id,title,status FROM ts_gantt_task WHERE project_id=?", project) {
 		previous[task.String("id")] = task
+	}
+	summaries := map[string]bool{}
+	for _, task := range input.Tasks {
+		if task.ParentID != nil {
+			summaries[*task.ParentID] = true
+		}
 	}
 	for index := range input.Tasks {
 		task := &input.Tasks[index]
@@ -304,6 +312,20 @@ func (r *Request) saveGantt(project string) Object {
 			work := r.workRow(project, *task.SourceWorkID, false)
 			scope := work.String("subsystem_id")
 			task.SubsystemID = ganttPointer(&scope)
+			old := previous[task.ID]
+			if old != nil && old.String("source_work_id") == *task.SourceWorkID {
+				statusChanged := task.Status != old.String("status") && !(summaries[task.ID] && task.Status == "NOT_STARTED")
+				if strings.TrimSpace(task.Title) != old.String("title") || ganttString(task.OwnerID) != old.String("owner_id") || statusChanged {
+					invalid("GANTT_LINKED_FIELDS_READONLY", "关联任务的名称、业务负责人和工作状态由来源工作项维护，请进入工作项修改")
+				}
+			} else {
+				task.Title = work.String("title")
+				owner := work.String("owner_id")
+				task.OwnerID = ganttPointer(&owner)
+				if task.OwnerID != nil && (!r.enabledMember(project, owner) || task.SubsystemID != nil && r.subsystemFor(project, *task.SubsystemID, owner) == nil) {
+					task.OwnerID = nil
+				}
+			}
 		}
 		r.scope(project, ganttString(task.SubsystemID), true)
 		if task.OwnerID != nil {

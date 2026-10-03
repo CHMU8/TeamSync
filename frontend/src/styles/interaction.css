@@ -765,3 +765,63 @@ button:focus-visible {
     gap: 12px;
   }
 }
+
+/* 合并工作区的局部视图导航。 */
+.plan-view-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: -8px 0 22px;
+}
+.plan-view-navigation p,
+.workspace-view-help {
+  margin: 0 0 18px;
+  color: var(--ts-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.plan-view-navigation p {
+  margin: 0;
+}
+.workspace-view-switch {
+  display: inline-flex;
+  padding: 4px;
+  gap: 3px;
+  border-radius: 11px;
+  background: #eaeaf0;
+}
+.workspace-view-switch a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 8px;
+  color: #6e6e73;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.workspace-view-switch a.is-current {
+  color: #1d1d1f;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .plan-view-navigation {
+    margin-top: -4px;
+    gap: 10px;
+  }
+  .workspace-view-switch {
+    width: 100%;
+  }
+  .workspace-view-switch a {
+    flex: 1;
+    justify-content: center;
+    font-size: 12px;
+  }
+  .plan-view-navigation p {
+    font-size: 11px;
+  }
+}

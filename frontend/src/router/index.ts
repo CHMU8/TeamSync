@@ -1,10 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import type { RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
 import { useAuthStore } from '../features/auth/store'
+import { legacyInboxPath, personalPath, projectPlanPath } from '../shared/workspace-navigation'
 
-export function createAppRouter(pinia: Pinia) {
+export function createAppRouter(pinia: Pinia, history: RouterHistory = createWebHistory()) {
   const router = createRouter({
-    history: createWebHistory(),
+    history,
     routes: [
       {
         path: '/login',
@@ -78,16 +80,40 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '工作项详情' },
           },
           {
-            path: 'projects/:id/gantt',
+            path: 'projects/:id/plan/timeline',
             name: 'project-gantt',
             component: () => import('../features/planning/ProjectGanttPage.vue'),
-            meta: { title: '项目甘特计划' },
+            meta: { title: '任务时间线' },
+          },
+          {
+            path: 'projects/:id/plan/workload',
+            name: 'project-schedule',
+            component: () => import('../features/planning/SchedulePage.vue'),
+            meta: { title: '人员负荷' },
+          },
+          {
+            path: 'projects/:id/plan',
+            redirect: (to) => ({
+              path: projectPlanPath(String(to.params.id)),
+              query: to.query,
+              hash: to.hash,
+            }),
+          },
+          {
+            path: 'projects/:id/gantt',
+            redirect: (to) => ({
+              path: projectPlanPath(String(to.params.id)),
+              query: to.query,
+              hash: to.hash,
+            }),
           },
           {
             path: 'projects/:id/schedule',
-            name: 'project-schedule',
-            component: () => import('../features/planning/SchedulePage.vue'),
-            meta: { title: '人员工时与容量' },
+            redirect: (to) => ({
+              path: projectPlanPath(String(to.params.id), 'workload'),
+              query: to.query,
+              hash: to.hash,
+            }),
           },
           {
             path: 'projects/:id/board',
@@ -96,17 +122,13 @@ export function createAppRouter(pinia: Pinia) {
             meta: { title: '任务状态看板' },
           },
           {
-            path: 'work-items/mine',
-            name: 'my-work-items',
-            component: () => import('../features/workitems/MyWorkPage.vue'),
-            meta: { title: '我的工作项' },
+            path: 'my-work',
+            name: 'personal-workspace',
+            component: () => import('../features/workitems/PersonalWorkspacePage.vue'),
+            meta: { title: '我的工作' },
           },
-          {
-            path: 'inbox',
-            name: 'inbox',
-            component: () => import('../features/inbox/InboxPage.vue'),
-            meta: { title: '通知与待办' },
-          },
+          { path: 'work-items/mine', redirect: (to) => personalPath('work', to.query) },
+          { path: 'inbox', redirect: (to) => legacyInboxPath(to.query) },
           {
             path: 'users',
             name: 'users',

@@ -40,7 +40,19 @@ const emit = defineEmits<{
 const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
 if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
   form.reviewerId = props.currentUserId || null
-const showExtra = ref(props.mode === 'edit' || Boolean(props.initial.parentId))
+const hasExtraValues = (value: WorkInput) =>
+  Boolean(
+    value.parentId ||
+    value.targetVersion ||
+    value.collaboratorIds.length ||
+    value.detectedVersion ||
+    value.frequency ||
+    (!props.fixedSubsystemId && value.subsystemId),
+  )
+const showExtra = ref(props.mode === 'edit' || hasExtraValues(props.initial))
+const compactExtras = computed(
+  () => !showExtra.value && (form.type === 'BUG' || (form.type === 'TASK' && props.mode === 'create')),
+)
 const taskBasic = computed(() => form.type === 'TASK' && props.mode === 'create' && !showExtra.value)
 const peopleFor = (purpose: 'owner' | 'reviewer') =>
   props.members.filter((person) => {
@@ -142,7 +154,7 @@ watch(
     Object.assign(form, { ...value, collaboratorIds: [...value.collaboratorIds] })
     if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
       form.reviewerId = props.currentUserId || null
-    showExtra.value = props.mode === 'edit' || Boolean(value.parentId)
+    showExtra.value = props.mode === 'edit' || hasExtraValues(value)
     dateText.value = value.targetDate || ''
     estimateText.value = value.estimatedHours == null ? '' : String(value.estimatedHours)
     markSaved()
@@ -291,36 +303,19 @@ function submit() {
       <ElFormItem v-if="form.type !== 'BUG'" label="描述" required
         ><RichTextEditor v-model="form.description" label="描述" :disabled="busy" :image-upload="queueImage"
       /></ElFormItem>
-      <ElButton
-        v-if="form.type === 'TASK' && mode === 'create'"
-        text
-        type="primary"
-        class="work-more-toggle"
-        @click="showExtra = !showExtra"
-        >{{ showExtra ? '收起更多设置' : '展开更多设置（验收人、排期等）' }}</ElButton
-      >
-      <div v-if="!taskBasic" class="work-form-grid">
-        <ElFormItem label="子系统"
-          ><ElSelect
-            v-model="form.subsystemId"
-            :disabled="busy || mode === 'edit' || Boolean(fixedSubsystemId)"
-            @change="changeScope"
-            ><ElOption value="" label="项目公共区" /><ElOption
-              v-for="sub in subsystems"
-              :key="sub.id"
-              :value="sub.id"
-              :label="sub.name" /></ElSelect></ElFormItem
-        ><ElFormItem label="父需求或任务"
-          ><ElSelect
-            v-model="form.parentId"
-            clearable
-            :disabled="busy || mode === 'edit'"
-            placeholder="不关联"
-            ><ElOption
-              v-for="parent in parents.filter((item) => item.subsystemId === (form.subsystemId || null))"
-              :key="parent.id"
-              :value="parent.id"
-              :label="`${parent.itemKey} · ${parent.title}`" /></ElSelect
+      <div v-if="form.type === 'BUG'" class="work-form-grid">
+        <ElFormItem label="发现环境" required
+          ><ElInput
+            v-model="form.environment"
+            maxlength="200"
+            placeholder="例如：浏览器、系统和环境；未知可填“未知”"
+            :disabled="busy"
+        /></ElFormItem>
+        <ElFormItem label="严重程度" required
+          ><ElSelect v-model="form.severity" :disabled="busy"
+            ><ElOption value="BLOCKER" label="阻断" /><ElOption value="CRITICAL" label="严重" /><ElOption
+              value="MAJOR"
+              label="主要" /><ElOption value="MINOR" label="轻微" /></ElSelect
         ></ElFormItem>
       </div>
       <div class="work-form-grid">
@@ -354,7 +349,47 @@ function submit() {
               : '需求由产品或项目经理负责、评审和验收。'
         }}
       </p>
-      <ElFormItem v-if="!taskBasic" label="协作者"
+      <ElButton
+        v-if="form.type === 'BUG' || (form.type === 'TASK' && mode === 'create')"
+        text
+        type="primary"
+        class="work-more-toggle"
+        :aria-expanded="showExtra"
+        @click="showExtra = !showExtra"
+      >
+        {{
+          showExtra
+            ? '收起更多设置'
+            : form.type === 'BUG'
+              ? '更多设置（归属、协作者、版本与频率）'
+              : '展开更多设置（验收人、排期等）'
+        }}
+      </ElButton>
+      <div v-if="!compactExtras" class="work-form-grid">
+        <ElFormItem label="子系统"
+          ><ElSelect
+            v-model="form.subsystemId"
+            :disabled="busy || mode === 'edit' || Boolean(fixedSubsystemId)"
+            @change="changeScope"
+            ><ElOption value="" label="项目公共区" /><ElOption
+              v-for="sub in subsystems"
+              :key="sub.id"
+              :value="sub.id"
+              :label="sub.name" /></ElSelect></ElFormItem
+        ><ElFormItem label="父需求或任务"
+          ><ElSelect
+            v-model="form.parentId"
+            clearable
+            :disabled="busy || mode === 'edit'"
+            placeholder="不关联"
+            ><ElOption
+              v-for="parent in parents.filter((item) => item.subsystemId === (form.subsystemId || null))"
+              :key="parent.id"
+              :value="parent.id"
+              :label="`${parent.itemKey} · ${parent.title}`" /></ElSelect
+        ></ElFormItem>
+      </div>
+      <ElFormItem v-if="!compactExtras" label="协作者"
         ><ElSelect
           v-model="form.collaboratorIds"
           multiple
@@ -368,7 +403,7 @@ function submit() {
             :value="member.id"
             :label="`${member.displayName} (${member.username})`" /></ElSelect
       ></ElFormItem>
-      <div v-if="!taskBasic && form.type !== 'BUG'" class="work-form-grid">
+      <div v-if="!compactExtras && form.type !== 'BUG'" class="work-form-grid">
         <ElFormItem label="目标日期"
           ><input v-model="dateText" type="date" class="plain-input" :disabled="busy" /></ElFormItem
         ><ElFormItem label="估算工时"
@@ -382,41 +417,30 @@ function submit() {
             :disabled="busy"
         /></ElFormItem>
       </div>
-      <ElFormItem v-if="!taskBasic" label="目标版本"
+      <ElFormItem v-if="!compactExtras" label="目标版本"
         ><ElInput
           v-model="form.targetVersion"
           maxlength="64"
           placeholder="例如：v2.1，可暂不填写"
           :disabled="busy"
       /></ElFormItem>
-      <template v-if="form.type === 'BUG'"
-        ><div class="work-form-grid">
-          <ElFormItem label="严重程度"
-            ><ElSelect v-model="form.severity" :disabled="busy"
-              ><ElOption value="BLOCKER" label="阻断" /><ElOption value="CRITICAL" label="严重" /><ElOption
-                value="MAJOR"
-                label="主要" /><ElOption value="MINOR" label="轻微" /></ElSelect></ElFormItem
-          ><ElFormItem label="发现版本"
-            ><ElInput
-              v-model="form.detectedVersion"
-              maxlength="64"
-              placeholder="未知可填“未知”"
-              :disabled="busy"
-          /></ElFormItem>
-        </div>
-        <ElFormItem label="发现环境"
+
+      <div v-if="form.type === 'BUG' && !compactExtras" class="work-form-grid">
+        <ElFormItem label="发现版本"
           ><ElInput
-            v-model="form.environment"
-            maxlength="200"
+            v-model="form.detectedVersion"
+            maxlength="64"
             placeholder="未知可填“未知”"
-            :disabled="busy" /></ElFormItem
-        ><ElFormItem label="发生频率"
+            :disabled="busy"
+        /></ElFormItem>
+        <ElFormItem label="发生频率"
           ><ElInput
             v-model="form.frequency"
             maxlength="24"
             placeholder="例如：每次、偶发、未知"
-            :disabled="busy" /></ElFormItem
-      ></template>
+            :disabled="busy"
+        /></ElFormItem>
+      </div>
       <div class="rich-attachments">
         <input
           ref="fileInput"

@@ -38,7 +38,7 @@ backend/
     inbox.go              按当前访问权过滤通知与待办
     maintenance.go        显式迁移及账号初始化
   migrations/             两数据库的不可变 V1—V11 SQL
-  testdata/               91 个 API 路由契约
+  testdata/               92 个 API 路由契约
 
 ```
 

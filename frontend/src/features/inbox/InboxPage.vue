@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { notificationChannel, personalPath, workspacePage } from '../../shared/workspace-navigation'
+import type { NotificationChannel } from '../../shared/workspace-navigation'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { fixedVersionUrl } from '../documents/api'
@@ -20,7 +23,32 @@ import {
 } from './api'
 import type { InboxCounts, Notification, ScheduleNotification, Todo, WorkNotification } from './api'
 
-const tab = ref<'notifications' | 'todos' | 'work' | 'schedule'>('todos')
+const props = withDefaults(
+  defineProps<{ embedded?: boolean; section?: 'todos' | 'updates'; channel?: NotificationChannel }>(),
+  { section: 'todos', channel: 'notifications' },
+)
+const emit = defineEmits<{ counts: [value: InboxCounts] }>()
+const route = useRoute()
+const router = useRouter()
+const tab = computed<'notifications' | 'todos' | 'work' | 'schedule'>(() =>
+  props.section === 'todos' ? 'todos' : notificationChannel(props.channel),
+)
+const noticeOptions = computed(() => [
+  { value: 'notifications' as const, label: `资料通知 · ${counts.value.unreadNotifications}` },
+  { value: 'work' as const, label: `工作项 · ${counts.value.unreadWorkNotifications}` },
+  { value: 'schedule' as const, label: `排期 · ${counts.value.unreadScheduleNotifications}` },
+])
+function changeChannel(value: NotificationChannel) {
+  void router.push(personalPath('updates', { channel: value }))
+}
+function changePage(value: number) {
+  void router.push(
+    personalPath(props.section, { channel: props.channel, status: todoStatus.value, page: String(value) }),
+  )
+}
+function changeTodoStatus(value: 'OPEN' | 'DONE' | 'CANCELLED') {
+  void router.push(personalPath('todos', { status: value }))
+}
 const todoStatus = ref<'OPEN' | 'DONE' | 'CANCELLED'>('OPEN')
 const notificationPage = ref(1)
 const todoPage = ref(1)
@@ -66,6 +94,7 @@ const workEventLabel = (value: string, type: string) =>
         } as Record<string, string>
       )[value] || value
 let requestId = 0
+let disposed = false
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refresh(silent = false) {
   if (silent && (busy.value || acting.value)) return
@@ -82,6 +111,7 @@ async function refresh(silent = false) {
     ])
     if (current === requestId) {
       counts.value = summary
+      emit('counts', summary)
       notifications.value = notices.items
       notificationTotal.value = notices.total
       workNotifications.value = workNotices.items
@@ -113,10 +143,21 @@ async function read(id: string) {
   }
 }
 async function done(id: string) {
+  const originalPage = todoPage.value
+  const originalStatus = todoStatus.value
   acting.value = id
   try {
     await completeTodo(id)
-    if (todos.value.length === 1 && todoPage.value > 1) todoPage.value -= 1
+    if (
+      !disposed &&
+      props.section === 'todos' &&
+      todoPage.value === originalPage &&
+      todoStatus.value === originalStatus &&
+      todos.value.length === 1 &&
+      originalPage > 1
+    ) {
+      await router.replace(personalPath('todos', { status: originalStatus, page: String(originalPage - 1) }))
+    }
     announceInboxChange()
     await load()
   } catch (cause) {
@@ -149,21 +190,29 @@ async function readSchedule(id: string) {
     acting.value = ''
   }
 }
-watch(todoStatus, () => {
-  todoPage.value = 1
-  load()
-})
+watch(
+  () => [props.section, props.channel, route.query.page, route.query.status],
+  () => {
+    const currentPage = workspacePage(route.query.page)
+    notificationPage.value = workPage.value = schedulePage.value = todoPage.value = currentPage
+    todoStatus.value =
+      route.query.status === 'DONE' || route.query.status === 'CANCELLED' ? route.query.status : 'OPEN'
+    void load()
+  },
+  { immediate: true },
+)
 onMounted(() => {
-  load()
   timer = globalThis.setInterval(() => refresh(true), 30_000)
 })
 onUnmounted(() => {
+  disposed = true
+  requestId++
   if (timer !== undefined) globalThis.clearInterval(timer)
 })
 </script>
 <template>
   <section>
-    <div class="page-heading">
+    <div v-if="!embedded" class="page-heading">
       <div>
         <span class="eyebrow">MY WORK</span>
         <h1>通知与待办</h1>
@@ -171,24 +220,27 @@ onUnmounted(() => {
           这里处理资料确认和协作消息；需要执行或验收的任务，请进入“我的工作项”。标记已读不会改变工作状态。
         </p>
       </div>
-      <RouterLink to="/work-items/mine"><ElButton type="primary">我的工作项</ElButton></RouterLink>
+      <RouterLink to="/my-work?tab=work"><ElButton type="primary">我的工作项</ElButton></RouterLink>
     </div>
-    <SegmentedControl
-      v-model="tab"
-      label="通知类别"
-      class="section-tabs"
-      :options="[
-        { value: 'todos', label: `资料待办 · ${counts.openTodos}` },
-        { value: 'notifications', label: `资料通知 · ${counts.unreadNotifications}` },
-        { value: 'work', label: `工作项 · ${counts.unreadWorkNotifications}` },
-        { value: 'schedule', label: `排期 · ${counts.unreadScheduleNotifications}` },
-      ]"
-    />
+    <p v-if="section === 'todos'" class="workspace-view-help">
+      确认资料版本和处理提及；这些待办与工作项状态分别记录。
+    </p>
+    <template v-else>
+      <SegmentedControl
+        :model-value="notificationChannel(channel)"
+        label="通知类别"
+        class="section-tabs"
+        :options="noticeOptions"
+        @update:model-value="changeChannel"
+      />
+      <p class="workspace-view-help">标记已读只处理消息，不会确认资料或完成工作项。</p>
+    </template>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
     <template v-else-if="tab === 'todos'">
       <SegmentedControl
-        v-model="todoStatus"
+        :model-value="todoStatus"
+        @update:model-value="changeTodoStatus"
         label="待办状态"
         class="list-filter"
         :options="[
@@ -235,7 +287,7 @@ onUnmounted(() => {
         :total="todoTotal"
         layout="prev, pager, next"
         class="pagination"
-        @current-change="load"
+        @current-change="changePage"
       />
     </template>
     <template v-else-if="tab === 'notifications'"
@@ -269,7 +321,7 @@ onUnmounted(() => {
         :total="notificationTotal"
         layout="prev, pager, next"
         class="pagination"
-        @current-change="load"
+        @current-change="changePage"
       />
     </template>
     <template v-else-if="tab === 'work'"
@@ -289,7 +341,12 @@ onUnmounted(() => {
             {{ item.projectKey }} · {{ item.itemKey }}{{ item.readAt ? ' · 已读' : ' · 未读' }}
           </p>
           <div class="inbox-actions">
-            <RouterLink :to="workUrl(item.projectId, item.itemId)"><ElButton>查看工作项</ElButton></RouterLink
+            <RouterLink
+              :to="{
+                path: workUrl(item.projectId, item.itemId),
+                query: { from: personalPath('updates', { channel: 'work', page: String(workPage) }) },
+              }"
+              ><ElButton>查看工作项</ElButton></RouterLink
             ><ElButton
               v-if="!item.readAt"
               type="primary"
@@ -307,7 +364,7 @@ onUnmounted(() => {
         :total="workTotal"
         layout="prev, pager, next"
         class="pagination"
-        @current-change="load"
+        @current-change="changePage"
     /></template>
     <template v-else
       ><div v-if="!scheduleNotifications.length" class="state-card empty-card">
@@ -322,7 +379,8 @@ onUnmounted(() => {
           <h2>{{ item.projectKey }} · 排期 v{{ item.versionNo }}</h2>
           <p class="muted">{{ item.readAt ? '已读' : '未读' }} · 查看当前有权访问的排期</p>
           <div class="inbox-actions">
-            <RouterLink :to="`/projects/${item.projectId}/schedule`"><ElButton>查看排期</ElButton></RouterLink
+            <RouterLink :to="`/projects/${item.projectId}/plan/workload`"
+              ><ElButton>查看排期</ElButton></RouterLink
             ><ElButton
               v-if="!item.readAt"
               type="primary"
@@ -340,7 +398,7 @@ onUnmounted(() => {
         :total="scheduleTotal"
         layout="prev, pager, next"
         class="pagination"
-        @current-change="load"
+        @current-change="changePage"
     /></template>
   </section>
 </template>

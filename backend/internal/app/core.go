@@ -298,7 +298,7 @@ func (s *Store) Query(ctx context.Context, q runner, query string, args ...any) 
 	types, err := result.ColumnTypes()
 	must(err)
 	out := Rows{}
-	bools := []string{"enabled", "platform_admin", "restricted", "blocked", "resolved", "success", "draft_dirty"}
+	bools := []string{"enabled", "platform_admin", "restricted", "blocked", "resolved", "success", "draft_dirty", "milestone"}
 	for result.Next() {
 		values := make([]any, len(columns))
 		pointers := make([]any, len(columns))

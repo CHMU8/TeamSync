@@ -59,6 +59,7 @@
   "POST /api/v1/projects/{projectId}/archive",
   "POST /api/v1/projects/{projectId}/documents",
   "POST /api/v1/projects/{projectId}/documents/{documentId}/attachments",
+  "POST /api/v1/projects/{projectId}/documents/{documentId}/attachments/reuse",
   "POST /api/v1/projects/{projectId}/documents/{documentId}/comments",
   "POST /api/v1/projects/{projectId}/documents/{documentId}/comments/{commentId}/resolve",
   "POST /api/v1/projects/{projectId}/documents/{documentId}/follow",

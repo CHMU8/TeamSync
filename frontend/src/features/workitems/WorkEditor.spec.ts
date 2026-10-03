@@ -188,4 +188,42 @@ describe('工作项创建流程', () => {
       type: 'TASK',
     })
   })
+  it('BUG 必要信息可见，折叠更多设置后仍保留已填写的低频字段', async () => {
+    const wrapper = mount(WorkEditor, {
+      props: {
+        ...props(),
+        currentUserId: 'tester',
+        initial: {
+          ...emptyWorkInput('BUG'),
+          title: '问题',
+          environment: '浏览器',
+          stepsToReproduce: '步骤',
+          expectedResult: '预期',
+          actualResult: '实际',
+        },
+      },
+    })
+    wrappers.push(wrapper)
+    const fields = () => wrapper.findAllComponents(ElFormItem)
+    expect(fields().map((field) => field.props('label'))).toContain('发现环境')
+    expect(fields().map((field) => field.props('label'))).toContain('状态')
+    expect(fields().map((field) => field.props('label'))).not.toContain('发生频率')
+    await wrapper.get('.work-more-toggle').trigger('click')
+    await fields()
+      .find((field) => field.props('label') === '发现版本')!
+      .get('input')
+      .setValue('v2')
+    await fields()
+      .find((field) => field.props('label') === '发生频率')!
+      .get('input')
+      .setValue('偶发')
+    await wrapper.get('.work-more-toggle').trigger('click')
+    expect(fields().map((field) => field.props('label'))).not.toContain('发生频率')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      detectedVersion: 'v2',
+      frequency: '偶发',
+      reviewerId: 'tester',
+    })
+  })
 })

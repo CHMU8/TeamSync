@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { listMine, workStatusLabel, workStatusType, workTypeLabel, workUrl } from './api'
 import type { WorkSummary } from './api'
+import { personalPath, workspacePage } from '../../shared/workspace-navigation'
+
+defineProps<{ embedded?: boolean }>()
+const emit = defineEmits<{ count: [value: number] }>()
+const route = useRoute()
+const router = useRouter()
 
 const items = ref<WorkSummary[]>([])
 const total = ref(0)
@@ -22,6 +29,7 @@ async function load() {
     if (current === requestId) {
       items.value = result.items
       total.value = result.total
+      emit('count', result.total)
     }
   } catch (cause) {
     if (current === requestId) error.value = errorMessage(cause)
@@ -29,11 +37,21 @@ async function load() {
     if (current === requestId) busy.value = false
   }
 }
-onMounted(load)
+watch(
+  () => route.query.page,
+  (value) => {
+    page.value = workspacePage(value)
+    void load()
+  },
+  { immediate: true },
+)
+function changePage(value: number) {
+  void router.push(personalPath('work', { page: String(value) }))
+}
 </script>
 <template>
   <section>
-    <div class="page-heading">
+    <div v-if="!embedded" class="page-heading">
       <div>
         <span class="eyebrow">MY WORK ITEMS</span>
         <h1>我的工作项</h1>
@@ -55,7 +73,10 @@ onMounted(load)
       <RouterLink
         v-for="item in items"
         :key="item.id"
-        :to="{ path: workUrl(item.projectId, item.id), query: { from: '/work-items/mine' } }"
+        :to="{
+          path: workUrl(item.projectId, item.id),
+          query: { from: personalPath('work', { page: String(page) }) },
+        }"
         class="work-card"
         ><div class="work-card-title">
           <span class="project-key">{{ item.itemKey }}</span
@@ -83,7 +104,7 @@ onMounted(load)
       :total="total"
       layout="prev, pager, next"
       class="pagination"
-      @current-change="load"
+      @current-change="changePage"
     />
   </section>
 </template>

@@ -20,6 +20,9 @@ export interface PlanTask {
   sortOrder: number
   sourceWorkKey?: string | null
   sourceWorkStatus?: string | null
+  sourceWorkTitle?: string | null
+  sourceWorkOwnerId?: string | null
+  sourceWorkOwnerName?: string | null
 }
 export interface PlanDependency {
   predecessorId: string

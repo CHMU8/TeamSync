@@ -79,10 +79,9 @@ function accountAction(key: string) {
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><AppIcon name="projects" /> 项目空间</RouterLink>
         <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>
-        <RouterLink to="/work-items/mine" class="nav-item"><AppIcon name="tasks" /> 我的工作项</RouterLink>
-        <RouterLink to="/inbox" class="nav-item"
-          ><AppIcon name="inbox" /> 通知与待办
-          <strong v-if="openTodos" class="nav-count" title="未读通知与待处理事项合计">{{
+        <RouterLink to="/my-work" class="nav-item"
+          ><AppIcon name="tasks" /> 我的工作
+          <strong v-if="openTodos" class="nav-count" title="未读通知与资料待办合计">{{
             openTodos
           }}</strong></RouterLink
         >

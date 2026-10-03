@@ -767,6 +767,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	outsideAdmin.login("otheradmin", password)
 	testEntityWorkflow(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testProjectGantt(t, c, store, admin, clients, users, adminID)
+	testDocumentAttachmentReuse(t, c, store, admin, clients, users)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {
 		t.Fatal(err)

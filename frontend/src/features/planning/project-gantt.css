@@ -1220,3 +1220,20 @@
     width: min(300px, 100%);
   }
 }
+.gantt-linked-value {
+  display: block;
+  padding: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #6e6e73;
+}
+.gantt-source-note {
+  padding: 10px;
+  border-radius: 8px;
+  background: #edf5ff;
+  color: #52749b;
+  font-size: 11px;
+  line-height: 1.7;
+}

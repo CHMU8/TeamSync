@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import PlanNavigation from '../../shared/PlanNavigation.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
@@ -357,13 +358,14 @@ async function saveSettings() {
     <div class="page-heading">
       <div>
         <span class="eyebrow">PROJECT SCHEDULE</span>
-        <h1>人员工时与容量</h1>
+        <h1>人员负荷</h1>
         <p class="muted">
           按成员和日期安排工作项每天投入的小时数；经理发布后计入团队容量。任务日期、依赖和进度在项目甘特计划中编辑。
         </p>
       </div>
     </div>
     <ProjectNavigation :project-id="projectId()" />
+    <PlanNavigation :project-id="projectId()" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="7" animated class="state-card" />
     <template v-else-if="schedule && project">

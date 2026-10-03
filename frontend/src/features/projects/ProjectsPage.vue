@@ -65,7 +65,7 @@ onMounted(load)
         <p class="muted">先处理待办工作，或选择项目查看任务、资料和排期。左侧目录保留完整项目层级。</p>
       </div>
       <div class="heading-actions">
-        <RouterLink to="/work-items/mine"
+        <RouterLink to="/my-work?tab=work"
           ><ElButton type="primary"><AppIcon name="tasks" />处理我的工作</ElButton></RouterLink
         >
       </div>
@@ -138,7 +138,7 @@ onMounted(load)
           <div class="project-quick-links">
             <RouterLink :to="`/projects/${project.id}/work-items`">工作项 →</RouterLink>
             <RouterLink :to="`/projects/${project.id}/documents`">资料</RouterLink>
-            <RouterLink :to="`/projects/${project.id}/gantt`">甘特计划</RouterLink>
+            <RouterLink :to="`/projects/${project.id}/plan/timeline`">计划</RouterLink>
           </div>
         </article>
       </div>

@@ -189,6 +189,8 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
         :next-version-number="detail.document.latestVersionNumber + 1"
         :draft-dirty="detail.document.draftDirty"
         :archived="archived"
+        :reusable-version-id="detail.currentVersion?.id"
+        :reusable-attachment-count="detail.currentVersion?.attachments.length || 0"
         @changed="load"
         @published="published"
       />

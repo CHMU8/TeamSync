@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ActionMenu from '../../shared/ActionMenu.vue'
 import type { MenuAction } from '../../shared/icons'
+import { personalReturnPath } from '../../shared/workspace-navigation'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
@@ -58,6 +59,8 @@ const itemId = () => String(route.params.itemId)
 const detail = ref<WorkDetail | null>(null)
 const returnPath = computed(() => {
   const from = route.query.from
+  const workspace = personalReturnPath(from)
+  if (workspace) return workspace
   const list = `/projects/${projectId()}/work-items`
   const scope = detail.value?.item.subsystemId
   const subsystemList = scope ? `/projects/${projectId()}/subsystems/${scope}` : ''
@@ -478,7 +481,7 @@ watch(
 <template>
   <section>
     <RouterLink :to="returnPath" class="back-link"
-      >← {{ returnPath === '/work-items/mine' ? '返回我的工作项' : '返回工作项列表' }}</RouterLink
+      >← {{ returnPath.startsWith('/my-work') ? '返回我的工作' : '返回工作项列表' }}</RouterLink
     >
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">

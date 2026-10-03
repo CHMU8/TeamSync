@@ -3,14 +3,14 @@ import AppIcon from './AppIcon.vue'
 import { useRoute } from 'vue-router'
 
 import type { IconName } from './icons'
+import { projectPlanPath } from './workspace-navigation'
 const props = defineProps<{ projectId: string }>()
 const route = useRoute()
 const entries: { path: string; label: string; icon: IconName }[] = [
   { path: '', label: '概览', icon: 'projects' },
   { path: '/work-items', label: '工作项', icon: 'tasks' },
   { path: '/board', label: '看板', icon: 'portfolio' },
-  { path: '/gantt', label: '甘特计划', icon: 'gantt' },
-  { path: '/schedule', label: '人员工时', icon: 'calendar' },
+  { path: '/plan', label: '计划', icon: 'gantt' },
   { path: '/documents', label: '资料', icon: 'document' },
 ]
 function active(path: string) {
@@ -27,7 +27,7 @@ function active(path: string) {
     <RouterLink
       v-for="entry in entries"
       :key="entry.path"
-      :to="`/projects/${projectId}${entry.path}`"
+      :to="entry.path === '/plan' ? projectPlanPath(projectId) : `/projects/${projectId}${entry.path}`"
       :class="{ 'is-current': active(entry.path) }"
       :aria-current="active(entry.path) ? 'page' : undefined"
     >

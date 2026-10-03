@@ -1,0 +1,27 @@
+<script setup lang="ts">
+import { useRoute } from 'vue-router'
+import AppIcon from './AppIcon.vue'
+import { projectPlanPath } from './workspace-navigation'
+defineProps<{ projectId: string }>()
+const route = useRoute()
+</script>
+
+<template>
+  <div class="plan-view-navigation">
+    <nav class="workspace-view-switch" aria-label="计划视图">
+      <RouterLink
+        :to="projectPlanPath(projectId)"
+        :class="{ 'is-current': route.path.endsWith('/timeline') }"
+        :aria-current="route.path.endsWith('/timeline') ? 'page' : undefined"
+        ><AppIcon name="gantt" />任务时间线</RouterLink
+      >
+      <RouterLink
+        :to="projectPlanPath(projectId, 'workload')"
+        :class="{ 'is-current': route.path.endsWith('/workload') }"
+        :aria-current="route.path.endsWith('/workload') ? 'page' : undefined"
+        ><AppIcon name="users" />人员负荷</RouterLink
+      >
+    </nav>
+    <p>时间线安排任务日期；人员负荷安排每日计划工时。</p>
+  </div>
+</template>

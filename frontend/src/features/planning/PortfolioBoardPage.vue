@@ -149,8 +149,8 @@ onMounted(load)
           <RouterLink :to="`/projects/${card.project.id}/board`" class="inline-navigation"
             ><AppIcon name="portfolio" />任务看板</RouterLink
           >
-          <RouterLink :to="`/projects/${card.project.id}/schedule`" class="inline-navigation"
-            ><AppIcon name="calendar" />人员工时</RouterLink
+          <RouterLink :to="`/projects/${card.project.id}/plan/workload`" class="inline-navigation"
+            ><AppIcon name="calendar" />人员负荷</RouterLink
           >
           <RouterLink :to="`/projects/${card.project.id}`" class="inline-navigation"
             >项目详情 <AppIcon name="next"

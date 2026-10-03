@@ -2,6 +2,7 @@
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import PlanNavigation from '../../shared/PlanNavigation.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import type { MenuAction } from '../../shared/icons'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -29,6 +30,7 @@ import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workite
 import type { WorkSummary } from '../workitems/api'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
 import type { PlanGraph, PlanStatus, PlanTask, ProjectGanttPlan } from './project-gantt-api'
+import { planTaskTitle, planTaskOwnerId, planTaskStatus } from './plan-source'
 import {
   ganttColumns,
   ganttColumnStorageKey,
@@ -163,7 +165,7 @@ const shownRows = computed(() => {
   const byId = new Map(graph.value.tasks.map((task) => [task.id, task]))
   for (const row of allRows.value)
     if (
-      `${row.task.title} ${ownerName(row.task.ownerId)} ${row.task.sourceWorkKey || ''}`
+      `${planTaskTitle(row.task)} ${row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))} ${row.task.sourceWorkKey || ''}`
         .toLocaleLowerCase()
         .includes(text)
     ) {
@@ -176,7 +178,7 @@ const shownRows = computed(() => {
   return allRows.value.filter((row) => visible.has(row.task.id))
 })
 const timing = computed(() => timingWindows(renderedGraph.value, project.value?.project.targetDate || null))
-const nameById = computed(() => new Map(graph.value.tasks.map((task) => [task.id, task.title])))
+const nameById = computed(() => new Map(graph.value.tasks.map((task) => [task.id, planTaskTitle(task)])))
 const predecessors = (id: string) =>
   graph.value.dependencies
     .filter((edge) => edge.successorId === id)
@@ -498,7 +500,7 @@ async function openProperty(id: string, field: 'owner' | 'notes' | 'predecessors
   select(id, true)
   await nextTick()
   const label = {
-    owner: '计划负责人',
+    owner: selectedTask.value?.sourceWorkId ? '来源业务负责人' : '计划负责人',
     notes: '计划任务备注',
     predecessors: '前置任务',
     successors: '后置任务',
@@ -600,7 +602,7 @@ function setMilestone(value: boolean) {
 }
 function linkWork(id: string | null) {
   const work = works.value.find((item) => item.id === id)
-  const title = selectedTask.value?.title
+  if (selectedTask.value?.sourceWorkId === id) return
   updateTask(
     selectedId.value,
     work
@@ -609,9 +611,22 @@ function linkWork(id: string | null) {
           subsystemId: work.subsystemId,
           sourceWorkKey: work.itemKey,
           sourceWorkStatus: work.status,
-          ...(title === '新任务' ? { title: work.title } : {}),
+          title: work.title,
+          ownerId: members.value.some((member) => member.id === work.ownerId && member.enabled)
+            ? work.ownerId
+            : null,
+          sourceWorkTitle: work.title,
+          sourceWorkOwnerId: work.ownerId,
+          sourceWorkOwnerName: ownerName(work.ownerId),
         }
-      : { sourceWorkId: null, sourceWorkKey: null, sourceWorkStatus: null },
+      : {
+          sourceWorkId: null,
+          sourceWorkKey: null,
+          sourceWorkStatus: null,
+          sourceWorkTitle: null,
+          sourceWorkOwnerId: null,
+          sourceWorkOwnerName: null,
+        },
   )
 }
 function setPredecessors(ids: string[]) {
@@ -667,6 +682,9 @@ function importWork() {
       task.sourceWorkId = work.id
       task.sourceWorkKey = work.itemKey
       task.sourceWorkStatus = work.status
+      task.sourceWorkTitle = work.title
+      task.sourceWorkOwnerId = work.ownerId
+      task.sourceWorkOwnerName = ownerName(work.ownerId)
       task.ownerId = members.value.some((member) => member.id === work.ownerId && member.enabled)
         ? work.ownerId
         : null
@@ -891,8 +909,8 @@ onBeforeUnmount(() => {
     <div class="gantt-page-heading">
       <div>
         <RouterLink :to="`/projects/${pid()}`" class="back-link">← 返回项目</RouterLink>
-        <h1>{{ project?.project.name || '项目' }} <span>甘特计划</span></h1>
-        <p>这里安排任务时间、依赖和进度；“人员工时”按成员和日期分配工作小时。</p>
+        <h1>{{ project?.project.name || '项目' }} <span>任务时间线</span></h1>
+        <p>安排任务日期、依赖和计划进度。</p>
       </div>
       <div class="gantt-heading-actions">
         <ElButton class="canvas-focus-button" @click="focusMode = !focusMode"
@@ -901,6 +919,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <ProjectNavigation v-if="!focusMode" :project-id="pid()" />
+    <PlanNavigation v-if="!focusMode" :project-id="pid()" />
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="loadError" class="state-card">
       <ElAlert :title="loadError" type="error" :closable="false" show-icon /><ElButton @click="load"
@@ -1156,17 +1175,17 @@ onBeforeUnmount(() => {
                       <button
                         v-if="row.summary"
                         class="gantt-tree-toggle"
-                        :aria-label="`${collapsed.has(row.task.id) ? '展开' : '收起'} ${row.task.title}`"
+                        :aria-label="`${collapsed.has(row.task.id) ? '展开' : '收起'} ${planTaskTitle(row.task)}`"
                         @click.stop="toggle(row.task.id)"
                       >
                         {{ collapsed.has(row.task.id) ? '▸' : '▾' }}</button
                       ><span v-else class="gantt-tree-spacer">{{ row.task.milestone ? '◆' : '·' }}</span>
                       <input
                         class="plan-task-name"
-                        :value="row.task.title"
-                        :aria-label="`任务名称 ${row.task.title}`"
-                        :title="row.task.title"
-                        :readonly="!canEdit"
+                        :value="planTaskTitle(row.task)"
+                        :aria-label="`任务名称 ${planTaskTitle(row.task)}`"
+                        :title="planTaskTitle(row.task)"
+                        :readonly="!canEdit || !!row.task.sourceWorkId"
                         maxlength="200"
                         @input="
                           updateTask(row.task.id, { title: inputValue($event) }, `title-${row.task.id}`)
@@ -1188,7 +1207,7 @@ onBeforeUnmount(() => {
                         type="date"
                         class="gantt-cell-date"
                         :value="(column.key === 'startDate' ? row.startDate : row.endDate) || ''"
-                        :aria-label="`${column.label} ${row.task.title}`"
+                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
                         :disabled="!canEdit || row.summary"
                         min="2000-01-01"
                         max="2099-12-31"
@@ -1198,7 +1217,7 @@ onBeforeUnmount(() => {
                         <input
                           type="number"
                           :value="row.duration"
-                          :aria-label="`工期 ${row.task.title}`"
+                          :aria-label="`工期 ${planTaskTitle(row.task)}`"
                           min="1"
                           max="3651"
                           :disabled="!canEdit || row.summary || row.task.milestone"
@@ -1209,7 +1228,7 @@ onBeforeUnmount(() => {
                         <input
                           type="number"
                           :value="row.progress"
-                          :aria-label="`进度 ${row.task.title}`"
+                          :aria-label="`进度 ${planTaskTitle(row.task)}`"
                           min="0"
                           max="100"
                           :disabled="!canEdit || row.summary"
@@ -1220,7 +1239,7 @@ onBeforeUnmount(() => {
                         v-else-if="column.key === 'predecessors' || column.key === 'successors'"
                         type="button"
                         class="gantt-cell-detail"
-                        :aria-label="`编辑${column.label} ${row.task.title}`"
+                        :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
                         :title="
                           names(
                             column.key === 'predecessors'
@@ -1241,7 +1260,7 @@ onBeforeUnmount(() => {
                       <select
                         v-else-if="column.key === 'priority'"
                         class="gantt-cell-select"
-                        :aria-label="`优先级 ${row.task.title}`"
+                        :aria-label="`优先级 ${planTaskTitle(row.task)}`"
                         :value="row.task.priority ?? ''"
                         :disabled="!canEdit"
                         @change="
@@ -1259,11 +1278,19 @@ onBeforeUnmount(() => {
                         v-else-if="column.key === 'owner' || column.key === 'notes'"
                         type="button"
                         class="gantt-cell-detail"
-                        :aria-label="`编辑${column.label} ${row.task.title}`"
-                        :title="column.key === 'owner' ? ownerName(row.task.ownerId) : row.task.notes"
+                        :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
+                        :title="
+                          column.key === 'owner'
+                            ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
+                            : row.task.notes
+                        "
                         @click.stop="openProperty(row.task.id, column.key)"
                       >
-                        {{ column.key === 'owner' ? ownerName(row.task.ownerId) : row.task.notes || '—' }}
+                        {{
+                          column.key === 'owner'
+                            ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
+                            : row.task.notes || '—'
+                        }}
                       </button>
                       <input
                         v-else-if="column.key === 'actualStartDate' || column.key === 'actualEndDate'"
@@ -1272,16 +1299,22 @@ onBeforeUnmount(() => {
                         :value="
                           (column.key === 'actualStartDate' ? row.actualStartDate : row.actualEndDate) || ''
                         "
-                        :aria-label="`${column.label} ${row.task.title}`"
+                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
                         :disabled="!canEdit || row.summary"
                         min="2000-01-01"
                         max="2099-12-31"
                         @change="changeActualDate(row.task.id, column.key, inputValue($event))"
                       />
+                      <span
+                        v-else-if="column.key === 'status' && row.task.sourceWorkId"
+                        class="gantt-linked-value"
+                        :title="`来源工作状态：${planTaskStatus(row.task)}`"
+                        >{{ planTaskStatus(row.task) }}</span
+                      >
                       <select
                         v-else-if="column.key === 'status'"
                         class="gantt-cell-select"
-                        :aria-label="`状态 ${row.task.title}`"
+                        :aria-label="`状态 ${planTaskTitle(row.task)}`"
                         :value="row.status"
                         :disabled="!canEdit || row.summary"
                         @change="updateTask(row.task.id, { status: inputValue($event) as PlanStatus })"
@@ -1293,7 +1326,7 @@ onBeforeUnmount(() => {
                       <span
                         v-else
                         class="gantt-cell-derived"
-                        :aria-label="`${column.label} ${row.task.title}`"
+                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
                         :title="`按可见任务的依赖和项目目标日期计算：${timingValue(row.task.id, column.key) || '未排期'}`"
                         >{{ timingValue(row.task.id, column.key) || '—' }}</span
                       >
@@ -1316,8 +1349,8 @@ onBeforeUnmount(() => {
                       :style="{ left: `${barLeft(row)}px`, width: `${barWidth(row)}px` }"
                       role="button"
                       tabindex="0"
-                      :aria-label="`时间条 ${row.task.title}`"
-                      :title="`${row.task.title} · ${row.startDate} 至 ${row.endDate} · ${row.progress}%`"
+                      :aria-label="`时间条 ${planTaskTitle(row.task)}`"
+                      :title="`${planTaskTitle(row.task)} · ${row.startDate} 至 ${row.endDate} · ${row.progress}%`"
                       @pointerdown="startDrag($event, row, 'move')"
                       @keydown.enter.stop="select(row.task.id, true)"
                     >
@@ -1329,24 +1362,24 @@ onBeforeUnmount(() => {
                       <span
                         v-if="!row.task.milestone && !row.summary && barWidth(row) > 95"
                         class="gantt-bar-label"
-                        >{{ row.task.title }}</span
+                        >{{ planTaskTitle(row.task) }}</span
                       >
                       <span
                         v-if="canEdit && !row.summary && !row.task.milestone"
                         class="gantt-resize gantt-resize-start"
-                        :aria-label="`调整开始日期 ${row.task.title}`"
+                        :aria-label="`调整开始日期 ${planTaskTitle(row.task)}`"
                         @pointerdown.stop="startDrag($event, row, 'start')"
                       ></span>
                       <span
                         v-if="canEdit && !row.summary && !row.task.milestone"
                         class="gantt-resize gantt-resize-end"
-                        :aria-label="`调整完成日期 ${row.task.title}`"
+                        :aria-label="`调整完成日期 ${planTaskTitle(row.task)}`"
                         @pointerdown.stop="startDrag($event, row, 'end')"
                       ></span>
                       <span
                         v-if="row.task.milestone || barWidth(row) <= 95 || row.summary"
                         class="gantt-bar-outside-label"
-                        >{{ row.task.title }}</span
+                        >{{ planTaskTitle(row.task) }}</span
                       >
                     </div>
                   </div>
@@ -1374,8 +1407,9 @@ onBeforeUnmount(() => {
             <div v-if="selected && selectedTask" class="gantt-properties-body">
               <ElFormItem label="名称"
                 ><ElInput
-                  :model-value="selectedTask.title"
+                  :model-value="planTaskTitle(selectedTask)"
                   :disabled="!canEdit"
+                  :readonly="!!selectedTask.sourceWorkId"
                   maxlength="200"
                   aria-label="属性任务名称"
                   @update:model-value="updateTask(selectedId, { title: $event }, `title-${selectedId}`)"
@@ -1454,8 +1488,15 @@ onBeforeUnmount(() => {
                     />
                   </ElSelect>
                 </ElFormItem>
-                <ElFormItem label="状态">
+                <ElFormItem :label="selectedTask.sourceWorkId ? '来源工作状态' : '计划状态'">
+                  <ElInput
+                    v-if="selectedTask.sourceWorkId"
+                    :model-value="planTaskStatus(selectedTask)"
+                    readonly
+                    aria-label="来源工作状态"
+                  />
                   <ElSelect
+                    v-else
                     :model-value="selected.status"
                     :disabled="!canEdit || selected.summary"
                     aria-label="属性状态"
@@ -1495,8 +1536,17 @@ onBeforeUnmount(() => {
                 /></ElFormItem>
               </div>
               <p class="gantt-calculation-note">实际日期由人填写；最早和最晚日期按依赖及项目目标日期计算。</p>
-              <ElFormItem label="负责人"
-                ><ElSelect
+              <p v-if="selectedTask.sourceWorkId" class="gantt-source-note">
+                名称、业务负责人和工作状态来自关联工作项；日期、计划进度和备注在计划中维护。
+              </p>
+              <ElFormItem :label="selectedTask.sourceWorkId ? '来源业务负责人' : '计划负责人'">
+                <ElInput
+                  v-if="selectedTask.sourceWorkId"
+                  :model-value="selectedTask.sourceWorkOwnerName || ownerName(planTaskOwnerId(selectedTask))"
+                  readonly
+                  aria-label="来源业务负责人" />
+                <ElSelect
+                  v-else
                   :model-value="selectedTask.ownerId"
                   clearable
                   filterable
@@ -1531,7 +1581,7 @@ onBeforeUnmount(() => {
                   ><ElOption
                     v-for="row in parentOptions"
                     :key="row.task.id"
-                    :label="`${'  '.repeat(row.depth)}${row.task.title}`"
+                    :label="`${'  '.repeat(row.depth)}${planTaskTitle(row.task)}`"
                     :value="row.task.id" /></ElSelect
               ></ElFormItem>
               <ElFormItem label="计划范围"
@@ -1581,7 +1631,7 @@ onBeforeUnmount(() => {
                   ><ElOption
                     v-for="row in predecessorOptions"
                     :key="row.task.id"
-                    :label="row.task.title"
+                    :label="planTaskTitle(row.task)"
                     :value="row.task.id" /></ElSelect
               ></ElFormItem>
               <div
@@ -1617,7 +1667,7 @@ onBeforeUnmount(() => {
                   <ElOption
                     v-for="row in successorOptions"
                     :key="row.task.id"
-                    :label="row.task.title"
+                    :label="planTaskTitle(row.task)"
                     :value="row.task.id"
                   /> </ElSelect
               ></ElFormItem>
