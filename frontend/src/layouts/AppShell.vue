@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElAvatar, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 import { useAuthStore } from '../features/auth/store'
 import { errorMessage } from '../shared/http'
+import { confirmContextLeave } from '../shared/navigation-guards'
 import { getInboxCounts, inboxPendingCount } from '../features/inbox/api'
 
 import ProjectSidebarTree from '../features/projects/ProjectSidebarTree.vue'
@@ -41,6 +42,7 @@ async function switchRole(value: unknown) {
   if (busy.value || value === auth.user?.activeRole) return
   const option = auth.user?.roleOptions?.find((role) => role.role === value)
   if (!option) return
+  if (!(await confirmContextLeave()) || busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -53,6 +55,7 @@ async function switchRole(value: unknown) {
   }
 }
 async function logout() {
+  if (busy.value || !(await confirmContextLeave()) || busy.value) return
   busy.value = true
   try {
     await auth.logout()

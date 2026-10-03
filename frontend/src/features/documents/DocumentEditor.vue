@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -13,6 +13,7 @@ import {
   ElSelect,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import { registerContextLeaveCheck } from '../../shared/navigation-guards'
 import {
   attachmentPreviewUrl,
   attachmentUrl,
@@ -72,6 +73,10 @@ const savedFields = ref<DraftFields>({
   openApiSource: props.draft.openapiJson || '',
 })
 const uploadingImages = ref(0)
+const leaveDialog = ref(false)
+let resolveLeave: ((value: boolean) => void) | undefined
+let leaveDecision: Promise<boolean> | undefined
+let initialized = false
 const unsaved = computed(
   () =>
     form.title !== savedFields.value.title ||
@@ -84,6 +89,8 @@ const unsaved = computed(
 watch(
   () => props.draft,
   (draft) => {
+    // A delayed refresh must not replace edits made after the last save.
+    if (initialized && unsaved.value) return
     const fields = {
       title: draft.title,
       summary: draft.summary,
@@ -96,14 +103,15 @@ watch(
     savedFields.value = fields
     localRevision.value = draft.revision
     localAttachments.value = [...draft.attachments]
+    initialized = true
   },
   { immediate: true },
 )
 async function save() {
-  if (busy.value || uploadingImages.value || props.archived) return
+  if (busy.value || uploadingImages.value || props.archived) return false
   if (form.summary.length > 2000 || form.body.length > 200_000) {
     error.value = '摘要不能超过 2000 字符，正文不能超过 20 万字符'
-    return
+    return false
   }
   busy.value = true
   error.value = ''
@@ -116,12 +124,56 @@ async function save() {
     savedFields.value = { ...form }
     ElMessage.success('草稿已保存，不会发送更新通知')
     emit('changed')
+    return true
   } catch (cause) {
     error.value = errorMessage(cause)
+    return false
   } finally {
     busy.value = false
   }
 }
+function finishLeave(value: boolean) {
+  leaveDialog.value = false
+  resolveLeave?.(value)
+  resolveLeave = undefined
+  leaveDecision = undefined
+}
+async function saveAndLeave() {
+  if (await save()) finishLeave(true)
+}
+function discardAndLeave() {
+  Object.assign(form, savedFields.value)
+  finishLeave(true)
+}
+function confirmLeave(): Promise<boolean> {
+  if (busy.value || uploadingImages.value) {
+    error.value = '正在保存或上传，请完成后再离开'
+    return Promise.resolve(false)
+  }
+  if (!unsaved.value) return Promise.resolve(true)
+  if (leaveDecision) return leaveDecision
+  leaveDialog.value = true
+  leaveDecision = new Promise<boolean>((resolve) => {
+    resolveLeave = resolve
+  })
+  return leaveDecision
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!unsaved.value && !busy.value && !uploadingImages.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+let removeContextCheck: (() => void) | undefined
+onMounted(() => {
+  globalThis.addEventListener('beforeunload', beforeUnload)
+  removeContextCheck = registerContextLeaveCheck(confirmLeave)
+})
+onBeforeUnmount(() => {
+  removeContextCheck?.()
+  globalThis.removeEventListener('beforeunload', beforeUnload)
+  finishLeave(false)
+})
+defineExpose({ confirmLeave, unsaved })
 async function reuseAttachments() {
   if (!props.reusableVersionId || busy.value || uploadingImages.value || props.archived) return
   if (unsaved.value) {
@@ -465,5 +517,21 @@ async function publish() {
         ></template
       ></ElDialog
     >
+    <ElDialog
+      v-model="leaveDialog"
+      title="草稿尚未保存"
+      width="min(480px, 94vw)"
+      :close-on-click-modal="false"
+      :show-close="false"
+      :close-on-press-escape="false"
+    >
+      <p>本次输入尚未保存。保存后继续，或回到草稿继续编辑。</p>
+      <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
+      <template #footer>
+        <ElButton :disabled="busy" @click="discardAndLeave">放弃修改</ElButton>
+        <ElButton :disabled="busy" @click="finishLeave(false)">继续编辑</ElButton>
+        <ElButton type="primary" :loading="busy" @click="saveAndLeave">保存并继续</ElButton>
+      </template>
+    </ElDialog>
   </article>
 </template>

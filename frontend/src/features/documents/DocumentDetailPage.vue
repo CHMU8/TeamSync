@@ -3,7 +3,7 @@ import SegmentedControl from '../../shared/SegmentedControl.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
@@ -33,6 +33,15 @@ const project = ref<ProjectDetail | null>(null)
 const versions = ref<Version[]>([])
 const fixedVersion = ref<Version | null>(null)
 const tab = ref<'published' | 'draft' | 'versions' | 'discussion'>('published')
+const editor = ref<{ confirmLeave: () => Promise<boolean> } | null>(null)
+const canLeaveDraft = () => tab.value !== 'draft' || (editor.value?.confirmLeave() ?? true)
+async function changeTab(value: string) {
+  if (value !== 'published' && value !== 'draft' && value !== 'versions' && value !== 'discussion') return
+  if (value === tab.value) return
+  if (await canLeaveDraft()) tab.value = value
+}
+onBeforeRouteLeave(canLeaveDraft)
+onBeforeRouteUpdate(canLeaveDraft)
 const compareId = ref('')
 const selectedLine = ref<number | null>(null)
 const busy = ref(true)
@@ -48,9 +57,11 @@ const compareVersion = computed(
   () => versions.value.find((version) => version.id === compareId.value) || null,
 )
 let requestId = 0
-async function load() {
+let loadedResource = ''
+async function load(silent = false) {
+  const resource = `${projectId()}/${documentId()}/${fixedVersionId() || ''}`
   const current = ++requestId
-  busy.value = true
+  if (!silent) busy.value = true
   error.value = ''
   try {
     const [currentDetail, currentProject, history, selected] = await Promise.all([
@@ -64,8 +75,11 @@ async function load() {
       project.value = currentProject
       versions.value = history
       fixedVersion.value = selected
-      if (!currentDetail.currentVersion && currentDetail.draft && !fixedVersionId()) tab.value = 'draft'
-      else if (fixedVersionId()) tab.value = 'published'
+      if (resource !== loadedResource) {
+        tab.value =
+          !currentDetail.currentVersion && currentDetail.draft && !fixedVersionId() ? 'draft' : 'published'
+        loadedResource = resource
+      }
       if (history.length > 1)
         compareId.value =
           history.find((item) => item.id !== (selected?.id || currentDetail.currentVersion?.id))?.id || ''
@@ -108,9 +122,13 @@ function lineSelected(line: number) {
 }
 function published() {
   tab.value = 'published'
-  load()
+  load(true)
 }
-watch(() => [route.params.id, route.params.documentId, route.params.versionId], load, { immediate: true })
+watch(
+  () => [route.params.id, route.params.documentId, route.params.versionId],
+  () => load(),
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -118,7 +136,7 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
     <RouterLink :to="`/projects/${projectId()}/documents`" class="back-link">← 返回资料中心</RouterLink>
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">
-      <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
+      <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load()"
         >重试</ElButton
       >
     </div>
@@ -160,7 +178,8 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
         >
       </div>
       <SegmentedControl
-        v-model="tab"
+        :model-value="tab"
+        @update:model-value="changeTab"
         label="资料视图"
         class="section-tabs"
         :options="[
@@ -182,6 +201,7 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
       />
       <DocumentEditor
         v-else-if="tab === 'draft' && detail.draft && !fixedVersionId()"
+        ref="editor"
         :draft="detail.draft"
         :type="detail.document.type"
         :project-id="projectId()"
@@ -191,7 +211,7 @@ watch(() => [route.params.id, route.params.documentId, route.params.versionId], 
         :archived="archived"
         :reusable-version-id="detail.currentVersion?.id"
         :reusable-attachment-count="detail.currentVersion?.attachments.length || 0"
-        @changed="load"
+        @changed="load(true)"
         @published="published"
       />
       <article v-else-if="tab === 'versions'" class="detail-panel section-panel">

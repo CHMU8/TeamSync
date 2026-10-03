@@ -82,6 +82,8 @@ const memberName = (id: string | null) =>
   projectMembers.value.find((m) => m.id === id)?.displayName || '未指派'
 let requestId = 0
 let scopeRequestId = 0
+let consumedCreationPath = ''
+let creationRequestId = 0
 async function load() {
   const current = ++requestId
   busy.value = true
@@ -149,9 +151,18 @@ async function openCreate(type: WorkType, parentId: string | null = null) {
     !availableTypes.value.includes(type)
   )
     return
+  const creation = ++creationRequestId
+  const requestedProject = projectId()
+  const requestedScope = subsystemId.value
   saveError.value = ''
   try {
-    const parent = parentId ? (await getWork(projectId(), parentId)).item : null
+    const parent = parentId ? (await getWork(requestedProject, parentId)).item : null
+    if (
+      creation !== creationRequestId ||
+      requestedProject !== projectId() ||
+      requestedScope !== subsystemId.value
+    )
+      return
     if (parent && subsystemId.value && parent.subsystemId !== subsystemId.value)
       throw new Error('父工作项不属于当前子系统')
     form.value = parent ? taskFromParent(parent) : emptyWorkInput(type, subsystemId.value || null)
@@ -182,6 +193,11 @@ watch(
   () => route.fullPath,
   async () => {
     const requestedPath = route.fullPath
+    if (requestedPath === consumedCreationPath) {
+      consumedCreationPath = ''
+      return
+    }
+    creationRequestId += 1
     const type =
       typeof route.query.type === 'string' && ['REQUIREMENT', 'TASK', 'BUG'].includes(route.query.type)
         ? route.query.type
@@ -206,7 +222,13 @@ watch(
       const query = { ...route.query }
       delete query.create
       delete query.parentId
+      const destination = router.resolve({ path: route.path, query, hash: route.hash }).fullPath
+      consumedCreationPath = destination
       await router.replace({ query })
+      if (route.fullPath !== destination) {
+        consumedCreationPath = ''
+        return
+      }
       await openCreate(creationType, parentId)
     }
   },
