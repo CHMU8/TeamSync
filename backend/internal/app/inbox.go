@@ -61,6 +61,11 @@ func (a *App) inboxRoutes() {
 					args = append(args, status)
 				}
 			}
+			if project := r.HTTP.URL.Query().Get("projectId"); project != "" {
+				r.project(project)
+				q += " AND " + alias + ".project_id=?"
+				args = append(args, project)
+			}
 			page, size := r.page()
 			total := r.count("SELECT COUNT(*)"+q, args...)
 			args = append(args, size, (page-1)*size)

@@ -49,6 +49,59 @@ class BrowserClient:
             raise AssertionError('恢复后测试账号登录失败')
 
 
+def restricted_mcp_check(client):
+    """Exercise the new V13 tables with the real least-privilege runtime role."""
+    csrf = client.json('/api/v1/auth/csrf')
+    headers = {'Content-Type': 'application/json', csrf['headerName']: csrf['token']}
+    status, response = client.request('/api/v1/projects', json.dumps({'name': '受限运行账号 MCP 验证'}).encode(), headers, method='POST')
+    if status != 201:
+        raise AssertionError('MCP 恢复演练项目创建失败')
+    project = json.loads(response)['data']['project']
+    project_id = project['id']
+    status, response = client.request('/api/v1/ai/tokens', json.dumps({
+        'name': '恢复演练 MCP', 'accessMode': 'read-write', 'expiresInDays': 1,
+    }).encode(), headers, method='POST')
+    if status != 201:
+        raise AssertionError('受限运行账号不能创建 AI 令牌: ' + str(status))
+    created = json.loads(response)['data']
+    bearer = {'Authorization': 'Bearer ' + created['secret'], 'Content-Type': 'application/json',
+              'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25'}
+    request_key = str(uuid.uuid4())
+    payload = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+        'name': 'create_work_item', 'arguments': {'projectId': project_id, 'type': 'TASK',
+            'title': '恢复后 MCP 任务', 'description': '验证受限运行账号可原子写入业务、幂等回执与 AI 审计',
+            'requestKey': request_key},
+    }}).encode()
+    ids = []
+    for attempt in range(2):
+        status, response = client.request('/mcp', payload, bearer, method='POST')
+        rpc = json.loads(response)
+        result = rpc.get('result', {})
+        if status != 200 or result.get('isError') or 'structuredContent' not in result:
+            raise AssertionError('受限运行账号 MCP 业务写入失败: ' + str(status))
+        data = result['structuredContent']
+        ids.append(data['data']['item']['id'])
+        if attempt == 1 and not data.get('replayed'):
+            raise AssertionError('恢复后的 MCP 重试没有复用回执')
+    if ids[0] != ids[1]:
+        raise AssertionError('恢复后的 MCP 重试重复创建任务')
+    csrf = client.json('/api/v1/auth/csrf')
+    status, _ = client.request('/api/v1/ai/tokens/' + created['token']['id'], b'{}',
+                               {'Content-Type': 'application/json', csrf['headerName']: csrf['token']}, method='DELETE')
+    if status != 204 or client.request('/mcp', payload, bearer, method='POST')[0] != 401:
+        raise AssertionError('恢复后的 AI 令牌撤销没有立即生效')
+    path = '/api/v1/projects/' + project_id
+    preview = client.json(path + '/deletion-preview')
+    if preview['workItemCount'] != 1:
+        raise AssertionError('MCP 重试产生了多余工作项')
+    csrf = client.json('/api/v1/auth/csrf')
+    status, _ = client.request(path, json.dumps({'confirmName': project['name'], 'confirmationToken': preview['confirmationToken']}).encode(),
+                               {'Content-Type': 'application/json', csrf['headerName']: csrf['token']}, method='DELETE')
+    if status != 204 or client.request(path)[0] != 404:
+        raise AssertionError('受限运行账号无法级联清理 AI 写入回执')
+    return {'mcpRestrictedRuntimeWrite': True, 'mcpRetryIdempotent': True, 'mcpRevocationImmediate': True, 'mcpReceiptCascadeDelete': True}
+
+
 def restricted_deletion_check(client, config, prefix):
     """Exercise deletion with the same append-only grants used by deployed apps."""
     def write(method, path, body=None, expected=200):
@@ -225,7 +278,8 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
     runtime_user = 'ts_runtime_' + uuid.uuid4().hex[:10]
     runtime_password = uuid.uuid4().hex
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
-                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication'}
+                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
+                 'ts_ai_mutation', 'ts_ai_audit_event'}
     with ops.Database(recovered) as database:
         if vendor == 'postgresql':
             role = ops.identifier(runtime_user, vendor)
@@ -324,6 +378,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
         if outsider.request(download)[0] != 404:
             raise AssertionError('恢复后的项目隔离校验失败')
         deletion = restricted_deletion_check(client, recovered, prefix)
+        mcp_result = restricted_mcp_check(client)
         status, content = client.request(download)
         if status != 200 or hashlib.sha256(content).hexdigest() != checksum:
             raise AssertionError('级联删除演练改变了范围外既有资料')
@@ -336,6 +391,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
         result['restrictedRuntimeAccount'] = True
         result['runtimeWriteHttp'] = True
         result.update(deletion)
+        result.update(mcp_result)
         result['directProtectedUpdateAndDeleteDenied'] = True
         result['untouchedProjectPreserved'] = True
         result['standaloneWeb'] = True

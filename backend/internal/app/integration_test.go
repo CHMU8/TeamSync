@@ -775,6 +775,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	testEntityWorkflow(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testProjectGantt(t, c, store, admin, clients, users, adminID)
 	testDocumentAttachmentReuse(t, c, store, admin, clients, users)
+	testAIConnections(t, c, store, admin)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {
 		t.Fatal(err)

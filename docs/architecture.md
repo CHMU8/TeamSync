@@ -28,6 +28,8 @@ backend/
   internal/app/
     core.go               HTTP 路由、事务、SQL 和错误契约
     identity.go           BCrypt、CSRF、数据库会话与账号
+    ai_tokens.go          个人程序凭证、能力白名单、写入回执与调用审计
+    mcp*.go               MCP 协议适配、业务工具及链接解析
     projects.go           项目树、成员角色与子系统授权
     entity_deletion.go    创建者/管理员删除权限、影响预览与事务级联删除
     documents.go          资料草稿、版本、发布与讨论
@@ -37,8 +39,8 @@ backend/
     planning.go/boards.go  容量、排期和看板
     inbox.go              按当前访问权过滤通知与待办
     maintenance.go        显式迁移及账号初始化
-  migrations/             两数据库的不可变 V1—V11 SQL
-  testdata/               92 个 API 路由契约
+  migrations/             两数据库的不可变 V1—V13 SQL
+  testdata/               107 个业务 API 路由契约
 
 ```
 
@@ -100,4 +102,4 @@ PostgreSQL 将业务表放在 `teamsync` schema，将 Flyway 历史表放在 `te
 
 ## 后续工作
 
-本机双库的带数据升级、数据库与附件恢复、运行账号限制、五角色权限及短时并发读取基线已完成。接下来在可登录的开发服务器执行部署，核对真实权限和持久目录、独立备份存储、目标机器性能及团队试用。原型 HTML/ZIP 静态托管、完整 OpenAPI 规范语义校验、个人程序凭证与限流仍待后续按实际工具形态落实。
+本机双库的带数据升级、数据库与附件恢复、运行账号限制、五角色权限及短时并发读取基线已完成。接下来在可登录的开发服务器执行部署，核对真实权限和持久目录、独立备份存储、目标机器性能及团队试用。原型 HTML/ZIP 静态托管与完整 OpenAPI 规范语义校验仍待后续落实。个人程序凭证、MCP 接入和进程内限流已实现，见 [AI 连接与 MCP](ai-mcp.md)。

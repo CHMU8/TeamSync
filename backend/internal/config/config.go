@@ -15,7 +15,7 @@ import (
 
 type Config struct {
 	Vendor, DSN, URL, User, Password, MigrationUser, MigrationPassword, MigrationSQL string
-	Bind, Port, FileDir, WebDir, Environment                                         string
+	Bind, Port, FileDir, WebDir, Environment, PublicURL                              string
 	SecureCookie                                                                     bool
 	PoolSize                                                                         int
 	SessionTTL                                                                       time.Duration
@@ -35,9 +35,16 @@ func Load() (Config, error) {
 		MigrationUser: Env("TEAMSYNC_MIGRATION_USERNAME", "teamsync_migrator"), MigrationPassword: Env("TEAMSYNC_MIGRATION_PASSWORD", ""),
 		MigrationSQL: Env("TEAMSYNC_MIGRATION_INIT_SQL", "SET ROLE teamsync_owner"), Bind: Env("TEAMSYNC_BIND_ADDRESS", "127.0.0.1"), Port: Env("TEAMSYNC_PORT", "8080"),
 		FileDir: Env("TEAMSYNC_FILE_DIR", ".runtime/attachments"), WebDir: Env("TEAMSYNC_WEB_DIR", ""), Environment: Env("TEAMSYNC_ENVIRONMENT", ""),
+		PublicURL:    strings.TrimRight(Env("TEAMSYNC_PUBLIC_URL", ""), "/"),
 		SecureCookie: Env("TEAMSYNC_SECURE_COOKIE", "false") == "true", PoolSize: 4, SessionTTL: 30 * time.Minute}
 	if c.Vendor != "postgresql" && c.Vendor != "mysql" {
 		return c, errors.New("SPRING_PROFILES_ACTIVE 必须为 postgresql 或 mysql")
+	}
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return c, errors.New("TEAMSYNC_PUBLIC_URL 必须为不含路径、凭据和查询参数的 HTTP/HTTPS 站点地址")
+		}
 	}
 	if value := Env("TEAMSYNC_DB_POOL_SIZE", "4"); value != "" {
 		n, err := strconv.Atoi(value)

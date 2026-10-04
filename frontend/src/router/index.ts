@@ -154,6 +154,12 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
             meta: { title: '成员账号', platformAdmin: true },
           },
           {
+            path: 'settings/ai',
+            name: 'ai-connections',
+            component: () => import('../features/ai/AIConnectionsPage.vue'),
+            meta: { title: 'AI 连接' },
+          },
+          {
             path: 'settings/password',
             name: 'change-password',
             component: () => import('../features/accounts/PasswordPage.vue'),

@@ -298,7 +298,7 @@ func (s *Store) Query(ctx context.Context, q runner, query string, args ...any) 
 	types, err := result.ColumnTypes()
 	must(err)
 	out := Rows{}
-	bools := []string{"enabled", "platform_admin", "restricted", "blocked", "resolved", "success", "draft_dirty", "milestone"}
+	bools := []string{"enabled", "platform_admin", "restricted", "blocked", "resolved", "success", "draft_dirty", "milestone", "can_write"}
 	for result.Next() {
 		values := make([]any, len(columns))
 		pointers := make([]any, len(columns))
@@ -371,26 +371,31 @@ type App struct {
 	Config config.Config
 	Store  *Store
 	Routes []Route
+	MCP    http.Handler
+	AIRate *aiRateLimiter
 }
 type Request struct {
-	App             *App
-	HTTP            *http.Request
-	Writer          http.ResponseWriter
-	Tx              *sql.Tx
-	User            Object
-	Session         *Session
-	Params          map[string]string
-	Input           Object
-	Status          int
-	RequestID       string
-	Headers         http.Header
-	Rollback, After []func()
-	Cookies         []*http.Cookie
+	App                         *App
+	HTTP                        *http.Request
+	Writer                      http.ResponseWriter
+	Tx                          *sql.Tx
+	User                        Object
+	Session                     *Session
+	Params                      map[string]string
+	Input                       Object
+	Status                      int
+	RequestID                   string
+	Headers                     http.Header
+	Rollback, After             []func()
+	Cookies                     []*http.Cookie
+	AIToken                     Object
+	AIRequestKey, AIRequestHash string
 }
 
 func New(c config.Config, s *Store) *App {
-	a := &App{Config: c, Store: s}
+	a := &App{Config: c, Store: s, AIRate: &aiRateLimiter{entries: map[string]*aiRateEntry{}}}
 	a.identityRoutes()
+	a.aiTokenRoutes()
 	a.projectRoutes()
 	a.projectSummaryRoutes()
 	a.documentRoutes()
@@ -400,6 +405,7 @@ func New(c config.Config, s *Store) *App {
 	a.planningRoutes()
 	a.ganttRoutes()
 	a.inboxRoutes()
+	a.MCP = a.newMCPHandler()
 	return a
 }
 func (a *App) route(method, pattern string, public bool, handler func(*Request) any) {
@@ -479,6 +485,9 @@ func (r *Request) serializePermissions() {
 		panic(errors.New("数据库尚未初始化"))
 	}
 	if r.User != nil {
+		if r.AIToken != nil {
+			r.loadAIToken()
+		}
 		current := r.one("SELECT * FROM ts_user WHERE id=?", r.actor())
 		if current == nil || !current.Bool("enabled") || (r.Session != nil && current.Int("credential_revision") != r.Session.CredentialRevision) {
 			abort(401, "SESSION_REVOKED", "账号状态或密码已变更，请重新登录")
@@ -518,6 +527,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		a.health(w, h)
 		return
 	}
+	if h.URL.Path == "/mcp" {
+		a.serveMCP(w, h, requestID)
+		return
+	}
 	if !strings.HasPrefix(h.URL.Path, "/api/") {
 		a.static(w, h, requestID)
 		return
@@ -532,6 +545,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			}
 		}
 		if cause := recover(); cause != nil {
+			status := 500
+			if failure, ok := cause.(Error); ok {
+				status = failure.Status
+			}
+			r.aiFailureAudit(status)
 			a.writeError(w, requestID, cause)
 		}
 	}()
@@ -548,8 +566,18 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			}
 		}
 	}
-	r.loadSession()
-	if h.Method != "GET" && h.Method != "HEAD" && h.Method != "OPTIONS" {
+	if aiContext(h) != nil || len(h.Header.Values("Authorization")) > 0 {
+		r.loadAIToken()
+		r.checkAIEndpoint(route)
+		h.Body = http.MaxBytesReader(w, h.Body, 1<<20)
+		w.Header().Set("Cache-Control", "no-store")
+		if aiContext(h) == nil {
+			r.limitAIRequest()
+		}
+	} else {
+		r.loadSession()
+	}
+	if r.AIToken == nil && h.Method != "GET" && h.Method != "HEAD" && h.Method != "OPTIONS" {
 		r.checkCSRF()
 	}
 	if route == nil {
@@ -572,7 +600,15 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	if h.Method != "GET" && h.Method != "HEAD" && !contains([]string{"/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/change-password"}, h.URL.Path) {
 		r.serializePermissions()
 	}
-	data := route.Handler(r)
+	data, replayed := r.replayAIMutation()
+	if !replayed {
+		data = route.Handler(r)
+		r.saveAIMutation(data)
+	}
+	if r.AIToken != nil {
+		r.aiAudit(h.Context(), r.Tx, r.Status)
+		r.exec("UPDATE ts_ai_token SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)", now(), r.AIToken.String("id"), now().Add(-time.Minute))
+	}
 	r.saveSession()
 	must(tx.Commit())
 	committed = true

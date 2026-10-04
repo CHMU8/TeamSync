@@ -11,7 +11,8 @@
     "TEAMSYNC_DB_USERNAME": "teamsync_app",
     "TEAMSYNC_DB_PASSWORD": "",
     "TEAMSYNC_DB_POOL_SIZE": "4",
-    "TEAMSYNC_SECURE_COOKIE": "false"
+    "TEAMSYNC_SECURE_COOKIE": "false",
+    "TEAMSYNC_PUBLIC_URL": ""
   },
   "migration": {
     "TEAMSYNC_MIGRATION_USERNAME": "teamsync_migrator",

@@ -1,4 +1,7 @@
 [
+  "DELETE /api/v1/ai/tokens/{tokenId}",
+  "GET /api/v1/ai/tokens",
+  "POST /api/v1/ai/tokens",
   "DELETE /api/v1/projects/{projectId}",
   "DELETE /api/v1/projects/{projectId}/documents/{documentId}/attachments/{attachmentId}",
   "DELETE /api/v1/projects/{projectId}/documents/{documentId}/follow",

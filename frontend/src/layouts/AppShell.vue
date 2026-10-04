@@ -67,6 +67,7 @@ async function logout() {
   }
 }
 function accountAction(key: string) {
+  if (key === 'ai') void router.push('/settings/ai')
   if (key === 'password') void router.push('/settings/password')
   if (key === 'logout') void logout()
 }
@@ -141,6 +142,7 @@ function accountAction(key: string) {
             icon="settings"
             :disabled="busy"
             :actions="[
+              { key: 'ai', label: 'AI 连接', icon: 'link' },
               { key: 'password', label: '修改密码', icon: 'lock' },
               { key: 'logout', label: '退出登录', icon: 'logout', divided: true },
             ]"

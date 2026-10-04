@@ -44,6 +44,12 @@ V7 为 `ts_project` 添加可空的 `parent_id` 自引用外键与索引，不�
 
 MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与项目代号做统一格式处理。JDBC URL 设置 UTC 连接时区。使用大小写敏感文件系统时，Go 会话表名与历史脚本中的 TS_SESSION / TS_SESSION_ATTRIBUTES 保持一致。
 
+## V13 AI 连接权限
+
+V13 在 PostgreSQL 和 MySQL 中新增个人令牌、写入回执和 AI 调用审计。`ts_ai_token` 需要 SELECT/INSERT/UPDATE；`ts_ai_mutation` 与 `ts_ai_audit_event` 只需 SELECT/INSERT，不应允许运行账号直接修改或删除。工作项和待办删除时，数据库外键负责级联清理相关回执。既有只追加表的权限约束继续保留。
+
+升级前先备份并在副本验证迁移。运行账号权限核对后再启动新版应用；具体接入行为见 [AI 连接与 MCP](ai-mcp.md)。
+
 ## 显式执行迁移
 
 1. 从 `.env.example` 复制本地 `.env` 并填写真实连接信息，确认是获准操作的目标。

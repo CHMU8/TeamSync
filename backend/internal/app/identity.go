@@ -193,7 +193,15 @@ func (a *App) identityRoutes() {
 		return nil
 	})
 	a.route("POST", "/api/v1/auth/register", true, func(r *Request) any { return r.createAccount(true) })
-	a.route("GET", "/api/v1/auth/me", false, func(r *Request) any { r.Headers.Set("Cache-Control", "no-store"); return r.authView() })
+	a.route("GET", "/api/v1/auth/me", false, func(r *Request) any {
+		r.Headers.Set("Cache-Control", "no-store")
+		view := r.authView()
+		if r.AIToken != nil {
+			view["aiAccess"] = selected(r.AIToken, "id", "name", "can_write", "expires_at")
+			view["canSwitchRole"] = false
+		}
+		return view
+	})
 	a.route("POST", "/api/v1/auth/role", false, func(r *Request) any { return r.switchAdminRole() })
 	a.route("POST", "/api/v1/auth/change-password", false, func(r *Request) any {
 		b := r.body()

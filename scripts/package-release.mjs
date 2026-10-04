@@ -87,6 +87,8 @@ try {
     'performance.md',
     'verification.md',
     'go-backend-migration.md',
+    'ai-mcp.md',
+    'database.md',
   ]) {
     if (existsSync(path.join(root, 'docs', name)))
       cpSync(path.join(root, 'docs', name), path.join(output, 'docs', name))

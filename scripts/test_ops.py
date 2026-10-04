@@ -199,6 +199,35 @@ class OperationsSafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '运行账号不同'):
             deployment.load_config(config_file)
 
+    def test_public_origin_is_exported_and_invalid_origins_are_rejected_before_activation(self):
+        root = self.root / 'service'
+        backup_file = self.root / 'ops.json'
+        backup_file.write_text(json.dumps({'vendor': 'postgresql', 'host': '127.0.0.1', 'port': 5433,
+            'database': 'teamsync', 'username': 'migrator', 'password': 'test-only',
+            'filesDirectory': str(root / 'shared/files')}))
+        backup_file.chmod(0o600)
+        config = {'environment': 'development', 'serviceName': 'teamsync', 'serviceUser': 'teamsync',
+                  'rootDirectory': str(root), 'port': 18088, 'backupConfigFile': str(backup_file),
+                  'runtime': {'SPRING_PROFILES_ACTIVE': 'postgresql',
+                              'TEAMSYNC_DB_URL': 'jdbc:postgresql://127.0.0.1:5433/teamsync',
+                              'TEAMSYNC_DB_USERNAME': 'app', 'TEAMSYNC_DB_PASSWORD': 'test-only',
+                              'TEAMSYNC_PUBLIC_URL': 'https://teamsync.example.internal'},
+                  'migration': {'TEAMSYNC_MIGRATION_USERNAME': 'migrator',
+                                'TEAMSYNC_MIGRATION_PASSWORD': 'test-only'}}
+        file = self.root / 'deploy.json'
+        file.write_text(json.dumps(config))
+        file.chmod(0o600)
+        accepted, _ = deployment.load_config(file)
+        self.assertEqual(deployment.runtime_env(accepted)['TEAMSYNC_PUBLIC_URL'], 'https://teamsync.example.internal')
+        for origin in ['https://user:private@example.internal', 'https://example.internal/path',
+                       'https://example.internal?token=private', 'https://example.internal:bad',
+                       'https://invalid host', 'javascript:alert(1)']:
+            config['runtime']['TEAMSYNC_PUBLIC_URL'] = origin
+            file.write_text(json.dumps(config))
+            with self.assertRaisesRegex(ValueError, 'TEAMSYNC_PUBLIC_URL') as caught:
+                deployment.load_config(file)
+            self.assertNotIn('private', str(caught.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

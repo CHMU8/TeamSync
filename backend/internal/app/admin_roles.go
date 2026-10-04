@@ -36,6 +36,9 @@ func (r *Request) activeAdminRole() string {
 	if r.Session != nil && contains(projectRoles, r.Session.ActiveRole) {
 		return r.Session.ActiveRole
 	}
+	if r.AIToken != nil && contains(projectRoles, r.AIToken.String("active_role")) {
+		return r.AIToken.String("active_role")
+	}
 	return "ALL"
 }
 

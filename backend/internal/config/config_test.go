@@ -57,3 +57,21 @@ func TestConnectionErrorsDoNotEchoCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicURLIsAnOriginAndNeverEchoesEmbeddedCredentials(t *testing.T) {
+	t.Setenv("SPRING_PROFILES_ACTIVE", "postgresql")
+	t.Setenv("TEAMSYNC_DB_URL", "jdbc:postgresql://127.0.0.1/teamsync_test_config")
+	t.Setenv("TEAMSYNC_MIGRATION_TARGET", "")
+	t.Setenv("TEAMSYNC_PUBLIC_URL", "https://teamsync.example.internal/")
+	c, err := Load()
+	if err != nil || c.PublicURL != "https://teamsync.example.internal" {
+		t.Fatal("canonical origin was not normalized")
+	}
+	for _, value := range []string{"https://user:private@example.internal", "https://example.internal/path", "https://example.internal?token=private", "https://invalid host", "file:///tmp/private"} {
+		t.Setenv("TEAMSYNC_PUBLIC_URL", value)
+		_, err := Load()
+		if err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatal("unsafe public URL accepted or echoed")
+		}
+	}
+}

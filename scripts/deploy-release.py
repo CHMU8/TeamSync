@@ -26,7 +26,8 @@ spec = importlib.util.spec_from_file_location('verify_release', Path(__file__).w
 release_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release_module)
 RUNTIME_KEYS = {'SPRING_PROFILES_ACTIVE', 'TEAMSYNC_DB_URL', 'TEAMSYNC_DB_USERNAME',
-                'TEAMSYNC_DB_PASSWORD', 'TEAMSYNC_DB_POOL_SIZE', 'TEAMSYNC_SECURE_COOKIE'}
+                'TEAMSYNC_DB_PASSWORD', 'TEAMSYNC_DB_POOL_SIZE', 'TEAMSYNC_SECURE_COOKIE',
+                'TEAMSYNC_PUBLIC_URL'}
 
 
 def load_config(path):
@@ -64,6 +65,17 @@ def load_config(path):
     for value in list(runtime.values()) + list(config.get('migration', {}).values()) + list(config.get('bootstrap', {}).values()):
         if not isinstance(value, str) or any(c in value for c in '\r\n\0'):
             raise ValueError('环境配置只接受单行字符串')
+    if runtime.get('TEAMSYNC_PUBLIC_URL'):
+        try:
+            public = urllib.parse.urlsplit(runtime['TEAMSYNC_PUBLIC_URL'].rstrip('/'))
+            valid = (not any(character.isspace() for character in runtime['TEAMSYNC_PUBLIC_URL'])
+                     and public.scheme in ('http', 'https') and public.hostname and public.username is None
+                     and not public.path and not public.query and not public.fragment)
+            public.port  # Validate a supplied port before stopping a running service.
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError('TEAMSYNC_PUBLIC_URL 必须是不含路径、凭据和查询参数的 HTTP/HTTPS 站点地址')
     if runtime.get('TEAMSYNC_SECURE_COOKIE', 'false') != 'false':
         raise ValueError('本开发部署入口固定使用回环 HTTP，Secure Cookie 应为 false；HTTPS 入口需独立配置')
     if not isinstance(config.get('port'), int) or not 1024 <= config['port'] <= 65535:
@@ -99,7 +111,8 @@ def grants(config, backup_config):
     user = config['runtime']['TEAMSYNC_DB_USERNAME']
     vendor = backup_config['vendor']
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
-                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication'}
+                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
+                 'ts_ai_mutation', 'ts_ai_audit_event'}
     with ops.Database(backup_config) as database:
         if vendor == 'postgresql':
             role = ops.identifier(user, vendor)
