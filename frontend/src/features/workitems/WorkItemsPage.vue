@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkItemList from './WorkItemList.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope } from '../../shared/project-scope'
@@ -18,12 +19,11 @@ import {
   ElPagination,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { useAuthStore } from '../auth/store'
 import type { AccountOption } from '../accounts/api'
-import { getProject, getSubsystem, listMembers, listSubsystems, priorityLabel } from '../projects/api'
+import { getProject, getSubsystem, listMembers, listSubsystems } from '../projects/api'
 import EntityDeleteButton from '../projects/EntityDeleteButton.vue'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import {
@@ -34,8 +34,6 @@ import {
   listAllWork,
   listWork,
   workStatusLabel,
-  workStatusType,
-  workTypeLabel,
   workUrl,
 } from './api'
 import type { WorkInput, WorkSummary, WorkType } from './api'
@@ -79,8 +77,6 @@ const form = ref<WorkInput>(emptyWorkInput())
 const filters = reactive({ type: '', status: '', ownerId: '', risk: '', state: '', q: '', targetVersion: '' })
 const availableTypes = computed(() => creationTypes(project.value?.roles || []))
 const hasFilters = computed(() => Object.values(filters).some(Boolean))
-const memberName = (id: string | null) =>
-  projectMembers.value.find((m) => m.id === id)?.displayName || '未指派'
 let requestId = 0
 let scopeRequestId = 0
 let consumedCreationPath = ''
@@ -388,32 +384,12 @@ function changePage(value: number) {
         >
       </ElEmpty>
     </div>
-    <div v-else class="work-list">
-      <RouterLink
-        v-for="item in items"
-        :key="item.id"
-        :to="{ path: workUrl(projectId(), item.id), query: { from: route.fullPath } }"
-        class="work-card"
-        ><div class="work-card-title">
-          <span class="project-key">{{ item.itemKey }}</span
-          ><ElTag effect="plain">{{ workTypeLabel(item.type) }}</ElTag
-          ><ElTag v-if="item.blocked" type="danger" effect="plain">阻塞</ElTag
-          ><ElTag
-            :type="workStatusType(item.status)"
-            :class="`work-status--${item.status.toLowerCase()}`"
-            effect="light"
-            >{{ workStatusLabel(item.status) }}</ElTag
-          >
-        </div>
-        <h2>{{ item.title }}</h2>
-        <div class="work-card-foot">
-          <span>{{ priorityLabel(item.priority) }}</span
-          ><span>负责人：{{ memberName(item.ownerId) }}</span
-          ><span v-if="item.targetDate">目标：{{ item.targetDate }}</span
-          ><span class="card-arrow">→</span>
-        </div></RouterLink
-      >
-    </div>
+    <WorkItemList
+      v-else
+      :items="items"
+      :people="projectMembers"
+      :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+    />
     <ElPagination
       v-if="total > 20"
       v-model:current-page="page"

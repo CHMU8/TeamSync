@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
+import { statusPresentation } from '../../shared/status-presentation'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
@@ -1279,7 +1281,8 @@ onBeforeUnmount(() => {
                       </button>
                       <select
                         v-else-if="column.key === 'priority'"
-                        class="gantt-cell-select"
+                        class="gantt-cell-select gantt-status-select"
+                        :style="statusPresentation('priority', row.task.priority || '').style"
                         :aria-label="`优先级 ${planTaskTitle(row.task)}`"
                         :value="row.task.priority ?? ''"
                         :disabled="!canEdit"
@@ -1325,15 +1328,17 @@ onBeforeUnmount(() => {
                         max="2099-12-31"
                         @change="changeActualDate(row.task.id, column.key, inputValue($event))"
                       />
-                      <span
+                      <StatusBadge
                         v-else-if="column.key === 'status' && row.task.sourceWorkId"
-                        class="gantt-linked-value"
-                        :title="`来源工作状态：${planTaskStatus(row.task)}`"
-                        >{{ planTaskStatus(row.task) }}</span
-                      >
+                        kind="work-status"
+                        :value="row.task.sourceWorkStatus || ''"
+                        :label="planTaskStatus(row.task)"
+                        size="small"
+                      />
                       <select
                         v-else-if="column.key === 'status'"
-                        class="gantt-cell-select"
+                        class="gantt-cell-select gantt-status-select"
+                        :style="statusPresentation('plan-status', row.status).style"
                         :aria-label="`状态 ${planTaskTitle(row.task)}`"
                         :value="row.status"
                         :disabled="!canEdit || row.summary"
@@ -1359,14 +1364,21 @@ onBeforeUnmount(() => {
                   >
                     <div
                       v-if="row.startDate"
-                      class="gantt-bar"
+                      class="project-gantt-bar"
                       :class="{
                         'gantt-summary-bar': row.summary,
                         'gantt-milestone': row.task.milestone,
                         'has-conflict': conflicts.has(row.task.id),
                         'is-dragging': dragging?.id === row.task.id,
                       }"
-                      :style="{ left: `${barLeft(row)}px`, width: `${barWidth(row)}px` }"
+                      :style="{
+                        ...statusPresentation(
+                          row.task.sourceWorkId ? 'work-status' : 'plan-status',
+                          row.task.sourceWorkId ? row.task.sourceWorkStatus || 'TODO' : row.status,
+                        ).style,
+                        left: `${barLeft(row)}px`,
+                        width: `${barWidth(row)}px`,
+                      }"
                       role="button"
                       tabindex="0"
                       :aria-label="`时间条 ${planTaskTitle(row.task)}`"
@@ -1728,7 +1740,7 @@ onBeforeUnmount(() => {
         <div class="gantt-footer">
           <div class="gantt-legend">
             <span><i class="legend-task"></i>任务</span><span><i class="legend-summary"></i>汇总</span
-            ><span><i class="legend-milestone"></i>里程碑</span>
+            ><span><i class="legend-milestone"></i>里程碑</span><span>颜色对应当前状态</span>
           </div>
           <span v-if="conflicts.size" class="gantt-conflict-note"
             >{{ conflicts.size }} 个任务早于前置任务完成，可使用“依赖排期”调整。</span
@@ -1736,7 +1748,7 @@ onBeforeUnmount(() => {
           <span v-else>{{
             canEdit
               ? '点击表格直接编辑 · 拖动条块改期 · 拖动边缘调整工期'
-              : '当前角色可查看计划；编辑需要经理权限及项目完整范围的访问权。'
+              : '归档项目为只读；未归档项目的团队成员可编辑当前可见计划。'
           }}</span>
           <span>{{ graph.tasks.length }} 个可见任务</span>
         </div>

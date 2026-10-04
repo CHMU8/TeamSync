@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import type { MenuAction } from '../../shared/icons'
 import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-scope'
@@ -24,7 +25,7 @@ import { useAuthStore } from '../auth/store'
 import type { AccountOption } from '../accounts/api'
 import { fixedVersionUrl, listAllDocuments, listVersions } from '../documents/api'
 import type { DocumentSummary, Version } from '../documents/api'
-import { getProject, listMembers, listSubsystems, priorityLabel } from '../projects/api'
+import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import {
   addWorkDependency,
@@ -41,10 +42,7 @@ import {
   workAttachmentUrl,
   workDispositionLabel,
   workPreviewUrl,
-  workSeverityLabel,
   workStatusLabel,
-  workStatusType,
-  workTypeLabel,
   workUrl,
 } from './api'
 import type { TransitionInput, WorkComment, WorkDetail, WorkInput, WorkSummary } from './api'
@@ -493,19 +491,22 @@ watch(
     <template v-else-if="detail"
       ><div class="page-heading">
         <div>
-          <span class="eyebrow">{{ detail.item.itemKey }} · {{ workTypeLabel(detail.item.type) }}</span>
+          <span class="eyebrow"
+            >{{ detail.item.itemKey }} · <StatusBadge kind="work-type" :value="detail.item.type"
+          /></span>
           <h1>{{ detail.item.title }}</h1>
           <p class="muted">{{ project?.project.name }}</p>
         </div>
         <div class="heading-actions">
-          <ElTag effect="plain">{{ priorityLabel(detail.item.priority) }}</ElTag
-          ><ElTag
-            :type="workStatusType(detail.item.status)"
-            :class="`work-status--${detail.item.status.toLowerCase()}`"
-            effect="light"
-            >{{ workStatusLabel(detail.item.status) }}</ElTag
-          ><ElTag v-if="detail.item.blocked" type="danger" effect="light">阻塞</ElTag
-          ><ElButton v-if="detail.canEdit" @click="openEdit">编辑</ElButton>
+          <StatusBadge kind="priority" :value="detail.item.priority" /><StatusBadge
+            kind="work-status"
+            :value="detail.item.status"
+            class="`work-status--${detail.item.status.toLowerCase()}`"
+          /><StatusBadge kind="risk" value="BLOCKED" v-if="detail.item.blocked" /><ElButton
+            v-if="detail.canEdit"
+            @click="openEdit"
+            >编辑</ElButton
+          >
           <RouterLink
             v-if="detail.item.type === 'REQUIREMENT' && detail.canCoordinate"
             :to="`/projects/${projectId()}/work-items?create=TASK&parentId=${itemId()}`"
@@ -543,13 +544,12 @@ watch(
           <div>
             <dt>状态 / 负责人</dt>
             <dd>
-              <ElTag
-                :type="workStatusType(detail.item.status)"
-                :class="`work-status--${detail.item.status.toLowerCase()}`"
-                effect="light"
+              <StatusBadge
+                kind="work-status"
+                :value="detail.item.status"
+                class="`work-status--${detail.item.status.toLowerCase()}`"
                 size="small"
-                >{{ workStatusLabel(detail.item.status) }}</ElTag
-              >
+              />
               · {{ nameOf(detail.item.ownerId) }}
             </dd>
           </div>
@@ -612,14 +612,12 @@ watch(
             :to="workUrl(projectId(), child.id)"
             class="attachment-link"
             >{{ child.itemKey }} · {{ child.title }}
-            <ElTag
-              :type="workStatusType(child.status)"
-              :class="`work-status--${child.status.toLowerCase()}`"
-              effect="light"
+            <StatusBadge
+              kind="work-status"
+              :value="child.status"
+              class="`work-status--${child.status.toLowerCase()}`"
               size="small"
-              >{{ workStatusLabel(child.status) }}</ElTag
-            ></RouterLink
-          >
+          /></RouterLink>
         </div>
       </article>
       <article
@@ -639,7 +637,7 @@ watch(
         <dl class="project-facts">
           <div>
             <dt>严重程度</dt>
-            <dd>{{ workSeverityLabel(detail.item.severity) }}</dd>
+            <dd><StatusBadge kind="severity" :value="detail.item.severity || ''" /></dd>
           </div>
           <div>
             <dt>发现版本 / 环境</dt>

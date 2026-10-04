@@ -24,6 +24,7 @@ export interface WeekSchedule {
   draftRevision: number
   publishedVersion: number
   canManage: boolean
+  canEdit: boolean
   draft: Allocation[]
   published: Allocation[]
   history: ScheduleVersion[]

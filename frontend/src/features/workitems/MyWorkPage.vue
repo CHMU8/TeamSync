@@ -2,9 +2,9 @@
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { onMounted, reactive, ref, watch } from 'vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
-import { listProjectTree, priorityLabel } from '../projects/api'
+import { listProjectTree } from '../projects/api'
 import type { Project } from '../projects/api'
-import { transitionLabel } from './workflow'
+import WorkItemList from './WorkItemList.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
@@ -15,10 +15,9 @@ import {
   ElSelect,
   ElPagination,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { listMine, workStatusLabel, workStatusType, workTypeLabel, workUrl } from './api'
+import { listMine, workUrl } from './api'
 import type { WorkSummary } from './api'
 import { personalPath, workspacePage } from '../../shared/workspace-navigation'
 
@@ -158,39 +157,17 @@ function changePage(value: number) {
         ><RouterLink to="/projects"><ElButton type="primary">查看参与的项目</ElButton></RouterLink></ElEmpty
       >
     </div>
-    <div v-else class="work-list">
-      <RouterLink
-        v-for="item in items"
-        :key="item.id"
-        :to="{
+    <WorkItemList
+      v-else
+      :items="items"
+      show-project
+      :item-link="
+        (item) => ({
           path: workUrl(item.projectId, item.id),
           query: { from: personalPath('work', { ...filters, page: String(page) }) },
-        }"
-        class="work-card"
-        ><div class="work-card-title">
-          <span class="project-key">{{ item.itemKey }}</span
-          ><ElTag effect="plain">{{ workTypeLabel(item.type) }}</ElTag
-          ><ElTag v-if="item.blocked" type="danger" effect="plain">阻塞</ElTag
-          ><ElTag
-            :type="workStatusType(item.status)"
-            :class="`work-status--${item.status.toLowerCase()}`"
-            effect="light"
-            >{{ workStatusLabel(item.status) }}</ElTag
-          >
-        </div>
-        <h2>{{ item.title }}</h2>
-        <p class="field-help">{{ priorityLabel(item.priority) }}</p>
-        <p class="field-help">{{ item.responsibilityReasons?.join(' · ') }}</p>
-        <p v-if="item.allowedTransitions?.length" class="field-help">
-          下一步：{{ transitionLabel(item.status, item.allowedTransitions[0] || '') }}
-        </p>
-        <div class="work-card-foot">
-          <span>{{ item.projectName || item.itemKey.slice(0, item.itemKey.lastIndexOf('-')) }}</span
-          ><span v-if="item.targetDate">目标：{{ item.targetDate }}</span
-          ><span class="card-arrow">→</span>
-        </div></RouterLink
-      >
-    </div>
+        })
+      "
+    />
     <ElPagination
       v-if="total > 20"
       v-model:current-page="page"

@@ -114,6 +114,10 @@ export const listProjectTree = async () =>
 export const getProject = (id: string) => get<ProjectDetail>(`/projects/${encodeURIComponent(id)}`)
 export const createProject = (body: CreateProject) => post<ProjectDetail>('/projects', body)
 const projectPath = (id: string) => `/projects/${encodeURIComponent(id)}`
+const announceProjectChange = (result: ProjectDetail) => {
+  globalThis.dispatchEvent(new Event('teamsync:projects-changed'))
+  return result
+}
 export const updateProject = (
   id: string,
   body: {
@@ -125,11 +129,11 @@ export const updateProject = (
     targetDate: string | null
     revision: number
   },
-) => put<ProjectDetail>(projectPath(id), body)
+) => put<ProjectDetail>(projectPath(id), body).then(announceProjectChange)
 export const archiveProject = (id: string, revision: number) =>
-  post<ProjectDetail>(`${projectPath(id)}/archive`, { revision })
+  post<ProjectDetail>(`${projectPath(id)}/archive`, { revision }).then(announceProjectChange)
 export const restoreProject = (id: string, revision: number) =>
-  post<ProjectDetail>(`${projectPath(id)}/restore`, { revision })
+  post<ProjectDetail>(`${projectPath(id)}/restore`, { revision }).then(announceProjectChange)
 export const listMembers = (id: string) => get<ProjectMember[]>(`${projectPath(id)}/members`)
 export const searchCandidates = (id: string, query: string) =>
   get<AccountOption[]>(`${projectPath(id)}/candidate-users?query=${encodeURIComponent(query)}`)

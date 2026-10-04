@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
@@ -14,10 +15,9 @@ import {
   ElProgress,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { priorityLabel, projectStatusLabel, projectStatusType, updateProject } from '../projects/api'
+import { priorityLabel, updateProject } from '../projects/api'
 import { getPortfolio } from './board-api'
 import type { PortfolioCard } from './board-api'
 
@@ -122,15 +122,12 @@ watch(scope, () => {
             <h2>{{ card.project.name }}</h2>
           </div>
           <div class="heading-actions">
-            <ElTag :type="card.project.priority < 2 ? 'warning' : 'info'" effect="plain">
-              {{ priorityLabel(card.project.priority) }}
-            </ElTag>
-            <ElTag
-              :type="projectStatusType(card.project.status)"
-              :class="`project-status--${card.project.status.toLowerCase()}`"
-              effect="light"
-              >{{ projectStatusLabel(card.project.status) }}</ElTag
-            >
+            <StatusBadge kind="priority" :value="card.project.priority" />
+            <StatusBadge
+              kind="project-status"
+              :value="card.project.status"
+              class="`project-status--${card.project.status.toLowerCase()}`"
+            />
           </div>
         </div>
         <p class="muted">
@@ -152,19 +149,19 @@ watch(scope, () => {
           <p v-else class="muted">暂无可计算的叶子任务</p>
         </div>
         <div class="portfolio-risks">
-          <span
+          <span :class="{ 'metric-bugs': card.openBugs > 0 }"
             >未关闭 BUG <strong>{{ card.openBugs }}</strong></span
           >
-          <span
+          <span :class="{ 'metric-blocked': card.blockedItems > 0 }"
             >已阻塞 <strong>{{ card.blockedItems }}</strong></span
           >
-          <span
+          <span :class="{ 'metric-overdue': card.overdueItems > 0 }"
             >已逾期 <strong>{{ card.overdueItems }}</strong></span
           >
         </div>
         <div class="portfolio-actions">
           <RouterLink :to="`/projects/${card.project.id}/board`" class="inline-navigation"
-            ><AppIcon name="portfolio" />任务看板</RouterLink
+            ><AppIcon name="portfolio" />工作看板</RouterLink
           >
           <RouterLink :to="`/projects/${card.project.id}/plan/workload`" class="inline-navigation"
             ><AppIcon name="calendar" />人员负荷</RouterLink

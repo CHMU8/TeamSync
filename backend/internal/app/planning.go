@@ -9,6 +9,17 @@ import (
 )
 
 func planningStale() { conflict("STALE_SCHEDULE", "排期已变化，请刷新后重试") }
+func (r *Request) planEditor(project string) Object {
+	p := r.one("SELECT * FROM ts_project WHERE id=? FOR UPDATE", project)
+	if p == nil {
+		missing()
+	}
+	r.scope(project, "", true)
+	if !r.enabledMember(project, r.actor()) {
+		missing()
+	}
+	return p
+}
 func (r *Request) planManager(project string, writable bool) Object {
 	p := r.scope(project, "", writable)
 	if !contains(r.roles(project, r.actor()), "MANAGER") {
@@ -76,19 +87,22 @@ func (r *Request) visibleAllocations(project string, from time.Time, published b
 	return out
 }
 func (r *Request) week(project string, from time.Time) Object {
-	r.project(project)
+	projectRow := r.project(project)
 	manager := contains(r.roles(project, r.actor()), "MANAGER")
+	canEdit := projectRow.String("status") != "ARCHIVED" && r.enabledMember(project, r.actor())
 	p := r.plan(project)
 	rev := int64(-1)
 	draft, history := Rows{}, Rows{}
-	if manager {
+	if canEdit || manager {
 		rev = p.Int("draft_revision")
 		draft = r.visibleAllocations(project, from, false)
+	}
+	if manager {
 		for _, v := range r.query("SELECT version_no,reason,conflict_reason,published_by,published_at FROM ts_schedule_version WHERE project_id=? ORDER BY version_no DESC LIMIT 20", project) {
 			history = append(history, selected(v, "version_no", "reason", "conflict_reason", "published_by", "published_at"))
 		}
 	}
-	return Object{"weekStart": from.Format("2006-01-02"), "draftRevision": rev, "publishedVersion": p.Int("published_version"), "canManage": manager, "draft": draft, "published": r.visibleAllocations(project, from, true), "history": history}
+	return Object{"weekStart": from.Format("2006-01-02"), "draftRevision": rev, "publishedVersion": p.Int("published_version"), "canManage": manager, "canEdit": canEdit, "draft": draft, "published": r.visibleAllocations(project, from, true), "history": history}
 }
 func (r *Request) validateAllocation(project string, w Object, user string) {
 	if !contains([]string{"TASK", "BUG"}, w.String("type")) || contains(terminal, w.String("status")) {
@@ -293,7 +307,7 @@ func (a *App) planningRoutes() {
 	})
 	a.route("PUT", base+"/draft", false, func(r *Request) any {
 		project := r.Params["projectId"]
-		r.planManager(project, true)
+		r.planEditor(project)
 		b := r.body()
 		item, user, day := b.Text("itemId"), b.Text("userId"), b.Text("workDate")
 		if b["itemId"] == nil || b["userId"] == nil || b["workDate"] == nil {

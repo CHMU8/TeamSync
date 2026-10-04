@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {
@@ -11,7 +12,6 @@ import {
   ElPagination,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import AppIcon from '../../shared/AppIcon.vue'
@@ -22,7 +22,7 @@ import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { useAuthStore } from '../auth/store'
 import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
-import { createRelease, listReleases, releaseStatusLabel, releaseUrl } from './api'
+import { createRelease, listReleases, releaseUrl } from './api'
 import type { Release, ReleaseInput } from './api'
 import ReleaseEditor from './ReleaseEditor.vue'
 const route = useRoute(),
@@ -192,13 +192,7 @@ async function create(input: ReleaseInput) {
         class="work-card release-card"
         ><div class="work-card-title">
           <span class="project-key">{{ release.versionLabel }}</span
-          ><ElTag
-            :type="
-              release.status === 'RELEASED' ? 'success' : release.status === 'READY' ? 'warning' : 'info'
-            "
-            effect="plain"
-            >{{ releaseStatusLabel(release.status) }}</ElTag
-          >
+          ><StatusBadge kind="release-status" :value="release.status" />
         </div>
         <h2>{{ release.title }}</h2>
         <div class="work-card-foot">

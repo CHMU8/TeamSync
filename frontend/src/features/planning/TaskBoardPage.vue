@@ -1,23 +1,15 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
-import { projectScope } from '../../shared/project-scope'
+import { workIsOverdue } from '../../shared/status-presentation'
+import { projectScope, inScope } from '../../shared/project-scope'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElEmpty,
-  ElInput,
-  ElOption,
-  ElSelect,
-  ElSkeleton,
-  ElTag,
-} from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElInput, ElOption, ElSelect, ElSkeleton } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { getProject, listMembers, listSubsystems, priorityLabel } from '../projects/api'
+import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import {
   getWork,
@@ -25,9 +17,6 @@ import {
   transitionWork,
   uploadWorkEvidence,
   workPreviewUrl,
-  workStatusLabel,
-  workStatusType,
-  workTypeLabel,
   workUrl,
 } from '../workitems/api'
 import type { TransitionInput, WorkSummary } from '../workitems/api'
@@ -56,7 +45,8 @@ const transitionDialog = ref(false)
 const selectedCard = ref<BoardCard | null>(null)
 const draggedCard = ref<BoardCard | null>(null)
 const hoverColumn = ref('')
-const filters = reactive({ type: '', subsystemId: '', ownerId: '', targetVersion: '' })
+const filters = reactive({ type: '', subsystemId: '', ownerId: '', targetVersion: '', q: '', risk: '' })
+const mobileFilters = ref(Boolean(route.query.q || route.query.ownerId || route.query.targetVersion))
 const transitionForm = reactive<TransitionInput>({
   toStatus: '',
   revision: 0,
@@ -71,8 +61,8 @@ const transitionForm = reactive<TransitionInput>({
 const columns = [
   { code: 'BACKLOG', label: '待处理', note: '待评审、待分派及尚未开始' },
   { code: 'IN_PROGRESS', label: '进行中', note: '实施或修复中' },
-  { code: 'REVIEW', label: '待验收', note: '等待验收或回归' },
-  { code: 'DONE', label: '已结束', note: '已完成、已关闭、已取消或不处理' },
+  { code: 'REVIEW', label: '待确认', note: '验收、测试或部署确认' },
+  { code: 'DONE', label: '已结束', note: '完成、关闭或取消' },
 ] as const
 const versions = computed(() =>
   [
@@ -84,7 +74,7 @@ const duplicateOptions = computed(() =>
 )
 const nameOf = (id: string | null) =>
   members.value.find((member) => member.id === id)?.displayName || '未指派'
-const itemsIn = (code: string) => {
+const rawItemsIn = (code: string) => {
   if (!board.value) return []
   return code === 'BACKLOG'
     ? board.value.backlog
@@ -93,6 +83,60 @@ const itemsIn = (code: string) => {
       : code === 'REVIEW'
         ? board.value.review
         : board.value.done
+}
+const typeOptions = [
+  { value: '', label: '全部' },
+  { value: 'REQUIREMENT', label: '需求' },
+  { value: 'TASK', label: '任务' },
+  { value: 'BUG', label: 'BUG' },
+]
+const typeCounts = computed(() => {
+  const scopeItems = allItems.value.filter(
+    (item) =>
+      inScope(item.subsystemId, projectScope(route)) &&
+      (!filters.ownerId || item.ownerId === filters.ownerId) &&
+      (!filters.targetVersion || item.targetVersion === filters.targetVersion),
+  )
+  return Object.fromEntries(
+    typeOptions.map((option) => [
+      option.value,
+      scopeItems.filter((item) => !option.value || item.type === option.value).length,
+    ]),
+  )
+})
+const itemsIn = (code: string) =>
+  rawItemsIn(code)
+    .filter((card) => {
+      const query = filters.q.trim().toLocaleLowerCase()
+      return (
+        (!query || `${card.itemKey} ${card.title}`.toLocaleLowerCase().includes(query)) &&
+        (!filters.risk ||
+          (filters.risk === 'blocked'
+            ? card.blocked
+            : filters.risk === 'overdue'
+              ? workIsOverdue(card)
+              : card.type === 'BUG' && !['CLOSED', 'WONT_FIX'].includes(card.status)))
+      )
+    })
+    .sort(
+      (a, b) =>
+        Number(b.blocked) - Number(a.blocked) ||
+        Number(workIsOverdue(b)) - Number(workIsOverdue(a)) ||
+        a.priority - b.priority ||
+        a.itemKey.localeCompare(b.itemKey, 'zh-CN', { numeric: true }),
+    )
+const visibleCount = computed(() => columns.reduce((total, column) => total + itemsIn(column.code).length, 0))
+function selectType(value: string) {
+  filters.type = value
+  filterChanged()
+}
+function selectRisk(value: string) {
+  filters.risk = filters.risk === value ? '' : value
+  filterChanged()
+}
+function clearFilters() {
+  Object.assign(filters, { type: '', ownerId: '', targetVersion: '', q: '', risk: '' })
+  filterChanged()
 }
 const columnOf = (status: string) => {
   if (['IN_PROGRESS', 'FIXING'].includes(status)) return 'IN_PROGRESS'
@@ -143,6 +187,8 @@ function filterChanged() {
       type: filters.type || undefined,
       ownerId: filters.ownerId || undefined,
       targetVersion: filters.targetVersion || undefined,
+      q: filters.q || undefined,
+      risk: filters.risk || undefined,
     },
   })
 }
@@ -240,58 +286,128 @@ function changeDisposition(value: string) {
 </script>
 
 <template>
-  <section>
-    <RouterLink :to="`/projects/${projectId()}`" class="back-link">← 返回项目</RouterLink>
-    <div class="page-heading">
+  <section class="work-board-page">
+    <RouterLink :to="`/projects/${projectId()}`" class="back-link"
+      >← {{ board?.projectName || '返回项目' }}</RouterLink
+    >
+    <div class="page-heading board-page-heading">
       <div>
-        <span class="eyebrow">{{ board?.projectKey || 'WORK BOARD' }}</span>
-        <h1>任务状态看板</h1>
-        <p class="muted">按实际工作项状态分列；拖动卡片时仍需确认合法流转及必要记录。</p>
+        <h1>工作看板</h1>
+        <p class="muted">查看当前阶段，优先处理阻塞与逾期；点击下一步或拖动工作项推进。</p>
       </div>
+      <RouterLink
+        v-if="project && project.project.status !== 'ARCHIVED'"
+        :to="{
+          path: `/projects/${projectId()}/work-items`,
+          query: { create: 'TASK', subsystemId: route.query.subsystemId },
+        }"
+        ><ElButton type="primary">＋ 新建任务</ElButton></RouterLink
+      >
     </div>
     <ProjectNavigation :project-id="projectId()" />
-    <ProjectScopeSelector :project-id="projectId()" :disabled="saving || !!uploading" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
-    <div class="board-filters filter-toolbar section-panel">
-      <ElSelect v-model="filters.type" @change="filterChanged" placeholder="全部类型">
-        <ElOption value="" label="全部类型" />
-        <ElOption value="REQUIREMENT" label="需求" />
-        <ElOption value="TASK" label="任务" />
-        <ElOption value="BUG" label="BUG" />
-      </ElSelect>
-      <ElSelect v-model="filters.ownerId" @change="filterChanged" filterable placeholder="全部负责人">
-        <ElOption value="" label="全部负责人" />
-        <ElOption
-          v-for="person in members"
-          :key="person.id"
-          :value="person.id"
-          :label="`${person.displayName} (${person.username})`"
+    <div class="board-controls section-panel">
+      <div class="board-control-top">
+        <div class="board-type-filters" role="group" aria-label="工作类型">
+          <button
+            v-for="option in typeOptions"
+            :key="option.value"
+            type="button"
+            :aria-pressed="filters.type === option.value"
+            :class="{ 'is-selected': filters.type === option.value }"
+            @click="selectType(option.value)"
+          >
+            <StatusBadge v-if="option.value" kind="work-type" :value="option.value" /><span v-else
+              >全部工作</span
+            ><strong>{{ typeCounts[option.value] || 0 }}</strong>
+          </button>
+        </div>
+        <ProjectScopeSelector :project-id="projectId()" :disabled="saving || !!uploading" />
+      </div>
+      <button
+        type="button"
+        class="board-mobile-filter-toggle"
+        :aria-expanded="mobileFilters"
+        @click="mobileFilters = !mobileFilters"
+      >
+        {{ mobileFilters ? '收起筛选' : '更多筛选' }}
+      </button>
+      <form class="board-filter-row" :class="{ 'is-open': mobileFilters }" @submit.prevent="filterChanged">
+        <ElInput
+          v-model="filters.q"
+          clearable
+          placeholder="搜索标题或编号"
+          aria-label="搜索看板"
+          @clear="filterChanged"
         />
-      </ElSelect>
-      <ElSelect v-model="filters.targetVersion" @change="filterChanged" filterable placeholder="全部目标版本">
-        <ElOption value="" label="全部目标版本" />
-        <ElOption v-for="version in versions" :key="version" :value="version" :label="version" />
-      </ElSelect>
+        <ElSelect
+          v-model="filters.ownerId"
+          @change="filterChanged"
+          filterable
+          placeholder="全部负责人"
+          aria-label="看板负责人"
+          ><ElOption value="" label="全部负责人" /><ElOption
+            v-for="person in members"
+            :key="person.id"
+            :value="person.id"
+            :label="person.displayName"
+        /></ElSelect>
+        <ElSelect
+          v-model="filters.targetVersion"
+          @change="filterChanged"
+          filterable
+          placeholder="全部目标版本"
+          aria-label="看板目标版本"
+          ><ElOption value="" label="全部目标版本" /><ElOption
+            v-for="version in versions"
+            :key="version"
+            :value="version"
+            :label="version"
+        /></ElSelect>
+        <ElButton native-type="submit">查找</ElButton>
+      </form>
     </div>
     <ElSkeleton v-if="busy" :rows="8" animated class="state-card" />
     <template v-else-if="board">
-      <div class="board-risk-strip">
-        <span
-          >未关闭 BUG <strong>{{ board.openBugs }}</strong></span
+      <div class="board-risk-strip board-risk-filters" aria-label="看板风险筛选">
+        <button
+          type="button"
+          class="risk-bugs"
+          :aria-pressed="filters.risk === 'bugs'"
+          @click="selectRisk('bugs')"
         >
-        <span
-          >阻塞 <strong>{{ board.blockedItems }}</strong></span
+          未关闭 BUG <strong>{{ board.openBugs }}</strong>
+        </button>
+        <button
+          type="button"
+          class="risk-blocked"
+          :aria-pressed="filters.risk === 'blocked'"
+          @click="selectRisk('blocked')"
         >
-        <span
-          >逾期 <strong>{{ board.overdueItems }}</strong></span
+          阻塞 <strong>{{ board.blockedItems }}</strong>
+        </button>
+        <button
+          type="button"
+          class="risk-overdue"
+          :aria-pressed="filters.risk === 'overdue'"
+          @click="selectRisk('overdue')"
         >
-        <span>当前仅统计可访问的工作项</span>
+          逾期 <strong>{{ board.overdueItems }}</strong>
+        </button>
+        <span class="board-visible-count">显示 {{ visibleCount }} 项 · 风险事项优先</span>
+        <ElButton
+          v-if="filters.risk || filters.q || filters.type || filters.ownerId || filters.targetVersion"
+          text
+          @click="clearFilters"
+          >清除筛选</ElButton
+        >
       </div>
       <div class="task-board-grid">
         <section
           v-for="column in columns"
           :key="column.code"
           class="task-board-column"
+          :data-stage="column.code"
           :class="{ 'drop-target': hoverColumn === column.code }"
           @dragover.prevent="hoverColumn = column.code"
           @dragleave="hoverColumn = ''"
@@ -299,51 +415,71 @@ function changeDisposition(value: string) {
         >
           <header>
             <h2>
-              {{ column.label }} <span>{{ itemsIn(column.code).length }}</span>
+              <span class="board-stage-dot" aria-hidden="true"></span>{{ column.label }}
+              <strong>{{ itemsIn(column.code).length }}</strong>
             </h2>
             <p>{{ column.note }}</p>
           </header>
-          <ElEmpty v-if="!itemsIn(column.code).length" description="暂无工作项" :image-size="70" />
-          <article
-            v-for="card in itemsIn(column.code)"
-            :key="card.id"
-            class="task-board-card"
-            :draggable="card.allowedTransitions.length > 0"
-            @dragstart="draggedCard = card"
-            @dragend="clearDrag"
-          >
-            <div class="task-board-card-top">
-              <span class="project-key">{{ card.itemKey }}</span>
-              <ElTag effect="plain" size="small">{{ workTypeLabel(card.type) }}</ElTag>
-            </div>
-            <RouterLink
-              :to="{
-                path: workUrl(projectId(), card.id),
-                query: { from: route.fullPath, subsystemId: route.query.subsystemId },
-              }"
-              class="task-board-title"
-              >{{ card.title }}</RouterLink
+          <div class="task-board-cards">
+            <p v-if="!itemsIn(column.code).length" class="board-column-empty">此阶段暂无工作</p>
+            <article
+              v-for="card in itemsIn(column.code)"
+              :key="card.id"
+              class="task-board-card"
+              :class="{ 'is-blocked': card.blocked, 'is-overdue': workIsOverdue(card) }"
+              :draggable="card.allowedTransitions.length > 0"
+              @dragstart="draggedCard = card"
+              @dragend="clearDrag"
             >
-            <div class="task-board-tags">
-              <ElTag
-                :type="workStatusType(card.status)"
-                :class="`work-status--${card.status.toLowerCase()}`"
-                effect="light"
-                size="small"
-                >{{ workStatusLabel(card.status) }}</ElTag
+              <div class="task-board-card-top">
+                <StatusBadge kind="work-type" :value="card.type" size="small" /><span class="project-key">{{
+                  card.itemKey
+                }}</span>
+              </div>
+              <RouterLink
+                :to="{
+                  path: workUrl(projectId(), card.id),
+                  query: { from: route.fullPath, subsystemId: route.query.subsystemId },
+                }"
+                class="task-board-title"
+                >{{ card.title }}</RouterLink
               >
-              <ElTag v-if="card.blocked" type="danger" effect="plain" size="small">阻塞</ElTag>
-              <span>{{ priorityLabel(card.priority) }}</span>
-            </div>
-            <p>负责人：{{ nameOf(card.ownerId) }}</p>
-            <p v-if="card.targetVersion">目标版本：{{ card.targetVersion }}</p>
-            <p v-if="card.targetDate">目标日期：{{ card.targetDate }}</p>
-            <ElButton v-if="card.allowedTransitions.length" text type="primary" @click="openTransition(card)"
-              >流转状态</ElButton
-            >
-          </article>
+              <div class="task-board-tags">
+                <StatusBadge kind="work-status" :value="card.status" size="small" /><StatusBadge
+                  v-if="card.blocked"
+                  kind="risk"
+                  value="BLOCKED"
+                  size="small"
+                /><StatusBadge v-if="workIsOverdue(card)" kind="risk" value="OVERDUE" size="small" />
+              </div>
+              <div class="board-card-person">
+                <span class="board-person-avatar" aria-hidden="true">{{
+                  nameOf(card.ownerId).slice(0, 1)
+                }}</span
+                ><span>{{ nameOf(card.ownerId) }}</span
+                ><StatusBadge kind="priority" :value="card.priority" size="small" />
+              </div>
+              <div class="board-card-bottom">
+                <div class="board-card-deadline">
+                  <span>{{ card.targetDate ? `目标 ${card.targetDate.slice(5)}` : '未设日期' }}</span
+                  ><span v-if="card.targetVersion">{{ card.targetVersion }}</span>
+                </div>
+                <ElButton
+                  v-if="card.allowedTransitions.length"
+                  class="board-next-action"
+                  text
+                  type="primary"
+                  @click="openTransition(card)"
+                  >{{ transitionLabel(card.status, card.allowedTransitions[0] || '') }} →</ElButton
+                >
+              </div>
+            </article>
+          </div>
         </section>
       </div>
+      <p v-if="!visibleCount" class="board-empty-help">
+        当前范围没有符合条件的工作项。可以调整筛选，或从“新建任务”开始。
+      </p>
     </template>
     <ElDialog
       v-model="transitionDialog"

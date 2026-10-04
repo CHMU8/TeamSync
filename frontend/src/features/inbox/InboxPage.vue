@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { notificationChannel, personalPath, workspacePage } from '../../shared/workspace-navigation'
 import type { NotificationChannel } from '../../shared/workspace-navigation'
-import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { fixedVersionUrl } from '../documents/api'
 import { workUrl } from '../workitems/api'
@@ -77,7 +78,16 @@ const eventLabel = (value: string) =>
   value
 const todoLabel = (value: string) =>
   (({ VERSION_CONFIRM: '确认资料版本', MENTION: '处理 @ 提及' }) as Record<string, string>)[value] || value
-const target = (item: Notification | Todo) => fixedVersionUrl(item.projectId, item.documentId, item.versionId)
+const target = (item: Notification | Todo) => ({
+  path: fixedVersionUrl(item.projectId, item.documentId, item.versionId),
+  query: {
+    from: personalPath(props.section, {
+      channel: props.channel,
+      status: todoStatus.value,
+      page: String(props.section === 'todos' ? todoPage.value : notificationPage.value),
+    }),
+  },
+})
 const workEventLabel = (value: string, type: string) =>
   value === 'VERIFY'
     ? type === 'BUG'
@@ -260,19 +270,25 @@ onUnmounted(() => {
           "
         />
       </div>
-      <div v-else class="inbox-list">
-        <article v-for="item in todos" :key="item.id" class="detail-panel inbox-item">
-          <div>
-            <ElTag type="warning" effect="plain">{{ todoLabel(item.kind) }}</ElTag
-            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+      <div v-else class="inbox-list inbox-rows" role="list" aria-label="资料待办列表">
+        <article v-for="item in todos" :key="item.id" class="inbox-item inbox-row" role="listitem">
+          <div class="inbox-row-type">
+            <StatusBadge kind="todo-status" :value="item.status" /><span>{{ todoLabel(item.kind) }}</span>
           </div>
-          <h2>{{ item.documentTitle }}</h2>
-          <p class="muted">{{ item.projectKey }} · {{ item.versionLabel }}</p>
+          <div class="inbox-row-subject">
+            <RouterLink :to="target(item)">{{ item.documentTitle }}</RouterLink>
+            <p>{{ item.projectKey }} · {{ item.versionLabel }}</p>
+          </div>
+          <time class="inbox-row-time" :datetime="item.createdAt">{{
+            new Date(item.createdAt).toLocaleString('zh-CN')
+          }}</time>
           <div class="inbox-actions">
-            <RouterLink :to="target(item)"><ElButton>查看资料</ElButton></RouterLink
+            <RouterLink :to="target(item)"><ElButton text size="small">查看资料</ElButton></RouterLink
             ><ElButton
               v-if="item.status === 'OPEN'"
               type="primary"
+              plain
+              size="small"
               :loading="acting === item.id"
               @click="done(item.id)"
               >{{ item.kind === 'VERSION_CONFIRM' ? '确认已阅读此版本' : '标记已处理' }}</ElButton
@@ -294,21 +310,35 @@ onUnmounted(() => {
       ><div v-if="!notifications.length" class="state-card empty-card">
         <ElEmpty description="暂无通知" />
       </div>
-      <div v-else class="inbox-list">
-        <article v-for="item in notifications" :key="item.id" class="detail-panel inbox-item">
-          <div>
-            <ElTag :type="item.readAt ? 'info' : 'success'" effect="plain">{{
+      <div v-else class="inbox-list inbox-rows" role="list" aria-label="资料通知列表">
+        <article
+          v-for="item in notifications"
+          :key="item.id"
+          class="inbox-item inbox-row"
+          :class="{ 'is-unread': !item.readAt }"
+          role="listitem"
+        >
+          <div class="inbox-row-type">
+            <StatusBadge kind="read-state" :value="item.readAt ? 'READ' : 'UNREAD'" /><span>{{
               eventLabel(item.eventType)
-            }}</ElTag
-            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+            }}</span>
           </div>
-          <h2>{{ item.documentTitle }}</h2>
-          <p class="muted">
-            {{ item.projectKey }} · {{ item.versionLabel }}{{ item.readAt ? ' · 已读' : ' · 未读' }}
-          </p>
+          <div class="inbox-row-subject">
+            <RouterLink :to="target(item)">{{ item.documentTitle }}</RouterLink>
+            <p>{{ item.projectKey }} · {{ item.versionLabel }}</p>
+          </div>
+          <time class="inbox-row-time" :datetime="item.createdAt">{{
+            new Date(item.createdAt).toLocaleString('zh-CN')
+          }}</time>
           <div class="inbox-actions">
-            <RouterLink :to="target(item)"><ElButton>查看资料</ElButton></RouterLink
-            ><ElButton v-if="!item.readAt" type="primary" :loading="acting === item.id" @click="read(item.id)"
+            <RouterLink :to="target(item)"><ElButton text size="small">查看资料</ElButton></RouterLink
+            ><ElButton
+              v-if="!item.readAt"
+              type="primary"
+              plain
+              size="small"
+              :loading="acting === item.id"
+              @click="read(item.id)"
               >标记已读</ElButton
             >
           </div>
@@ -328,28 +358,46 @@ onUnmounted(() => {
       ><div v-if="!workNotifications.length" class="state-card empty-card">
         <ElEmpty description="暂无工作项通知" />
       </div>
-      <div v-else class="inbox-list">
-        <article v-for="item in workNotifications" :key="item.id" class="detail-panel inbox-item">
-          <div>
-            <ElTag :type="item.readAt ? 'info' : 'warning'" effect="plain">{{
-              workEventLabel(item.eventType, item.itemType)
-            }}</ElTag
-            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+      <div v-else class="inbox-list inbox-rows" role="list" aria-label="工作项通知列表">
+        <article
+          v-for="item in workNotifications"
+          :key="item.id"
+          class="inbox-item inbox-row"
+          :class="{ 'is-unread': !item.readAt }"
+          role="listitem"
+        >
+          <div class="inbox-row-type">
+            <StatusBadge kind="work-type" :value="item.itemType" /><StatusBadge
+              kind="read-state"
+              :value="item.readAt ? 'READ' : 'UNREAD'"
+              size="small"
+            />
           </div>
-          <h2>{{ item.itemTitle }}</h2>
-          <p class="muted">
-            {{ item.projectKey }} · {{ item.itemKey }}{{ item.readAt ? ' · 已读' : ' · 未读' }}
-          </p>
+          <div class="inbox-row-subject">
+            <RouterLink
+              :to="{
+                path: workUrl(item.projectId, item.itemId),
+                query: { from: personalPath('updates', { channel: 'work', page: String(workPage) }) },
+              }"
+              >{{ item.itemTitle }}</RouterLink
+            >
+            <p>{{ item.itemKey }} · {{ workEventLabel(item.eventType, item.itemType) }}</p>
+          </div>
+          <time class="inbox-row-time" :datetime="item.createdAt">{{
+            new Date(item.createdAt).toLocaleString('zh-CN')
+          }}</time>
           <div class="inbox-actions">
             <RouterLink
               :to="{
                 path: workUrl(item.projectId, item.itemId),
                 query: { from: personalPath('updates', { channel: 'work', page: String(workPage) }) },
               }"
-              ><ElButton>查看工作项</ElButton></RouterLink
+              ><ElButton text size="small">查看工作项</ElButton></RouterLink
             ><ElButton
               v-if="!item.readAt"
               type="primary"
+              plain
+              size="small"
               :loading="acting === item.id"
               @click="readWork(item.id)"
               >标记已读</ElButton
@@ -370,20 +418,34 @@ onUnmounted(() => {
       ><div v-if="!scheduleNotifications.length" class="state-card empty-card">
         <ElEmpty description="暂无排期通知" />
       </div>
-      <div v-else class="inbox-list">
-        <article v-for="item in scheduleNotifications" :key="item.id" class="detail-panel inbox-item">
-          <div>
-            <ElTag :type="item.readAt ? 'info' : 'warning'" effect="plain">项目排期已发布</ElTag
-            ><span class="inbox-time">{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</span>
+      <div v-else class="inbox-list inbox-rows" role="list" aria-label="排期通知列表">
+        <article
+          v-for="item in scheduleNotifications"
+          :key="item.id"
+          class="inbox-item inbox-row"
+          :class="{ 'is-unread': !item.readAt }"
+          role="listitem"
+        >
+          <div class="inbox-row-type">
+            <StatusBadge kind="read-state" :value="item.readAt ? 'READ' : 'UNREAD'" /><span>排期已发布</span>
           </div>
-          <h2>{{ item.projectKey }} · 排期 v{{ item.versionNo }}</h2>
-          <p class="muted">{{ item.readAt ? '已读' : '未读' }} · 查看当前有权访问的排期</p>
+          <div class="inbox-row-subject">
+            <RouterLink :to="`/projects/${item.projectId}/plan/workload`"
+              >{{ item.projectKey }} · 排期 v{{ item.versionNo }}</RouterLink
+            >
+            <p>查看当前有权访问的团队排期</p>
+          </div>
+          <time class="inbox-row-time" :datetime="item.createdAt">{{
+            new Date(item.createdAt).toLocaleString('zh-CN')
+          }}</time>
           <div class="inbox-actions">
             <RouterLink :to="`/projects/${item.projectId}/plan/workload`"
-              ><ElButton>查看排期</ElButton></RouterLink
+              ><ElButton text size="small">查看排期</ElButton></RouterLink
             ><ElButton
               v-if="!item.readAt"
               type="primary"
+              plain
+              size="small"
               :loading="acting === item.id"
               @click="readSchedule(item.id)"
               >标记已读</ElButton

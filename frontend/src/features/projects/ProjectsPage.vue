@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
+import StatusBadge from '../../shared/StatusBadge.vue'
 import { computed, onMounted, ref } from 'vue'
 import {
   ElAlert,
@@ -11,11 +12,10 @@ import {
   ElOption,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
-import { listProjectTree, priorityLabel, projectStatusLabel, projectStatusType } from './api'
+import { listProjectTree } from './api'
 import type { Project } from './api'
 import EntityDeleteButton from './EntityDeleteButton.vue'
 
@@ -104,9 +104,7 @@ onMounted(load)
           <div class="project-card-top">
             <span class="project-key">{{ project.projectKey }}</span>
             <div class="card-state-actions">
-              <ElTag :type="projectStatusType(project.status)" effect="light">{{
-                projectStatusLabel(project.status)
-              }}</ElTag>
+              <StatusBadge kind="project-status" :value="project.status" />
               <ActionMenu v-if="project.canDelete" :label="`${project.name}的项目操作`">
                 <template #extra>
                   <EntityDeleteButton
@@ -126,20 +124,18 @@ onMounted(load)
               </ActionMenu>
             </div>
           </div>
-          <RouterLink :to="`/projects/${project.id}`"
+          <RouterLink :to="`/projects/${project.id}`" class="project-card-link"
             ><h2>{{ project.name }}</h2></RouterLink
           >
           <p v-if="parentName(project)" class="muted">上级项目：{{ parentName(project) }}</p>
           <p class="muted">创建者：{{ project.creatorName || '待核验' }}</p>
           <p>
-            {{ priorityLabel(project.priority)
-            }}<span v-if="project.targetDate"> · 目标 {{ project.targetDate }}</span>
+            <StatusBadge kind="priority" :value="project.priority" size="small" /><span
+              v-if="project.targetDate"
+            >
+              · 目标 {{ project.targetDate }}</span
+            >
           </p>
-          <div class="project-quick-links">
-            <RouterLink :to="`/projects/${project.id}/work-items`">工作项 →</RouterLink>
-            <RouterLink :to="`/projects/${project.id}/documents`">资料</RouterLink>
-            <RouterLink :to="`/projects/${project.id}/plan/timeline`">计划</RouterLink>
-          </div>
         </article>
       </div>
     </template>

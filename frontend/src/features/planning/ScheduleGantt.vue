@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
+import { statusPresentation } from '../../shared/status-presentation'
 import { computed } from 'vue'
 import { ElEmpty } from 'element-plus'
 import { workUrl } from '../workitems/api'
@@ -80,10 +82,11 @@ function weekend(value: string) {
         <div v-for="row in rows" :key="row.key" class="gantt-row">
           <div class="gantt-label-cell gantt-sticky">
             <RouterLink :to="workUrl(projectId, row.itemId)" class="gantt-task-link">
-              <span>{{ row.itemKey }}</span>
+              <StatusBadge kind="work-type" :value="row.type" size="small" /><span>{{ row.itemKey }}</span>
               <strong :title="row.title">{{ row.title }}</strong>
             </RouterLink>
-            <small>{{ memberName(row.userId) }} · 合计 {{ row.totalHours }} 小时</small>
+            <small>{{ memberName(row.userId) }} · 合计 {{ row.totalHours }} 小时</small
+            ><StatusBadge kind="work-status" :value="row.status" size="small" />
           </div>
           <div
             v-for="(date, index) in dates"
@@ -95,6 +98,7 @@ function weekend(value: string) {
               v-if="row.days.get(date)"
               type="button"
               class="gantt-bar"
+              :style="statusPresentation('work-type', row.type).style"
               :class="{
                 'is-bug': row.type === 'BUG',
                 'is-start': !row.days.has(dates[index - 1] || ''),
@@ -254,6 +258,12 @@ function weekend(value: string) {
   color: #64829c;
   font-weight: 700;
 }
+.gantt-task-link .status-badge {
+  color: var(--badge-color);
+}
+.gantt-row .status-badge {
+  justify-self: start;
+}
 .gantt-task-link strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -275,17 +285,14 @@ function weekend(value: string) {
 .gantt-bar {
   width: 100%;
   min-height: 31px;
-  border: 0;
+  border: 1px solid var(--badge-border);
   border-radius: 2px;
-  background: linear-gradient(145deg, #3f81cf, #306db8);
+  background: var(--badge-background);
   box-shadow: 0 2px 6px rgb(45 108 180 / 15%);
-  color: #fff;
+  color: var(--badge-color);
   cursor: pointer;
   font-size: 11px;
   font-weight: 700;
-}
-.gantt-bar.is-bug {
-  background: linear-gradient(145deg, #dc9266, #c56d53);
 }
 .gantt-bar.is-start {
   border-radius: 8px 2px 2px 8px;

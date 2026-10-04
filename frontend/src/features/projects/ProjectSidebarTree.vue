@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { statusPresentation } from '../../shared/status-presentation'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput } from 'element-plus'
@@ -206,7 +207,6 @@ watch(drawerOpen, (open) => {
           class="sidebar-tree-row"
           :class="{
             'is-current': selectedId === row.project.id,
-            'is-active-path': activePath.has(row.project.id),
           }"
           :style="{ paddingLeft: `${Math.min(row.depth, 8) * 14 + 4}px` }"
         >
@@ -223,12 +223,18 @@ watch(drawerOpen, (open) => {
           <RouterLink
             :to="`/projects/${row.project.id}`"
             class="sidebar-tree-link"
+            :aria-current="selectedId === row.project.id ? 'page' : undefined"
             :title="`${row.project.name} · ${row.project.projectKey} · ${projectStatusLabel(row.project.status)}`"
             @click="drawerOpen = false"
           >
             <span
               class="sidebar-tree-status"
               :class="`project-status--${row.project.status.toLowerCase()}`"
+              :style="{
+                backgroundColor: statusPresentation('project-status', row.project.status).style[
+                  '--badge-color'
+                ],
+              }"
               aria-hidden="true"
             ></span>
             <span class="sidebar-tree-name">{{ row.project.name }}</span>

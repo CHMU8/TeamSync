@@ -69,15 +69,15 @@ function riskPath(projectId: string, risk: string) {
           <strong>{{ summary.completedLeafTasks }} / {{ summary.effectiveLeafTasks }}</strong
           ><span>已完成叶子任务</span>
         </div>
-        <div>
+        <div :class="{ 'metric-bugs': summary.openBugs > 0 }">
           <strong>{{ summary.openBugs }}</strong
           ><span>未关闭 BUG</span>
         </div>
-        <div>
+        <div :class="{ 'metric-blocked': summary.blockedItems > 0 }">
           <strong>{{ summary.blockedItems }}</strong
           ><span>阻塞工作</span>
         </div>
-        <div>
+        <div :class="{ 'metric-overdue': summary.overdueItems > 0 }">
           <strong>{{ summary.overdueItems }}</strong
           ><span>逾期工作</span>
         </div>

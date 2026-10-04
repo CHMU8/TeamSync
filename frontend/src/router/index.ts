@@ -137,7 +137,7 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
             path: 'projects/:id/board',
             name: 'project-board',
             component: () => import('../features/planning/TaskBoardPage.vue'),
-            meta: { title: '任务状态看板' },
+            meta: { title: '工作看板' },
           },
           {
             path: 'my-work',

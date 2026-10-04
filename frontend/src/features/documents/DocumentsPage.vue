@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope, scopeQuery } from '../../shared/project-scope'
@@ -19,7 +20,6 @@ import {
   ElPagination,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { getProject, listSubsystems } from '../projects/api'
@@ -202,9 +202,16 @@ watch(
       >
         <div class="project-card-top">
           <span class="project-key">{{ documentTypeLabel(document.type) }}</span
-          ><ElTag :type="document.currentVersionId ? 'success' : 'info'" effect="plain">{{
-            document.currentVersionId ? `正式版 v${document.latestVersionNumber}` : '草稿'
-          }}</ElTag>
+          ><StatusBadge
+            kind="document-status"
+            :value="document.currentVersionId ? 'PUBLISHED' : 'DRAFT'"
+            :label="document.currentVersionId ? `正式版 v${document.latestVersionNumber}` : '草稿'"
+          /><StatusBadge
+            v-if="document.currentVersionId && document.draftDirty"
+            kind="document-status"
+            value="CHANGED"
+            size="small"
+          />
         </div>
         <h2>{{ document.title }}</h2>
         <div

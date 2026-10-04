@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope, inScope } from '../../shared/project-scope'
@@ -26,7 +27,7 @@ import { errorMessage } from '../../shared/http'
 import { renderMarkdown } from '../../shared/markdown'
 import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
-import { getWork, listAllWork, workStatusLabel, workStatusType, workUrl } from '../workitems/api'
+import { getWork, listAllWork, workUrl } from '../workitems/api'
 import type { WorkDetail, WorkSummary } from '../workitems/api'
 import {
   editDraft,
@@ -121,6 +122,10 @@ const capacityForm = reactive({
 })
 const settingsForm = reactive({ weekdayHours: 8, weekendHours: 0, revision: 0 })
 const canManage = computed(() => schedule.value?.canManage && project.value?.project.status !== 'ARCHIVED')
+const canEdit = computed(
+  () =>
+    (schedule.value?.canEdit ?? schedule.value?.canManage) && project.value?.project.status !== 'ARCHIVED',
+)
 const selectedRows = computed(() =>
   ((tab.value === 'draft' ? schedule.value?.draft : schedule.value?.published) || []).filter((row) =>
     inScope(row.subsystemId, currentScope.value),
@@ -167,9 +172,10 @@ async function load() {
       listMembers(projectId()),
     ])
     const manager = currentSchedule.canManage
+    const editor = currentSchedule.canEdit ?? manager
     const [currentCapacity, currentTasks, currentSettings, followingWeeks] = await Promise.all([
       manager ? getCapacity(projectId(), weekStart.value) : Promise.resolve([] as CapacityDay[]),
-      manager ? listAllWork(projectId()) : Promise.resolve([] as WorkSummary[]),
+      editor ? listAllWork(projectId()) : Promise.resolve([] as WorkSummary[]),
       auth.user?.platformAdmin ? getScheduleSettings() : Promise.resolve(null),
       viewMode.value === 'gantt'
         ? Promise.all([1, 2, 3].map((week) => getSchedule(projectId(), addDays(weekStart.value, week * 7))))
@@ -183,7 +189,7 @@ async function load() {
     capacity.value = currentCapacity
     tasks.value = currentTasks
     settings.value = currentSettings
-    if (!manager && tab.value !== 'published') tab.value = 'published'
+    if (!editor && tab.value !== 'published') tab.value = 'published'
   } catch (cause) {
     if (current === requestId) error.value = errorMessage(cause)
   } finally {
@@ -196,7 +202,7 @@ watch(
 )
 watch([() => route.params.id, weekStart, viewMode], load, { immediate: true })
 async function selectGanttAllocation(row: Allocation) {
-  if (!canManage.value) {
+  if (!canEdit.value) {
     await router.push(workUrl(projectId(), row.itemId))
     return
   }
@@ -264,7 +270,7 @@ async function saveAllocation() {
     clearAllocation()
     await load()
     tab.value = 'draft'
-    ElMessage.success('草案已保存，发布后团队才能看到')
+    ElMessage.success('草案已保存，团队可继续编辑，经理发布后计入正式排期')
   } catch (cause) {
     formError.value = errorMessage(cause)
   } finally {
@@ -416,7 +422,7 @@ async function saveSettings() {
           </div>
           <p class="muted">
             {{ schedule.publishedVersion ? `已发布 v${schedule.publishedVersion}` : '尚未发布排期' }}
-            <template v-if="schedule.canManage"> · 草案修订 {{ schedule.draftRevision }}</template>
+            <template v-if="canEdit"> · 草案修订 {{ schedule.draftRevision }}</template>
           </p>
         </div>
         <div class="heading-actions">
@@ -429,12 +435,8 @@ async function saveSettings() {
         label="工时工作区"
         :options="[
           { value: 'published', label: '团队已发布' },
-          ...(schedule.canManage
-            ? [
-                { value: 'draft', label: '经理草案' },
-                { value: 'capacity', label: '人员周视图' },
-              ]
-            : []),
+          ...(canEdit ? [{ value: 'draft', label: '团队草案' }] : []),
+          ...(schedule.canManage ? [{ value: 'capacity', label: '人员周视图' }] : []),
         ]"
         class="section-tabs"
       />
@@ -461,7 +463,7 @@ async function saveSettings() {
             ]"
           />
         </div>
-        <article v-if="tab === 'draft' && canManage" id="schedule-entry" class="detail-panel section-panel">
+        <article v-if="tab === 'draft' && canEdit" id="schedule-entry" class="detail-panel section-panel">
           <div class="section-title">
             <div>
               <h2>安排每日投入</h2>
@@ -517,7 +519,7 @@ async function saveSettings() {
           :project-id="projectId()"
           :dates="ganttDates"
           :allocations="ganttAllocations"
-          :can-edit="!!canManage"
+          :can-edit="!!canEdit"
           :member-name="memberName"
           @select="selectGanttAllocation"
         />
@@ -539,18 +541,17 @@ async function saveSettings() {
               <span class="planning-date">{{ formatDate(row.workDate) }}</span>
               <RouterLink :to="workUrl(projectId(), row.itemId)">
                 <strong>{{ row.itemKey }} · {{ row.title }}</strong>
-                <ElTag
-                  :type="workStatusType(row.status)"
-                  :class="`work-status--${row.status.toLowerCase()} planning-status-tag`"
-                  effect="light"
+                <StatusBadge
+                  kind="work-status"
+                  :value="row.status"
+                  class="`work-status--${row.status.toLowerCase()} planning-status-tag`"
                   size="small"
-                  >{{ workStatusLabel(row.status) }}</ElTag
-                >
+                />
               </RouterLink>
               <span>{{ memberName(row.userId) }}</span>
               <strong>{{ row.hours }} 小时</strong>
               <ElButton
-                v-if="tab === 'draft' && canManage"
+                v-if="tab === 'draft' && canEdit"
                 text
                 :disabled="saving"
                 @click="removeAllocation(row)"
@@ -638,7 +639,7 @@ async function saveSettings() {
         show-icon
         class="form-alert"
       />
-      <p class="muted">发布将替换团队当前看到的完整项目计划，保留此前版本。改期需说明原因。</p>
+      <p class="muted">发布将更新本项目的正式工时排期，保留此前版本。改期需说明原因。</p>
       <p>发布或变更说明</p>
       <RichTextEditor
         v-model="publication.reason"

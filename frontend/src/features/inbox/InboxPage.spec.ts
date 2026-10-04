@@ -92,6 +92,8 @@ describe('合并工作台中的消息与待办', () => {
     await flushPromises()
     expect(completeTodo).toHaveBeenCalledExactlyOnceWith('todo')
     expect(markWorkNotificationRead).not.toHaveBeenCalled()
+    const href = wrapper.get('a[href*=documents]').attributes('href')!
+    expect(new URL(href, 'https://teamsync.test').searchParams.get('from')).toContain('/my-work?tab=todos')
     expect(wrapper.text()).not.toContain('标记已读')
   })
 })

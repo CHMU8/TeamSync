@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -10,7 +11,6 @@ import {
   ElPagination,
   ElSelect,
   ElSkeleton,
-  ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
@@ -146,10 +146,21 @@ function destination(hit: SearchHit) {
           class="work-card"
         >
           <div class="work-card-title">
-            <ElTag effect="plain">{{
-              { WORK: '工作项', DOCUMENT: '资料', PROJECT: '项目', RELEASE: '交付版本' }[hit.kind]
-            }}</ElTag
-            ><span class="project-key">{{ hit.itemKey }}</span>
+            <StatusBadge
+              :kind="hit.kind === 'WORK' ? 'work-type' : 'resource-type'"
+              :value="hit.kind === 'WORK' ? hit.type : hit.kind"
+            /><StatusBadge
+              v-if="hit.kind === 'WORK' || hit.kind === 'PROJECT' || hit.kind === 'RELEASE'"
+              :kind="
+                hit.kind === 'WORK'
+                  ? 'work-status'
+                  : hit.kind === 'PROJECT'
+                    ? 'project-status'
+                    : 'release-status'
+              "
+              :value="hit.status"
+            />
+            <span class="project-key">{{ hit.itemKey }}</span>
           </div>
           <h2>{{ hit.title }}</h2>
           <p class="search-summary">{{ hit.summary }}</p>

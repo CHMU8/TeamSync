@@ -3,6 +3,8 @@ import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectSummaryPanel from './ProjectSummaryPanel.vue'
+import ProjectLifecycle from './ProjectLifecycle.vue'
+import StatusBadge from '../../shared/StatusBadge.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -38,7 +40,6 @@ import {
   listSubsystems,
   priorityLabel,
   projectStatusLabel,
-  projectStatusType,
   removeMember,
   restoreProject,
   searchCandidates,
@@ -364,14 +365,8 @@ watch(() => route.params.id, load, { immediate: true })
           <h1>{{ detail.project.name }}</h1>
           <p class="muted">项目设置与可访问范围</p>
           <div class="project-status-strip">
-            <ElTag
-              :type="projectStatusType(detail.project.status)"
-              :class="`project-status--${detail.project.status.toLowerCase()}`"
-              effect="light"
-              size="large"
-              >{{ projectStatusLabel(detail.project.status) }}{{ archived ? ' · 只读' : '' }}</ElTag
-            >
-            <ElTag effect="plain" size="large">{{ priorityLabel(detail.project.priority) }}</ElTag>
+            <StatusBadge kind="project-status" :value="detail.project.status" size="large" />
+            <StatusBadge kind="priority" :value="detail.project.priority" size="large" />
           </div>
         </div>
         <div class="heading-actions">
@@ -412,6 +407,12 @@ watch(() => route.params.id, load, { immediate: true })
         </div>
       </div>
       <ProjectNavigation :project-id="projectId()" />
+      <ProjectLifecycle
+        :project="detail.project"
+        :can-change="isManager"
+        :can-switch-role="auth.user?.canSwitchRole"
+        @changed="load"
+      />
       <ProjectSummaryPanel :project-id="projectId()" />
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
       <article class="detail-panel section-panel">
@@ -465,13 +466,12 @@ watch(() => route.params.id, load, { immediate: true })
             <strong>{{ child.name }}</strong>
             <span>{{ child.projectKey }}</span>
             <span>创建者：{{ child.creatorName || '待核验' }}</span>
-            <ElTag
-              :type="projectStatusType(child.status)"
-              :class="`project-status--${child.status.toLowerCase()}`"
-              effect="light"
+            <StatusBadge
+              kind="project-status"
+              :value="child.status"
+              class="`project-status--${child.status.toLowerCase()}`"
               size="small"
-              >{{ projectStatusLabel(child.status) }}</ElTag
-            >
+            />
           </RouterLink>
         </div>
       </article>

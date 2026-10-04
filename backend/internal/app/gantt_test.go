@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/CHMU8/TeamSync/backend/internal/config"
@@ -209,32 +210,101 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 			t.Fatal("invalid or old-client writes changed the saved graph")
 		}
 	})
-	t.Run("gantt_read_permissions_hide_scopes_and_selected_role_disables_editing", func(t *testing.T) {
-		base := create(t, "甘特权限和可见汇总")
+	t.Run("every_project_role_can_edit_plan_and_stale_writes_still_conflict", func(t *testing.T) {
+		base := create(t, "团队共同编制计划")
+		var revision int64
+		for _, role := range projectRoles {
+			view := clients[role].call("GET", base+"/gantt", nil).expect(t, 200).O()
+			if !view.Bool("canEdit") {
+				t.Fatal("project member was offered a read-only plan: " + role)
+			}
+			rows := objects(view["tasks"])
+			if len(rows) == 0 {
+				rows = Rows{task("团队共同维护任务")}
+			}
+			rows[0]["notes"] = "由 " + role + " 保存"
+			body := payload(revision, rows, Rows{})
+			result := clients[role].call("PUT", base+"/gantt", body).expect(t, 200).O()
+			revision++
+			if result.Int("revision") != revision {
+				t.Fatal("member save did not advance revision")
+			}
+			clients[role].call("PUT", base+"/gantt", payload(revision-1, rows, Rows{})).expect(t, 409)
+		}
+		outside := object(admin.call("POST", "/api/v1/projects", Object{"name": "未加入的计划"}).expect(t, 201).O()["project"])
+		outsideBase := "/api/v1/projects/" + outside.String("id")
+		clients["DESIGN"].call("GET", outsideBase+"/gantt", nil).expect(t, 404)
+		clients["DESIGN"].call("PUT", outsideBase+"/gantt", payload(0, Rows{task("越权任务")}, Rows{})).expect(t, 404)
+		preview := admin.call("GET", outsideBase+"/deletion-preview", nil).expect(t, 200).O()
+		admin.call("DELETE", outsideBase, Object{"confirmName": outside["name"], "confirmationToken": preview["confirmationToken"]}).expect(t, 204)
+	})
+	t.Run("member_plan_save_preserves_hidden_tasks_and_cross_scope_dependencies", func(t *testing.T) {
+		base := create(t, "甘特可见范围编辑")
 		private := object(clients["MANAGER"].call("POST", base+"/subsystems", Object{"name": "受限计划", "restricted": true, "memberIds": []string{adminID}}).expect(t, 201).O()["subsystem"])
 		group, public, hidden := task("公共汇总"), task("公开计划"), task("保密计划")
 		public["parentId"], public["sortOrder"] = group["id"], 1
 		hidden["parentId"], hidden["subsystemId"], hidden["sortOrder"] = group["id"], private["id"], 2
-		body := payload(0, Rows{group, public, hidden}, Rows{{"predecessorId": public["id"], "successorId": hidden["id"], "lagDays": 0}})
-		admin.call("PUT", base+"/gantt", body).expect(t, 200)
+		edges := Rows{{"predecessorId": public["id"], "successorId": hidden["id"], "lagDays": 0}}
+		admin.call("PUT", base+"/gantt", payload(0, Rows{group, public, hidden}, edges)).expect(t, 200)
+		before := one("SELECT * FROM ts_gantt_task WHERE id=?", hidden["id"])
 		view := clients["DESIGN"].call("GET", base+"/gantt", nil).expect(t, 200).O()
-		if view.Bool("canEdit") || len(objects(view["tasks"])) != 2 || len(objects(view["dependencies"])) != 0 || objects(view["tasks"])[0]["startDate"] != nil {
-			t.Fatal("hidden task, edge, or derived aggregate leaked to a nonmember")
+		visible := objects(view["tasks"])
+		if !view.Bool("canEdit") || len(visible) != 2 || len(objects(view["dependencies"])) != 0 || visible[0]["startDate"] != nil {
+			t.Fatal("visible editing leaked a hidden task or aggregate")
 		}
-		clients["DESIGN"].call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
-		// Creators retain explicit subsystem membership; remove only the manager's grant.
+		visible[1]["notes"] = "设计成员维护公开任务"
+		saved := clients["DESIGN"].call("PUT", base+"/gantt", payload(1, visible, Rows{})).expect(t, 200).O()
+		if saved.Int("revision") != 2 || !reflect.DeepEqual(before, one("SELECT * FROM ts_gantt_task WHERE id=?", hidden["id"])) {
+			t.Fatal("saving visible graph changed hidden task fields")
+		}
+		if one("SELECT COUNT(*) AS total FROM ts_gantt_dependency WHERE project_id=?", before["project_id"]).Int("total") != 1 {
+			t.Fatal("hidden dependency was removed")
+		}
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(2, Rows{}, Rows{})).expect(t, 409)
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(2, Rows{visible[0]}, Rows{})).expect(t, 409)
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(2, append(visible, hidden), Rows{})).expect(t, 403)
+		forged := Object{}
+		for k, v := range visible[1] {
+			forged[k] = v
+		}
+		forged["subsystemId"] = private["id"]
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(2, Rows{visible[0], forged}, Rows{})).expect(t, 404)
 		store.Exec(ctx, store.DB, "DELETE FROM ts_subsystem_member WHERE subsystem_id=? AND user_id=?", private["id"], users["MANAGER"])
-		clients["MANAGER"].call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
-		if clients["MANAGER"].call("GET", base+"/gantt", nil).expect(t, 200).O().Bool("canEdit") {
-			t.Fatal("manager without full scope was offered whole-plan editing")
+		managerView := clients["MANAGER"].call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if !managerView.Bool("canEdit") {
+			t.Fatal("manager could not edit their visible scope")
 		}
+		clients["MANAGER"].call("PUT", base+"/gantt", payload(2, objects(managerView["tasks"]), Rows{})).expect(t, 200)
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "DESIGN"}).expect(t, 200)
 		t.Cleanup(func() { admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200) })
-		if admin.call("GET", base+"/gantt", nil).expect(t, 200).O().Bool("canEdit") {
-			t.Fatal("selected UI role retained administrator editing")
+		own := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if !own.Bool("canEdit") {
+			t.Fatal("selected non-manager role lost team plan editing")
 		}
-		admin.call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 403)
+		admin.call("PUT", base+"/gantt", payload(3, objects(own["tasks"]), objects(own["dependencies"]))).expect(t, 200)
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "ALL"}).expect(t, 200)
+		if !reflect.DeepEqual(before, one("SELECT * FROM ts_gantt_task WHERE id=?", hidden["id"])) {
+			t.Fatal("hidden task did not survive later saves")
+		}
+	})
+	t.Run("hidden_children_cannot_be_removed_or_changed_through_visible_parent", func(t *testing.T) {
+		base := create(t, "受限子任务保护")
+		private := object(admin.call("POST", base+"/subsystems", Object{"name": "私有任务", "restricted": true, "memberIds": []string{adminID}}).expect(t, 201).O()["subsystem"])
+		parent, hidden := task("公开父任务"), task("隐藏子任务")
+		hidden["parentId"], hidden["subsystemId"] = parent["id"], private["id"]
+		admin.call("PUT", base+"/gantt", payload(0, Rows{parent, hidden}, Rows{})).expect(t, 200)
+		view := clients["DESIGN"].call("GET", base+"/gantt", nil).expect(t, 200).O()
+		rows := objects(view["tasks"])
+		if len(rows) != 1 {
+			t.Fatal("hidden child was exposed")
+		}
+		rows[0]["startDate"], rows[0]["endDate"] = "2026-10-02", "2026-10-06"
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(1, rows, Rows{})).expect(t, 409)
+		clients["DESIGN"].call("PUT", base+"/gantt", payload(1, Rows{}, Rows{})).expect(t, 409)
+		after := admin.call("GET", base+"/gantt", nil).expect(t, 200).O()
+		if after.Int("revision") != 1 || len(objects(after["tasks"])) != 2 {
+			t.Fatal("rejected parent change damaged private graph")
+		}
 	})
 	t.Run("gantt_archive_is_readonly_and_empty_replace_is_persistent", func(t *testing.T) {
 		base := create(t, "甘特归档和清空计划")

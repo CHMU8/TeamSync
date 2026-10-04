@@ -588,15 +588,16 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	day := monday.Format("2006-01-02")
 	planItem := makeWork(developer, taskInput("正式排期任务"))
 	t.Run("schedule_versions_capacity_and_cross_project_conflicts", func(t *testing.T) {
-		admin.call("PUT", schedule+"/draft", Object{"revision": 0, "itemId": planItem["id"], "userId": users["DEVELOPMENT"], "workDate": day, "hours": 5}).expect(t, 200)
+		developer.call("PUT", schedule+"/draft", Object{"revision": 0, "itemId": planItem["id"], "userId": users["DEVELOPMENT"], "workDate": day, "hours": 5}).expect(t, 200)
 		published := admin.call("POST", schedule+"/publish", Object{"revision": 1}).expect(t, 200).O()
 		if published.Int("version") != 1 {
 			t.Fatal("schedule version not published")
 		}
 		public := developer.call("GET", schedule+"?weekStart="+day, nil).expect(t, 200).O()
-		if len(objects(public["draft"])) != 0 || public.Int("draftRevision") != -1 || len(objects(public["published"])) != 1 {
-			t.Fatal("draft leaked or published plan missing")
+		if !public.Bool("canEdit") || len(objects(public["draft"])) != 1 || public.Int("draftRevision") != 1 || len(objects(public["published"])) != 1 {
+			t.Fatal("team member cannot see the shared draft or published plan")
 		}
+		developer.call("POST", schedule+"/publish", Object{"revision": 1}).expect(t, 403)
 		developer.call("GET", schedule+"/capacity?weekStart="+day, nil).expect(t, 403)
 		admin.call("POST", schedule+"/publish", Object{"revision": 1, "reason": "未改动"}).expect(t, 400)
 		second := admin.call("POST", "/api/v1/projects", Object{"name": "隐藏的跨项目排期"}).expect(t, 201).O()

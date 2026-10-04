@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import {
@@ -10,7 +11,7 @@ import {
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
-import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
 import { getProject } from '../projects/api'
@@ -174,14 +175,17 @@ watch(
           ></div>
         </div>
         <div class="heading-actions">
-          <ElTag :type="shownVersion ? 'success' : 'info'" effect="plain">{{
-            fixedVersion
-              ? `固定版本 ${fixedVersion.versionLabel}`
-              : shownVersion
-                ? `当前正式版 ${shownVersion.versionLabel}`
-                : '未发布草稿'
-          }}</ElTag
-          ><ElButton v-if="shownVersion && !fixedVersionId()" :loading="acting" @click="follow">{{
+          <StatusBadge
+            kind="document-status"
+            :value="shownVersion ? 'PUBLISHED' : 'DRAFT'"
+            :label="
+              fixedVersion
+                ? `固定版本 ${fixedVersion.versionLabel}`
+                : shownVersion
+                  ? `当前正式版 ${shownVersion.versionLabel}`
+                  : '未发布草稿'
+            "
+          /><ElButton v-if="shownVersion && !fixedVersionId()" :loading="acting" @click="follow">{{
             detail.following ? '取消关注' : '关注更新'
           }}</ElButton
           ><ActionMenu

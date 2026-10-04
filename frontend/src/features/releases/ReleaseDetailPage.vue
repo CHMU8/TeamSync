@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusBadge from '../../shared/StatusBadge.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import {
@@ -30,7 +31,7 @@ import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
 import { fixedVersionUrl, listAllDocuments, listVersions } from '../documents/api'
 import type { DocumentSummary, Version } from '../documents/api'
-import { listAllWork, workStatusLabel, workStatusType, workTypeLabel, workUrl } from '../workitems/api'
+import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
 import {
   getRelease,
@@ -38,7 +39,6 @@ import {
   linkReleaseWork,
   publishRelease,
   releaseInput,
-  releaseStatusLabel,
   removeReleaseDocument,
   removeReleaseWork,
   updateRelease,
@@ -389,10 +389,7 @@ const documentDestination = (doc: ReleaseDocument) => ({
           </p>
         </div>
         <div class="heading-actions">
-          <ElTag :type="detail.publication ? 'success' : 'info'" effect="plain">{{
-            releaseStatusLabel(detail.release.status)
-          }}</ElTag
-          ><ElButton
+          <StatusBadge kind="release-status" :value="detail.release.status" /><ElButton
             v-if="detail.canManage"
             type="primary"
             :disabled="saving || detail.partialAccess"
@@ -485,10 +482,11 @@ const documentDestination = (doc: ReleaseDocument) => ({
                 />
               </details>
             </div>
-            <ElTag :type="workStatusType(item.status)" effect="plain">{{
-              workStatusLabel(item.status)
-            }}</ElTag
-            ><ElButton v-if="detail.canManage" text :disabled="saving" @click="unlinkWork(item)"
+            <StatusBadge kind="work-status" :value="item.status" /><ElButton
+              v-if="detail.canManage"
+              text
+              :disabled="saving"
+              @click="unlinkWork(item)"
               >移出</ElButton
             >
           </div>

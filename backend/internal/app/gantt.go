@@ -56,11 +56,8 @@ func ganttPointer(value *string) *string {
 	return &text
 }
 func ganttInvalid(message string) { invalid("GANTT_INVALID", message) }
-func (r *Request) ganttFullScope(project string) bool {
-	return r.count(`SELECT COUNT(*) FROM ts_subsystem s WHERE s.project_id=? AND s.restricted=TRUE AND NOT EXISTS(SELECT 1 FROM ts_subsystem_member m WHERE m.project_id=s.project_id AND m.subsystem_id=s.id AND m.user_id=?)`, project, r.actor()) == 0
-}
 func (r *Request) ganttCanEdit(project Object) bool {
-	return project.String("status") != "ARCHIVED" && has(r.roles(project.String("id"), r.actor()), "MANAGER") && r.ganttFullScope(project.String("id"))
+	return project.String("status") != "ARCHIVED" && r.enabledMember(project.String("id"), r.actor())
 }
 func (r *Request) ganttPlan(project string) Object {
 	p := r.project(project)
@@ -247,10 +244,7 @@ func validateGantt(input *ganttInput) []int {
 }
 
 func (r *Request) saveGantt(project string) Object {
-	r.manager(project, true)
-	if !r.ganttFullScope(project) {
-		abort(403, "GANTT_FULL_SCOPE_REQUIRED", "编辑完整计划需要项目全部子系统的访问权限")
-	}
+	r.planEditor(project)
 	body := r.body()
 	expected := body.Integer("revision", 0, 1<<53-1)
 	key := body.Text("requestKey")
@@ -296,8 +290,13 @@ func (r *Request) saveGantt(project string) Object {
 		conflict("STALE_GANTT", "计划已被其他人更新，请重新加载后再编辑")
 	}
 	previous := map[string]Object{}
-	for _, task := range r.query("SELECT id,owner_id,subsystem_id,source_work_id,title,status FROM ts_gantt_task WHERE project_id=?", project) {
+	previousRows := r.query("SELECT * FROM ts_gantt_task WHERE project_id=? ORDER BY sort_order,id", project)
+	for _, task := range previousRows {
 		previous[task.String("id")] = task
+	}
+	visible := map[string]bool{}
+	for _, task := range r.ganttPlan(project)["tasks"].(Rows) {
+		visible[task.String("id")] = true
 	}
 	summaries := map[string]bool{}
 	for _, task := range input.Tasks {
@@ -307,6 +306,9 @@ func (r *Request) saveGantt(project string) Object {
 	}
 	for index := range input.Tasks {
 		task := &input.Tasks[index]
+		if previous[task.ID] != nil && !visible[task.ID] {
+			abort(403, "GANTT_SCOPE_REQUIRED", "不能修改当前无权访问的计划内容")
+		}
 		task.SubsystemID, task.SourceWorkID, task.OwnerID = ganttPointer(task.SubsystemID), ganttPointer(task.SourceWorkID), ganttPointer(task.OwnerID)
 		if task.SourceWorkID != nil {
 			work := r.workRow(project, *task.SourceWorkID, false)
@@ -336,6 +338,10 @@ func (r *Request) saveGantt(project string) Object {
 			}
 		}
 	}
+	// The client submits its visible graph. Validate it before restoring hidden
+	// rows so guessed private IDs cannot become parents or dependency endpoints.
+	validateGantt(&input)
+	input = preserveHiddenGantt(input, previousRows, r.query("SELECT predecessor_id,successor_id,lag_days FROM ts_gantt_dependency WHERE project_id=?", project), visible)
 	order := validateGantt(&input)
 	if plan == nil {
 		r.exec("INSERT INTO ts_gantt_plan(project_id,revision,updated_by,updated_at) VALUES(?,0,?,?)", project, r.actor(), now())
@@ -360,6 +366,74 @@ func (r *Request) saveGantt(project string) Object {
 	r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=?,request_hash=?,request_actor_id=? WHERE project_id=?", r.actor(), now(), key, hash, r.actor(), project)
 	r.audit(project, "GANTT_PLAN_SAVED", project)
 	return r.ganttPlan(project)
+}
+
+func storedGanttTask(row Object) ganttTaskInput {
+	optional := func(key string) *string {
+		if row[key] == nil || row.String(key) == "" {
+			return nil
+		}
+		value := row.String(key)
+		return &value
+	}
+	var priority *int
+	if row["priority"] != nil {
+		value := int(row.Int("priority"))
+		priority = &value
+	}
+	return ganttTaskInput{ID: row.String("id"), ParentID: optional("parent_id"), SubsystemID: optional("subsystem_id"),
+		SourceWorkID: optional("source_work_id"), OwnerID: optional("owner_id"), Title: row.String("title"), Notes: row.String("notes"),
+		StartDate: optional("start_date"), EndDate: optional("end_date"), Progress: int(row.Int("progress")), Priority: priority,
+		ActualStart: optional("actual_start_date"), ActualEnd: optional("actual_end_date"), Status: row.String("status"),
+		Milestone: row.Bool("milestone"), SortOrder: int(row.Int("sort_order"))}
+}
+
+func preserveHiddenGantt(input ganttInput, previous Rows, edges Rows, visible map[string]bool) ganttInput {
+	submitted := map[string]*ganttTaskInput{}
+	for index := range input.Tasks {
+		submitted[input.Tasks[index].ID] = &input.Tasks[index]
+	}
+	stored := map[string]ganttTaskInput{}
+	for _, row := range previous {
+		stored[row.String("id")] = storedGanttTask(row)
+	}
+	protectedLink := func() {
+		conflict("GANTT_HIDDEN_DEPENDENCY", "此任务与当前不可见的计划内容有关联，请保留它或联系项目负责人调整关联")
+	}
+	for _, row := range previous {
+		old := storedGanttTask(row)
+		if !visible[old.ID] {
+			if parent := ganttString(old.ParentID); visible[parent] && submitted[parent] == nil {
+				protectedLink()
+			}
+			if parent := ganttString(old.ParentID); visible[parent] && submitted[parent] != nil {
+				current, original := submitted[parent], stored[parent]
+				if ganttString(current.StartDate) != ganttString(original.StartDate) || ganttString(current.EndDate) != ganttString(original.EndDate) || current.Progress != original.Progress || current.Milestone != original.Milestone {
+					protectedLink()
+				}
+			}
+			continue
+		}
+		if current := submitted[old.ID]; current != nil && old.ParentID != nil && !visible[*old.ParentID] && current.ParentID == nil {
+			current.ParentID = old.ParentID
+		}
+	}
+	for _, edge := range edges {
+		from, to := edge.String("predecessor_id"), edge.String("successor_id")
+		if visible[from] && visible[to] {
+			continue
+		}
+		if visible[from] && submitted[from] == nil || visible[to] && submitted[to] == nil {
+			protectedLink()
+		}
+		input.Dependencies = append(input.Dependencies, ganttDependencyInput{PredecessorID: from, SuccessorID: to, LagDays: int(edge.Int("lag_days"))})
+	}
+	for _, row := range previous {
+		if !visible[row.String("id")] {
+			input.Tasks = append(input.Tasks, storedGanttTask(row))
+		}
+	}
+	return input
 }
 
 func (a *App) ganttRoutes() {
