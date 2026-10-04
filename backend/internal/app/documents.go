@@ -41,6 +41,10 @@ func (r *Request) canEditDocument(d Object) bool {
 	return d.String("author_id") == r.actor() || contains(r.roles(d.String("project_id"), r.actor()), "MANAGER")
 }
 func (r *Request) document(edit bool) Object {
+	if edit {
+		r.project(r.Params["projectId"])
+		r.one("SELECT id FROM ts_project WHERE id=? FOR UPDATE", r.Params["projectId"])
+	}
 	q := "SELECT * FROM ts_document WHERE project_id=? AND id=?"
 	if edit {
 		q += " FOR UPDATE"
@@ -309,8 +313,7 @@ func (a *App) documentRoutes() {
 		pid := r.Params["projectId"]
 		r.project(pid)
 		page, size := r.page()
-		args := []any{r.actor(), r.actor(), pid, r.actor(), r.actor()}
-		query := r.documentVisibilityQuery()
+		query, args := r.documentListQuery(pid)
 		total := r.count("SELECT COUNT(*)"+query, args...)
 		args = append(args, size, (page-1)*size)
 		out := Rows{}

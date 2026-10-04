@@ -102,6 +102,9 @@ function accountAction(key: string) {
           ><small>合拍工作空间</small></span
         >
         <div class="account-bar">
+          <RouterLink to="/search" class="shell-search" aria-label="统一搜索"
+            ><AppIcon name="search" /><span>搜索</span></RouterLink
+          >
           <ElAvatar :size="30">{{ Array.from(auth.user?.displayName || '合')[0] }}</ElAvatar
           ><span :title="auth.user?.displayName">{{
             auth.user?.canSwitchRole ? auth.user.roleAccountName : auth.user?.displayName

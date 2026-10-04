@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -20,6 +21,7 @@ import { priorityLabel, projectStatusLabel, projectStatusType, updateProject } f
 import { getPortfolio } from './board-api'
 import type { PortfolioCard } from './board-api'
 
+const scope = ref<'self' | 'descendants'>('self')
 const cards = ref<PortfolioCard[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -37,7 +39,7 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    const result = await getPortfolio(page.value)
+    const result = await getPortfolio(page.value, scope.value)
     if (current === requestId) {
       cards.value = result.items
       total.value = result.total
@@ -80,6 +82,10 @@ async function saveEdit() {
   }
 }
 onMounted(load)
+watch(scope, () => {
+  page.value = 1
+  void load()
+})
 </script>
 
 <template>
@@ -91,6 +97,15 @@ onMounted(load)
         <p class="muted">按项目优先级排序。进度与风险只统计我当前有权访问的工作项。</p>
       </div>
     </div>
+    <SegmentedControl
+      v-model="scope"
+      label="看板汇总范围"
+      :options="[
+        { value: 'self', label: '各项目自身' },
+        { value: 'descendants', label: '包含子项目' },
+      ]"
+      class="section-tabs"
+    />
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon />
       <ElButton @click="load">重试</ElButton>
@@ -124,7 +139,9 @@ onMounted(load)
         </p>
         <div class="portfolio-progress">
           <div>
-            <strong>叶子任务进度</strong>
+            <strong>{{
+              scope === 'descendants' ? `含 ${card.projectCount} 个可访问项目的进度` : '叶子任务进度'
+            }}</strong>
             <span>{{ card.completedLeafTasks }} / {{ card.effectiveLeafTasks }}</span>
           </div>
           <ElProgress

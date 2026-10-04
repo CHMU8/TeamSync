@@ -1,5 +1,5 @@
 import { get } from '../../shared/http'
-import type { Page, Project } from '../projects/api'
+import type { Page, Project, ProjectSummaryEntry } from '../projects/api'
 
 export interface PortfolioCard {
   project: Project
@@ -11,6 +11,8 @@ export interface PortfolioCard {
   blockedItems: number
   overdueItems: number
   scheduled: boolean
+  projectCount: number
+  projects: ProjectSummaryEntry[]
 }
 export interface BoardCard {
   id: string
@@ -41,7 +43,8 @@ export interface TaskBoard {
   blockedItems: number
   overdueItems: number
 }
-export const getPortfolio = (page = 1) => get<Page<PortfolioCard>>(`/boards/projects?page=${page}&size=20`)
+export const getPortfolio = (page = 1, scope: 'self' | 'descendants' = 'self') =>
+  get<Page<PortfolioCard>>(`/boards/projects?page=${page}&size=20&scope=${scope}`)
 export const getTaskBoard = (
   projectId: string,
   filters: { type: string; subsystemId: string; ownerId: string; targetVersion: string },

@@ -121,6 +121,13 @@ def restricted_deletion_check(client, config, prefix):
                                                'workDate': '2026-11-02', 'hours': 1})
     write('POST', base + '/schedule/publish', {'revision': 2})
 
+    delivery = write('POST', base + '/releases', {'versionLabel': 'runtime-1', 'title': '受限账号交付', 'ownerId': user}, 201)['release']
+    delivery_path = base + '/releases/' + delivery['id']
+    delivery = write('POST', delivery_path + '/documents', {'revision': 0, 'documentId': outside['document'], 'versionId': outside['version']})['release']
+    delivery = write('POST', delivery_path + '/publish', {'revision': delivery['revision'], 'releaseNotes': '固定正式资料交付', 'requestKey': str(uuid.uuid4())})
+    if delivery['publication'] is None or delivery['release']['status'] != 'RELEASED':
+        raise AssertionError('受限运行账号无法登记固定交付记录')
+
     plan_tasks = [
         {'id': str(uuid.uuid4()), 'title': label + '独立计划', 'sourceWorkId': sample['item'],
          'startDate': '2026-11-02', 'endDate': '2026-11-04', 'progress': 25, 'priority': None,
@@ -155,14 +162,14 @@ def restricted_deletion_check(client, config, prefix):
         raise AssertionError('子系统附件清理超出范围或未完成')
 
     delete(base, project['name'], {'childProjectCount': 2, 'workItemCount': 1, 'documentCount': 1, 'attachmentCount': 2,
-                                  'ganttPlanCount': 1, 'ganttTaskCount': 1})
+                                  'ganttPlanCount': 1, 'ganttTaskCount': 1, 'releaseCount': 1})
     if any(client.request('/api/v1/projects/' + row['id'])[0] != 404 for row in (child, grand)):
         raise AssertionError('受限账号删除没有清理全部下级项目')
     if any((files / key).exists() for key in outside['files']):
         raise AssertionError('项目删除没有清理附件文件')
     with ops.Database(config) as database:
         for table in ('ts_audit_event', 'ts_schedule_version', 'ts_schedule_allocation', 'ts_project_member',
-                      'ts_gantt_plan', 'ts_gantt_task', 'ts_gantt_dependency'):
+                      'ts_gantt_plan', 'ts_gantt_task', 'ts_gantt_dependency', 'ts_release'):
             if int(database.query(f"SELECT COUNT(*) FROM {prefix}{table} WHERE project_id='{project['id']}'").strip()) != 0:
                 raise AssertionError('项目删除仍保留关联行: ' + table)
         for sample in (inside, outside):
@@ -218,7 +225,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
     runtime_user = 'ts_runtime_' + uuid.uuid4().hex[:10]
     runtime_password = uuid.uuid4().hex
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
-                 'ts_audit_event', 'ts_account_audit', 'ts_work_event'}
+                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication'}
     with ops.Database(recovered) as database:
         if vendor == 'postgresql':
             role = ops.identifier(runtime_user, vendor)
@@ -240,7 +247,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
         protected_statements = [('SELECT COUNT(*) FROM teamsync_meta.flyway_schema_history' if vendor == 'postgresql'
                                  else 'SELECT COUNT(*) FROM flyway_schema_history')]
         for table in sorted(immutable):
-            column = 'project_id' if table in ('ts_schedule_version', 'ts_schedule_allocation') else 'id'
+            column = 'project_id' if table in ('ts_schedule_version', 'ts_schedule_allocation') else 'release_id' if table == 'ts_release_publication' else 'id'
             protected_statements.extend([f'UPDATE {prefix}{table} SET {column}={column} WHERE 1=0',
                                          f'DELETE FROM {prefix}{table} WHERE 1=0'])
         for sql in protected_statements:
@@ -285,6 +292,15 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
         if not assets or any(client.request(asset)[0] != 200 for asset in assets):
             raise AssertionError('发布运行模式的静态资源不可用')
         client.login()
+        with ops.Database(recovered) as database:
+            values = database.query(f'SELECT re.project_id,pub.release_id,pub.snapshot_json FROM {prefix}ts_release_publication pub JOIN {prefix}ts_release re ON re.id=pub.release_id ORDER BY re.created_at LIMIT 1').decode().strip().split('\t', 2)
+        if len(values) != 3:
+            raise AssertionError('恢复演练缺少已发布交付快照样本')
+        release_project, release_id, snapshot_json = values
+        snapshot = json.loads(snapshot_json)
+        restored_release = client.json('/api/v1/projects/' + release_project + '/releases/' + release_id)
+        if (restored_release['release'] != snapshot['release'] or restored_release['workItems'] != snapshot['workItems'] or restored_release['documents'] != snapshot['documents'] or restored_release['publication'] is None):
+            raise AssertionError('恢复后的交付快照或固定资料引用发生变化')
         path = '/api/v1/projects/' + project + '/documents/' + document
         fixed = client.json(path + '/versions/' + version)
         comments = client.json(path + '/comments?versionId=' + version)
@@ -315,6 +331,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
                   'referencedAttachments': restored['attachments'], 'restoreSeconds': round(elapsed, 3),
                   'databaseContentsMatch': True, 'allAttachmentHashesMatch': True,
                   'fixedVersionHttp': True, 'commentsHttp': True, 'attachmentDownloadHttp': True,
+                  'releasePublicationHttp': True, 'releaseSnapshotsMatch': True,
                   'anonymousDenied': True, 'outsiderDenied': True, 'oldSessionsCleared': True}
         result['restrictedRuntimeAccount'] = True
         result['runtimeWriteHttp'] = True

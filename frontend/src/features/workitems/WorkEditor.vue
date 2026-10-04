@@ -14,6 +14,9 @@ import {
 import RichTextEditor from '../../shared/RichTextEditor.vue'
 import type { AccountOption } from '../accounts/api'
 import type { ProjectMember, Subsystem } from '../projects/api'
+import { releaseOptions } from '../releases/api'
+import type { ReleaseOption } from '../releases/api'
+import { errorMessage } from '../../shared/http'
 import type { WorkInput, WorkSummary, WorkType } from './api'
 import { workStatusLabel, workTypeLabel } from './api'
 import type { PendingWorkFile } from './pending'
@@ -21,6 +24,7 @@ import { canAssignMember, workStatuses } from './workflow'
 
 const props = defineProps<{
   initial: WorkInput
+  projectId?: string
   members: AccountOption[]
   subsystems: Subsystem[]
   parents: WorkSummary[]
@@ -30,7 +34,7 @@ const props = defineProps<{
   mode: 'create' | 'edit'
   currentUserId?: string
   bugReporterId?: string
-  fixedSubsystemId?: string
+  fixedSubsystemId?: string | null
 }>()
 const emit = defineEmits<{
   submit: [input: WorkInput, files: PendingWorkFile[]]
@@ -47,7 +51,7 @@ const hasExtraValues = (value: WorkInput) =>
     value.collaboratorIds.length ||
     value.detectedVersion ||
     value.frequency ||
-    (!props.fixedSubsystemId && value.subsystemId),
+    (props.fixedSubsystemId === undefined && value.subsystemId),
   )
 const showExtra = ref(props.mode === 'edit' || hasExtraValues(props.initial))
 const compactExtras = computed(
@@ -72,7 +76,24 @@ const estimateText = ref<string | number>(
   props.initial.estimatedHours == null ? '' : String(props.initial.estimatedHours),
 )
 const error = ref('')
-useVisibleErrors(error)
+const versionError = ref(''),
+  versionChoices = ref<ReleaseOption[]>([])
+useVisibleErrors(error, versionError)
+let versionRequestId = 0
+async function loadVersionChoices() {
+  const pid = props.projectId,
+    current = ++versionRequestId
+  versionChoices.value = []
+  versionError.value = ''
+  if (!pid) return
+  try {
+    const choices = await releaseOptions(pid)
+    if (current === versionRequestId && pid === props.projectId) versionChoices.value = choices
+  } catch (cause) {
+    if (current === versionRequestId) versionError.value = errorMessage(cause)
+  }
+}
+watch(() => props.projectId, loadVersionChoices, { immediate: true })
 const pendingFiles = ref<PendingWorkFile[]>([])
 const snapshot = () =>
   JSON.stringify({
@@ -162,7 +183,7 @@ watch(
   { deep: true },
 )
 function changeScope(value: string | null) {
-  form.subsystemId = props.fixedSubsystemId || value || null
+  form.subsystemId = props.fixedSubsystemId === undefined ? value || null : props.fixedSubsystemId
   form.parentId = null
   form.ownerId = null
   form.reviewerId = form.type === 'BUG' ? props.currentUserId || null : null
@@ -219,7 +240,7 @@ function submit() {
     'submit',
     {
       ...form,
-      subsystemId: props.fixedSubsystemId || form.subsystemId || null,
+      subsystemId: props.fixedSubsystemId === undefined ? form.subsystemId || null : props.fixedSubsystemId,
       ownerId: form.ownerId || null,
       reviewerId: form.reviewerId || null,
       parentId: form.parentId || null,
@@ -369,7 +390,7 @@ function submit() {
         <ElFormItem label="子系统"
           ><ElSelect
             v-model="form.subsystemId"
-            :disabled="busy || mode === 'edit' || Boolean(fixedSubsystemId)"
+            :disabled="busy || mode === 'edit' || fixedSubsystemId !== undefined"
             @change="changeScope"
             ><ElOption value="" label="项目公共区" /><ElOption
               v-for="sub in subsystems"
@@ -417,13 +438,27 @@ function submit() {
             :disabled="busy"
         /></ElFormItem>
       </div>
-      <ElFormItem v-if="!compactExtras" label="目标版本"
-        ><ElInput
+      <ElFormItem v-if="!compactExtras" label="目标交付版本">
+        <ElSelect
           v-model="form.targetVersion"
-          maxlength="64"
-          placeholder="例如：v2.1，可暂不填写"
+          filterable
+          allow-create
+          clearable
           :disabled="busy"
-      /></ElFormItem>
+          placeholder="选择项目版本，也可输入版本号"
+        >
+          <ElOption
+            v-for="release in versionChoices"
+            :key="release.id"
+            :value="release.versionLabel"
+            :label="`${release.versionLabel} · ${release.title}`"
+            :disabled="release.status === 'RELEASED'"
+          />
+        </ElSelect>
+        <p v-if="versionError" class="field-help">
+          {{ versionError }} <ElButton text type="primary" @click="loadVersionChoices">重试</ElButton>
+        </p>
+      </ElFormItem>
 
       <div v-if="form.type === 'BUG' && !compactExtras" class="work-form-grid">
         <ElFormItem label="发现版本"

@@ -2,6 +2,7 @@
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectSummaryPanel from './ProjectSummaryPanel.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -411,6 +412,7 @@ watch(() => route.params.id, load, { immediate: true })
         </div>
       </div>
       <ProjectNavigation :project-id="projectId()" />
+      <ProjectSummaryPanel :project-id="projectId()" />
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
       <article class="detail-panel section-panel">
         <h2>项目说明</h2>

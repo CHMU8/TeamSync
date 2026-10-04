@@ -1,8 +1,22 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
+import { listProjectTree, priorityLabel } from '../projects/api'
+import type { Project } from '../projects/api'
+import { transitionLabel } from './workflow'
 import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton, ElTag } from 'element-plus'
+import {
+  ElAlert,
+  ElButton,
+  ElEmpty,
+  ElInput,
+  ElOption,
+  ElSelect,
+  ElPagination,
+  ElSkeleton,
+  ElTag,
+} from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { listMine, workStatusLabel, workStatusType, workTypeLabel, workUrl } from './api'
 import type { WorkSummary } from './api'
@@ -13,6 +27,24 @@ const emit = defineEmits<{ count: [value: number] }>()
 const route = useRoute()
 const router = useRouter()
 
+const projects = ref<Project[]>([])
+const filters = reactive({ mode: 'all', state: 'active', projectId: '', type: '', risk: '', q: '' })
+const modes = [
+  { value: 'all', label: '需要我跟进' },
+  { value: 'owned', label: '我负责' },
+  { value: 'review', label: '等待我验收' },
+  { value: 'created', label: '我创建' },
+]
+onMounted(async () => {
+  try {
+    projects.value = await listProjectTree()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+})
+function filterChanged() {
+  void router.push(personalPath('work', { ...filters }))
+}
 const items = ref<WorkSummary[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -25,7 +57,7 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    const result = await listMine(page.value)
+    const result = await listMine(page.value, filters)
     if (current === requestId) {
       items.value = result.items
       total.value = result.total
@@ -38,15 +70,24 @@ async function load() {
   }
 }
 watch(
-  () => route.query.page,
-  (value) => {
-    page.value = workspacePage(value)
+  () => route.fullPath,
+  () => {
+    for (const key of Object.keys(filters) as (keyof typeof filters)[])
+      filters[key] =
+        typeof route.query[key] === 'string'
+          ? String(route.query[key])
+          : key === 'mode'
+            ? 'all'
+            : key === 'state'
+              ? 'active'
+              : ''
+    page.value = workspacePage(route.query.page)
     void load()
   },
   { immediate: true },
 )
 function changePage(value: number) {
-  void router.push(personalPath('work', { page: String(value) }))
+  void router.push(personalPath('work', { ...filters, page: String(value) }))
 }
 </script>
 <template>
@@ -58,6 +99,54 @@ function changePage(value: number) {
         <p class="muted">我负责的工作，以及等待我评审、验收或回归验证的工作项。完成后会自动移出这里。</p>
       </div>
     </div>
+    <SegmentedControl
+      v-model="filters.mode"
+      label="工作责任"
+      :options="modes"
+      @update:model-value="filterChanged"
+    />
+    <form class="search-toolbar my-work-filters" @submit.prevent="filterChanged">
+      <ElSelect
+        v-model="filters.projectId"
+        filterable
+        clearable
+        aria-label="筛选项目"
+        placeholder="全部项目"
+        @change="filterChanged"
+        ><ElOption v-for="p in projects" :key="p.id" :value="p.id" :label="p.name"
+      /></ElSelect>
+      <ElSelect
+        v-model="filters.type"
+        clearable
+        aria-label="筛选工作类型"
+        placeholder="全部类型"
+        @change="filterChanged"
+        ><ElOption value="REQUIREMENT" label="需求" /><ElOption value="TASK" label="任务" /><ElOption
+          value="BUG"
+          label="BUG"
+      /></ElSelect>
+      <ElSelect v-model="filters.state" aria-label="筛选完成情况" @change="filterChanged"
+        ><ElOption value="active" label="未完成" /><ElOption value="finished" label="已结束" /><ElOption
+          value="all"
+          label="全部状态"
+      /></ElSelect>
+      <ElSelect
+        v-model="filters.risk"
+        clearable
+        aria-label="筛选工作风险"
+        placeholder="全部风险"
+        @change="filterChanged"
+        ><ElOption value="overdue" label="逾期" /><ElOption value="blocked" label="阻塞"
+      /></ElSelect>
+      <ElInput
+        v-model="filters.q"
+        aria-label="筛选关键词"
+        placeholder="标题或编号"
+        maxlength="120"
+        clearable
+        @clear="filterChanged"
+      /><ElButton native-type="submit">查找</ElButton>
+    </form>
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
         >重试</ElButton
@@ -75,7 +164,7 @@ function changePage(value: number) {
         :key="item.id"
         :to="{
           path: workUrl(item.projectId, item.id),
-          query: { from: personalPath('work', { page: String(page) }) },
+          query: { from: personalPath('work', { ...filters, page: String(page) }) },
         }"
         class="work-card"
         ><div class="work-card-title">
@@ -90,8 +179,13 @@ function changePage(value: number) {
           >
         </div>
         <h2>{{ item.title }}</h2>
+        <p class="field-help">{{ priorityLabel(item.priority) }}</p>
+        <p class="field-help">{{ item.responsibilityReasons?.join(' · ') }}</p>
+        <p v-if="item.allowedTransitions?.length" class="field-help">
+          下一步：{{ transitionLabel(item.status, item.allowedTransitions[0] || '') }}
+        </p>
         <div class="work-card-foot">
-          <span>{{ item.itemKey.slice(0, item.itemKey.lastIndexOf('-')) }}</span
+          <span>{{ item.projectName || item.itemKey.slice(0, item.itemKey.lastIndexOf('-')) }}</span
           ><span v-if="item.targetDate">目标：{{ item.targetDate }}</span
           ><span class="card-arrow">→</span>
         </div></RouterLink

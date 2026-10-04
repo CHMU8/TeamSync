@@ -1,4 +1,4 @@
-"""Verify V4 data and an existing V10 gantt plan survive upgrades through V11."""
+"""Verify legacy V4 data and V10 plans survive upgrades through the current schema."""
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +18,8 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
                      'username': connection['username'], 'password': connection['password'],
                      'binDirectory': str(binaries), 'filesDirectory': str(work / (vendor + '-upgrade-files'))}
     prefix = 'teamsync.' if vendor == 'postgresql' else ''
+    latest = max(int(path.name.split('__')[0][1:]) for path in (root / 'backend/migrations' / vendor).glob('V*.sql'))
+    history = 'teamsync_meta.flyway_schema_history' if vendor == 'postgresql' else 'flyway_schema_history'
     with ops.Database(source_config) as source:
         create = 'CREATE DATABASE ' + ops.identifier(target_name, vendor)
         if vendor == 'mysql':
@@ -145,13 +147,19 @@ def upgrade_check(root, work, vendor, connection, binaries, backend_binary, base
                 raise AssertionError('V11 没有按旧进度回填状态，或虚构了实际日期和优先级')
         if int(database.query(f'SELECT COUNT(*) FROM {prefix}ts_schedule_settings').strip()) != 1:
             raise AssertionError('排期默认设置未正确初始化')
+        actual_version = database.query(f'SELECT version FROM {history} WHERE success=TRUE AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1').decode().strip()
+        if actual_version != str(latest):
+            raise AssertionError('增量迁移没有到达当前程序最新版本')
+        for table in ('ts_release', 'ts_release_document', 'ts_release_publication'):
+            if int(database.query(f'SELECT COUNT(*) FROM {prefix}{table}').strip()) != 0:
+                raise AssertionError('升级不应为旧项目虚构交付记录: ' + table)
         ops.validate_references(database.references(), ops.file_inventory(files))
-    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': 11,
+    result = {'vendor': vendor, 'status': 'passed', 'fromVersion': 4, 'toVersion': latest,
               'existingContentPreserved': True, 'fixedVersionAndCommentsPreserved': True,
               'attachmentBindingPreserved': True, 'newScheduleDefaults': True,
               'creatorsRecoveredFromAudit': True, 'unknownCreatorsNotGuessed': True,
               'legacyBugStatesNormalized': True, 'existingV10GanttPreserved': True,
-              'ganttStatusBackfillVerified': True}
+              'ganttStatusBackfillVerified': True, 'deliveryTablesCreatedWithoutFakeRecords': True}
     report = root / '.runtime/verification' / vendor / 'upgrade.json'
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps(result, ensure_ascii=False), flush=True)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
+import { projectScope, scopeQuery } from './project-scope'
 import AppIcon from './AppIcon.vue'
 import { projectPlanPath } from './workspace-navigation'
 defineProps<{ projectId: string }>()
@@ -10,13 +11,13 @@ const route = useRoute()
   <div class="plan-view-navigation">
     <nav class="workspace-view-switch" aria-label="计划视图">
       <RouterLink
-        :to="projectPlanPath(projectId)"
+        :to="{ path: projectPlanPath(projectId), query: scopeQuery(projectScope(route)) }"
         :class="{ 'is-current': route.path.endsWith('/timeline') }"
         :aria-current="route.path.endsWith('/timeline') ? 'page' : undefined"
         ><AppIcon name="gantt" />任务时间线</RouterLink
       >
       <RouterLink
-        :to="projectPlanPath(projectId, 'workload')"
+        :to="{ path: projectPlanPath(projectId, 'workload'), query: scopeQuery(projectScope(route)) }"
         :class="{ 'is-current': route.path.endsWith('/workload') }"
         :aria-current="route.path.endsWith('/workload') ? 'page' : undefined"
         ><AppIcon name="users" />人员负荷</RouterLink

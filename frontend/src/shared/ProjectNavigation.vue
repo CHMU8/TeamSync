@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue'
 import { useRoute } from 'vue-router'
+import { projectScope, scopeQuery } from './project-scope'
 
 import type { IconName } from './icons'
 import { projectPlanPath } from './workspace-navigation'
@@ -12,6 +13,7 @@ const entries: { path: string; label: string; icon: IconName }[] = [
   { path: '/board', label: '看板', icon: 'portfolio' },
   { path: '/plan', label: '计划', icon: 'gantt' },
   { path: '/documents', label: '资料', icon: 'document' },
+  { path: '/releases', label: '交付', icon: 'archive' },
 ]
 function active(path: string) {
   const base = `/projects/${props.projectId}`
@@ -27,7 +29,10 @@ function active(path: string) {
     <RouterLink
       v-for="entry in entries"
       :key="entry.path"
-      :to="entry.path === '/plan' ? projectPlanPath(projectId) : `/projects/${projectId}${entry.path}`"
+      :to="{
+        path: entry.path === '/plan' ? projectPlanPath(projectId) : `/projects/${projectId}${entry.path}`,
+        query: entry.path ? scopeQuery(projectScope(route)) : {},
+      }"
       :class="{ 'is-current': active(entry.path) }"
       :aria-current="active(entry.path) ? 'page' : undefined"
     >

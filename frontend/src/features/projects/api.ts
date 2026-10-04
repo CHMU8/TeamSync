@@ -159,6 +159,7 @@ export interface DeletionPreview {
   attachmentCount: number
   ganttPlanCount: number
   ganttTaskCount: number
+  releaseCount: number
   confirmationToken: string
 }
 const deletionPath = (projectId: string, subsystemId?: string) =>
@@ -192,3 +193,23 @@ export const projectStatusType = (status: string) =>
       ARCHIVED: 'info',
     }) as Record<string, 'primary' | 'success' | 'warning' | 'info'>
   )[status] || 'info'
+
+export interface WorkMetrics {
+  completedLeafTasks: number
+  effectiveLeafTasks: number
+  openBugs: number
+  blockedItems: number
+  overdueItems: number
+}
+export interface ProjectSummaryEntry extends WorkMetrics {
+  projectId: string
+  projectName: string
+  projectKey: string
+}
+export interface ProjectWorkSummary extends WorkMetrics {
+  scope: 'self' | 'descendants'
+  projectCount: number
+  projects: ProjectSummaryEntry[]
+}
+export const getProjectSummary = (projectId: string, scope: 'self' | 'descendants' = 'descendants') =>
+  get<ProjectWorkSummary>(`${projectPath(projectId)}/summary?scope=${scope}`)

@@ -92,8 +92,8 @@ export function post<T>(path: string, body?: unknown): Promise<T> {
 export function put<T>(path: string, body?: unknown): Promise<T> {
   return write<T>('PUT', path, body)
 }
-export function remove(path: string, body?: unknown): Promise<void> {
-  return write<void>('DELETE', path, body)
+export function remove<T = void>(path: string, body?: unknown): Promise<T> {
+  return write<T>('DELETE', path, body)
 }
 export async function upload<T>(path: string, form: FormData, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
   const token = await csrf()

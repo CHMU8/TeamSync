@@ -47,24 +47,10 @@ func (a *App) boardRoutes() {
 			if owner != nil {
 				ownerName = owner.String("display_name")
 			}
-			items := r.visibleWork(pid)
-			parents := map[string]bool{}
-			for _, w := range items {
-				if w.String("parent_id") != "" && !contains([]string{"CANCELLED", "WONT_FIX"}, w.String("status")) {
-					parents[w.String("parent_id")] = true
-				}
-			}
-			completed, leaves := 0, 0
-			for _, w := range items {
-				if w.String("type") == "TASK" && w.String("status") != "CANCELLED" && !parents[w.String("id")] {
-					leaves++
-					if w.String("status") == "DONE" {
-						completed++
-					}
-				}
-			}
-			bugs, blocked, overdue := workStats(items)
-			out = append(out, Object{"project": r.projectView(p), "ownerName": ownerName, "canManage": contains(r.roles(pid, r.actor()), "MANAGER"), "completedLeafTasks": completed, "effectiveLeafTasks": leaves, "openBugs": bugs, "blockedItems": blocked, "overdueItems": overdue, "scheduled": r.plan(pid).Int("published_version") > 0})
+			metrics := r.projectRollup(pid, r.includeDescendants())
+			metrics["project"], metrics["ownerName"], metrics["canManage"] = r.projectView(p), ownerName, contains(r.roles(pid, r.actor()), "MANAGER")
+			metrics["scheduled"] = r.plan(pid).Int("published_version") > 0
+			out = append(out, metrics)
 		}
 		return paged(out, r.count("SELECT COUNT(*) FROM ts_project_member WHERE user_id=?", r.actor()), page, size)
 	})
@@ -73,6 +59,12 @@ func (a *App) boardRoutes() {
 		p := r.project(pid)
 		roles := r.roles(pid, r.actor())
 		values := r.HTTP.URL.Query()
+		if sid := values.Get("subsystemId"); sid != "" {
+			if sid == "PUBLIC" {
+				sid = ""
+			}
+			r.scope(pid, sid, false)
+		}
 		backlog, inProgress, review, done := Rows{}, Rows{}, Rows{}, Rows{}
 		filtered := Rows{}
 		for _, w := range r.visibleWork(pid) {

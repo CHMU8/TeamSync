@@ -99,6 +99,7 @@ async function confirm() {
         <li>{{ preview.documentCount }} 份资料及其版本、评论</li>
         <li>{{ preview.attachmentCount }} 个附件</li>
         <li v-if="preview.ganttPlanCount">{{ preview.ganttPlanCount }} 份甘特计划</li>
+        <li v-if="preview.releaseCount">{{ preview.releaseCount }} 个交付版本及发布记录</li>
         <li v-if="preview.ganttTaskCount">{{ preview.ganttTaskCount }} 个甘特计划任务</li>
       </ul>
       <ElFormItem :label="`请输入“${preview.name}”完成二次确认`">

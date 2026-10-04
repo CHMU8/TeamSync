@@ -99,7 +99,7 @@ def grants(config, backup_config):
     user = config['runtime']['TEAMSYNC_DB_USERNAME']
     vendor = backup_config['vendor']
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
-                 'ts_audit_event', 'ts_account_audit', 'ts_work_event'}
+                 'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication'}
     with ops.Database(backup_config) as database:
         if vendor == 'postgresql':
             role = ops.identifier(user, vendor)

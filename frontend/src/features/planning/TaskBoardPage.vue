@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
+import { projectScope } from '../../shared/project-scope'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -35,6 +37,7 @@ import type { BoardCard, TaskBoard } from './board-api'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
 const route = useRoute()
+const router = useRouter()
 const projectId = () => String(route.params.id)
 const project = ref<ProjectDetail | null>(null)
 const members = ref<ProjectMember[]>([])
@@ -123,16 +126,27 @@ async function load() {
   }
 }
 watch(
-  [
-    () => route.params.id,
-    () => filters.type,
-    () => filters.subsystemId,
-    () => filters.ownerId,
-    () => filters.targetVersion,
-  ],
-  load,
+  () => route.fullPath,
+  () => {
+    for (const key of Object.keys(filters) as (keyof typeof filters)[])
+      filters[key] = typeof route.query[key] === 'string' ? String(route.query[key]) : ''
+    const scope = projectScope(route)
+    filters.subsystemId = scope === undefined ? '' : scope || 'PUBLIC'
+    void load()
+  },
   { immediate: true },
 )
+function filterChanged() {
+  void router.replace({
+    query: {
+      ...route.query,
+      type: filters.type || undefined,
+      ownerId: filters.ownerId || undefined,
+      targetVersion: filters.targetVersion || undefined,
+    },
+  })
+}
+
 function openTransition(card: BoardCard, nextStatus = '') {
   if (!card.allowedTransitions.length) return
   selectedCard.value = card
@@ -236,20 +250,16 @@ function changeDisposition(value: string) {
       </div>
     </div>
     <ProjectNavigation :project-id="projectId()" />
+    <ProjectScopeSelector :project-id="projectId()" :disabled="saving || !!uploading" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <div class="board-filters filter-toolbar section-panel">
-      <ElSelect v-model="filters.type" placeholder="全部类型">
+      <ElSelect v-model="filters.type" @change="filterChanged" placeholder="全部类型">
         <ElOption value="" label="全部类型" />
         <ElOption value="REQUIREMENT" label="需求" />
         <ElOption value="TASK" label="任务" />
         <ElOption value="BUG" label="BUG" />
       </ElSelect>
-      <ElSelect v-model="filters.subsystemId" placeholder="全部子系统">
-        <ElOption value="" label="全部子系统" />
-        <ElOption value="PUBLIC" label="项目公共区" />
-        <ElOption v-for="item in subsystems" :key="item.id" :value="item.id" :label="item.name" />
-      </ElSelect>
-      <ElSelect v-model="filters.ownerId" filterable placeholder="全部负责人">
+      <ElSelect v-model="filters.ownerId" @change="filterChanged" filterable placeholder="全部负责人">
         <ElOption value="" label="全部负责人" />
         <ElOption
           v-for="person in members"
@@ -258,7 +268,7 @@ function changeDisposition(value: string) {
           :label="`${person.displayName} (${person.username})`"
         />
       </ElSelect>
-      <ElSelect v-model="filters.targetVersion" filterable placeholder="全部目标版本">
+      <ElSelect v-model="filters.targetVersion" @change="filterChanged" filterable placeholder="全部目标版本">
         <ElOption value="" label="全部目标版本" />
         <ElOption v-for="version in versions" :key="version" :value="version" :label="version" />
       </ElSelect>
@@ -306,9 +316,14 @@ function changeDisposition(value: string) {
               <span class="project-key">{{ card.itemKey }}</span>
               <ElTag effect="plain" size="small">{{ workTypeLabel(card.type) }}</ElTag>
             </div>
-            <RouterLink :to="workUrl(projectId(), card.id)" class="task-board-title">{{
-              card.title
-            }}</RouterLink>
+            <RouterLink
+              :to="{
+                path: workUrl(projectId(), card.id),
+                query: { from: route.fullPath, subsystemId: route.query.subsystemId },
+              }"
+              class="task-board-title"
+              >{{ card.title }}</RouterLink
+            >
             <div class="task-board-tags">
               <ElTag
                 :type="workStatusType(card.status)"

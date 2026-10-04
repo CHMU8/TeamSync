@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
+import {
+  projectScope,
+  scopeQuery,
+  safeWorkspaceReturn,
+  workspaceReturnLabel,
+} from '../../shared/project-scope'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
@@ -133,7 +139,22 @@ watch(
 
 <template>
   <section>
-    <RouterLink :to="`/projects/${projectId()}/documents`" class="back-link">← 返回资料中心</RouterLink>
+    <RouterLink
+      :to="
+        safeWorkspaceReturn(route.query.from, projectId()) || {
+          path: `/projects/${projectId()}/documents`,
+          query: scopeQuery(projectScope(route)),
+        }
+      "
+      class="back-link"
+      >←
+      {{
+        workspaceReturnLabel(
+          safeWorkspaceReturn(route.query.from, projectId()) || `/projects/${projectId()}/documents`,
+          '返回资料中心',
+        )
+      }}</RouterLink
+    >
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load()"
@@ -173,7 +194,11 @@ watch(
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
       <div v-if="fixedVersion" class="version-note">
-        <RouterLink :to="`/projects/${projectId()}/documents/${documentId()}`"
+        <RouterLink
+          :to="{
+            path: `/projects/${projectId()}/documents/${documentId()}`,
+            query: { ...scopeQuery(projectScope(route)), from: route.query.from },
+          }"
           >查看当前正式版与草稿 →</RouterLink
         >
       </div>
@@ -222,7 +247,10 @@ watch(
           <RouterLink
             v-for="version in versions"
             :key="version.id"
-            :to="fixedVersionUrl(projectId(), documentId(), version.id)"
+            :to="{
+              path: fixedVersionUrl(projectId(), documentId(), version.id),
+              query: { ...scopeQuery(projectScope(route)), from: route.query.from },
+            }"
             class="version-row"
             ><strong>{{ version.versionLabel }}</strong>
             <div

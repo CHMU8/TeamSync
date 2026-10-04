@@ -85,8 +85,26 @@ export const documentTypeLabel = (type: DocumentType) =>
     MARKDOWN: 'Markdown 文档',
     API: '接口文档',
   })[type]
-export const listDocuments = (projectId: string, page = 1) =>
-  get<Page<DocumentSummary>>(`${base(projectId)}?page=${page}&size=20`)
+export interface DocumentFilters {
+  subsystemId?: string | null
+  type?: string
+  q?: string
+  state?: string
+}
+export const listDocuments = (projectId: string, page = 1, filters: DocumentFilters = {}, size = 20) => {
+  const query = new URLSearchParams({ page: String(page), size: String(size) })
+  if (filters.subsystemId !== undefined) query.set('subsystemId', filters.subsystemId || '')
+  for (const key of ['type', 'q', 'state'] as const) if (filters[key]) query.set(key, filters[key])
+  return get<Page<DocumentSummary>>(`${base(projectId)}?${query}`)
+}
+export async function listAllDocuments(projectId: string, filters: DocumentFilters = {}) {
+  const items: DocumentSummary[] = []
+  for (let page = 1; ; page += 1) {
+    const result = await listDocuments(projectId, page, filters, 100)
+    items.push(...result.items)
+    if (items.length >= result.total || !result.items.length) return items
+  }
+}
 export const createDocument = (
   projectId: string,
   body: DraftFields & { type: DocumentType; subsystemId: string | null },

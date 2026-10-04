@@ -63,6 +63,8 @@ export const workHistoryLabel = (action: string) =>
   (
     ({
       CREATED: '创建工作项',
+      DELIVERY_VERSION_ASSIGNED: '调整交付版本',
+      DELIVERY_VERSION_REMOVED: '移出交付版本',
       UPDATED: '更新内容或指派',
       STATUS_CHANGED: '变更状态',
       BLOCKED: '标记阻塞',

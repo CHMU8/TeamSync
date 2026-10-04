@@ -23,6 +23,9 @@ export interface WorkSummary {
   targetVersion: string | null
   revision: number
   updatedAt: string
+  projectName?: string
+  responsibilityReasons?: string[]
+  allowedTransitions?: string[]
 }
 export interface WorkItem extends WorkSummary {
   description: string
@@ -222,11 +225,22 @@ export const workDispositionLabel = (value: string | null) =>
   )[value || ''] || '其他'
 export const listWork = (
   projectId: string,
-  filters: { type?: string; status?: string; ownerId?: string; subsystemId?: string | null },
+  filters: {
+    type?: string
+    status?: string
+    ownerId?: string
+    subsystemId?: string | null
+    q?: string
+    risk?: string
+    targetVersion?: string
+    state?: string
+  },
   page = 1,
   size = 20,
 ) => {
   const query = new URLSearchParams({ page: String(page), size: String(size) })
+  for (const key of ['q', 'risk', 'targetVersion', 'state'] as const)
+    if (filters[key]) query.set(key, filters[key])
   if (filters.type) query.set('type', filters.type)
   if (filters.status) query.set('status', filters.status)
   if (filters.ownerId) query.set('ownerId', filters.ownerId)
@@ -235,7 +249,16 @@ export const listWork = (
 }
 export async function listAllWork(
   projectId: string,
-  filters: { type?: string; status?: string; ownerId?: string; subsystemId?: string | null } = {},
+  filters: {
+    type?: string
+    status?: string
+    ownerId?: string
+    subsystemId?: string | null
+    q?: string
+    risk?: string
+    targetVersion?: string
+    state?: string
+  } = {},
 ): Promise<WorkSummary[]> {
   const items: WorkSummary[] = []
   for (let page = 1; ; page += 1) {
@@ -244,7 +267,11 @@ export async function listAllWork(
     if (items.length >= result.total || !result.items.length) return items
   }
 }
-export const listMine = (page = 1) => get<Page<WorkSummary>>(`/work-items/mine?page=${page}&size=20`)
+export const listMine = (page = 1, filters: Record<string, string> = {}) => {
+  const query = new URLSearchParams({ page: String(page), size: '20' })
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value)
+  return get<Page<WorkSummary>>(`/work-items/mine?${query}`)
+}
 export const eligibleWorkMembers = (projectId: string, subsystemId: string | null) =>
   get<AccountOption[]>(
     `${base(projectId)}/eligible-members${subsystemId ? `?subsystemId=${encodeURIComponent(subsystemId)}` : ''}`,

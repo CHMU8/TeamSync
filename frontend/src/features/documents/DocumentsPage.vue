@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
+import { projectScope, scopeQuery } from '../../shared/project-scope'
+import { workspacePage } from '../../shared/workspace-navigation'
 import AppIcon from '../../shared/AppIcon.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, reactive, ref, watch } from 'vue'
@@ -39,6 +42,10 @@ const error = ref('')
 const saveError = ref('')
 useVisibleErrors(error, saveError)
 const dialog = ref(false)
+const filters = reactive({ q: '', type: '', state: '' })
+function filterChanged(page = 1) {
+  void router.push({ query: { ...route.query, ...filters, page: page > 1 ? String(page) : undefined } })
+}
 const form = reactive({ type: 'MARKDOWN' as DocumentType, title: '', subsystemId: '' })
 const apiTemplate = `## 接口用途\n待填写\n\n## 路径与方法\n待填写\n\n## 认证方式\n待填写\n\n## 请求字段与必填规则\n待填写\n\n## 响应结构与错误码\n待填写\n\n## 请求与响应示例\n待填写\n\n## 分页与兼容性\n待填写\n\n## 目标环境与关联任务\n待填写`
 const designTemplate = `## 适用页面或模块\n待填写\n\n## 本版设计说明\n待填写\n\n## 关联需求与影响范围\n待填写`
@@ -61,7 +68,7 @@ async function load() {
     const [detail, scopes, result] = await Promise.all([
       getProject(projectId()),
       listSubsystems(projectId()),
-      listDocuments(projectId(), page.value),
+      listDocuments(projectId(), page.value, { ...filters, subsystemId: projectScope(route) }),
     ])
     if (current === requestId) {
       project.value = detail
@@ -76,7 +83,11 @@ async function load() {
   }
 }
 function openCreate() {
-  Object.assign(form, { type: typeOptions.value[0]?.value || 'MARKDOWN', title: '', subsystemId: '' })
+  Object.assign(form, {
+    type: typeOptions.value[0]?.value || 'MARKDOWN',
+    title: '',
+    subsystemId: projectScope(route) || '',
+  })
   saveError.value = ''
   dialog.value = true
 }
@@ -100,7 +111,10 @@ async function create() {
       subsystemId: form.subsystemId || null,
     })
     dialog.value = false
-    await router.push(`/projects/${projectId()}/documents/${result.document.id}`)
+    await router.push({
+      path: `/projects/${projectId()}/documents/${result.document.id}`,
+      query: { ...scopeQuery(projectScope(route)), from: route.fullPath },
+    })
   } catch (cause) {
     saveError.value = errorMessage(cause)
   } finally {
@@ -108,10 +122,12 @@ async function create() {
   }
 }
 watch(
-  () => route.params.id,
+  () => route.fullPath,
   () => {
-    page.value = 1
-    load()
+    page.value = workspacePage(route.query.page)
+    for (const key of Object.keys(filters) as (keyof typeof filters)[])
+      filters[key] = typeof route.query[key] === 'string' ? String(route.query[key]) : ''
+    void load()
   },
   { immediate: true },
 )
@@ -135,6 +151,36 @@ watch(
       >
     </div>
     <ProjectNavigation :project-id="projectId()" />
+    <ProjectScopeSelector :project-id="projectId()" :disabled="saving" />
+    <form class="search-toolbar" @submit.prevent="filterChanged()">
+      <ElInput
+        v-model="filters.q"
+        aria-label="资料关键词"
+        placeholder="搜索标题或正文"
+        maxlength="120"
+        clearable
+        @clear="filterChanged()"
+      />
+      <ElSelect
+        v-model="filters.type"
+        clearable
+        aria-label="资料类型筛选"
+        placeholder="全部类型"
+        @change="filterChanged()"
+        ><ElOption value="MARKDOWN" label="Markdown 文档" /><ElOption value="API" label="接口文档" /><ElOption
+          value="PROTOTYPE"
+          label="原型" /><ElOption value="UI" label="UI 设计"
+      /></ElSelect>
+      <ElSelect
+        v-model="filters.state"
+        clearable
+        aria-label="资料发布情况"
+        placeholder="全部资料"
+        @change="filterChanged()"
+        ><ElOption value="published" label="已有正式版本" /><ElOption value="draft" label="尚未发布"
+      /></ElSelect>
+      <ElButton native-type="submit">查找</ElButton>
+    </form>
     <div v-if="error" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
         >重试</ElButton
@@ -148,7 +194,10 @@ watch(
       <RouterLink
         v-for="document in documents"
         :key="document.id"
-        :to="`/projects/${projectId()}/documents/${document.id}`"
+        :to="{
+          path: `/projects/${projectId()}/documents/${document.id}`,
+          query: { ...scopeQuery(projectScope(route)), from: route.fullPath },
+        }"
         class="project-card document-card"
       >
         <div class="project-card-top">
@@ -180,7 +229,7 @@ watch(
       :total="total"
       layout="prev, pager, next"
       class="pagination"
-      @current-change="load"
+      @current-change="filterChanged"
     />
     <ElDialog
       v-model="dialog"
@@ -210,7 +259,7 @@ watch(
           ><ElInput v-model="form.title" maxlength="200" :disabled="saving"
         /></ElFormItem>
         <ElFormItem label="归属范围"
-          ><ElSelect v-model="form.subsystemId" :disabled="saving"
+          ><ElSelect v-model="form.subsystemId" :disabled="saving || projectScope(route) !== undefined"
             ><ElOption value="" label="项目公共区" /><ElOption
               v-for="scope in subsystems"
               :key="scope.id"

@@ -392,8 +392,11 @@ func New(c config.Config, s *Store) *App {
 	a := &App{Config: c, Store: s}
 	a.identityRoutes()
 	a.projectRoutes()
+	a.projectSummaryRoutes()
 	a.documentRoutes()
 	a.workRoutes()
+	a.searchRoutes()
+	a.releaseRoutes()
 	a.planningRoutes()
 	a.ganttRoutes()
 	a.inboxRoutes()

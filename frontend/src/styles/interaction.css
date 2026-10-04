@@ -825,3 +825,229 @@ button:focus-visible {
     font-size: 11px;
   }
 }
+
+/* Search and project scope are shared by each project workspace view. */
+.shell-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ts-muted);
+  text-decoration: none;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.shell-search:hover {
+  background: #eef5ff;
+  color: var(--el-color-primary);
+}
+.shell-search .app-icon {
+  width: 18px;
+  height: 18px;
+}
+.search-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 24px;
+}
+.search-toolbar > .el-input {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+.search-toolbar > .el-select {
+  flex: 0 1 180px;
+  min-width: 140px;
+}
+.my-work-filters > .el-select {
+  flex-basis: 155px;
+}
+.project-scope-selector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+.project-scope-selector > label {
+  font-size: 13px;
+  color: var(--ts-muted);
+}
+.project-scope-selector .el-select {
+  width: 220px;
+  max-width: 100%;
+}
+.search-summary {
+  margin: 6px 0 14px;
+  color: var(--ts-muted);
+  font-size: 14px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .shell-search > span {
+    display: none;
+  }
+  .search-toolbar {
+    gap: 10px;
+  }
+  .search-toolbar > .el-select {
+    flex: 1 1 140px;
+  }
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  margin: 20px 0;
+}
+.summary-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.summary-metrics strong {
+  font-size: 27px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+}
+.summary-metrics span {
+  font-size: 13px;
+  color: var(--ts-muted);
+}
+.summary-breakdown {
+  margin-top: 18px;
+  border-top: 1px solid var(--ts-border);
+}
+.summary-breakdown > summary {
+  cursor: pointer;
+  padding: 16px 0 8px;
+  color: var(--ts-muted);
+  font-size: 13px;
+}
+.summary-project-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ts-border);
+}
+.summary-project-row:last-child {
+  border-bottom: 0;
+}
+.summary-project-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 13px;
+}
+.summary-project-row a:hover {
+  color: var(--el-color-primary);
+}
+.work-filters > .el-input {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+.release-description {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--ts-muted);
+}
+.release-check-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+}
+.release-check-summary > span {
+  color: var(--ts-muted);
+  font-size: 13px;
+}
+.release-check-summary > strong {
+  font-size: 22px;
+  letter-spacing: -0.5px;
+}
+.release-work-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--ts-border);
+}
+.release-check-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  color: #af710d;
+  background: #fff4d9;
+  font-weight: 700;
+}
+.release-check-mark.is-passed {
+  color: #278653;
+  background: #e9f6ee;
+}
+.release-work-body {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.release-work-body > a:hover {
+  color: var(--el-color-primary);
+}
+.release-work-body p {
+  margin: 6px 0 0;
+}
+.release-work-body > details {
+  margin-top: 8px;
+}
+.release-work-body summary {
+  font-size: 13px;
+  color: var(--ts-muted);
+  cursor: pointer;
+}
+.release-document-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.release-document-row .attachment-link {
+  flex: 1;
+  min-width: 0;
+}
+.dialog-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+@media (max-width: 700px) {
+  .summary-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 16px;
+  }
+  .project-summary-panel .section-title {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .summary-project-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .release-work-body {
+    flex-basis: calc(100% - 44px);
+  }
+  .release-work-row > .el-tag {
+    margin-left: 38px;
+  }
+  .release-document-row .attachment-link {
+    flex-wrap: wrap;
+  }
+}

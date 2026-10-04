@@ -2,6 +2,8 @@
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
+import { projectScope, inScope } from '../../shared/project-scope'
 import PlanNavigation from '../../shared/PlanNavigation.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import type { MenuAction } from '../../shared/icons'
@@ -68,6 +70,10 @@ import './project-gantt.css'
 const route = useRoute()
 const auth = useAuthStore()
 const pid = () => String(route.params.id)
+const currentScope = computed(() => projectScope(route))
+const scopedWorks = computed(() =>
+  works.value.filter((work) => inScope(work.subsystemId, currentScope.value)),
+)
 const project = ref<ProjectDetail | null>(null)
 const plan = ref<ProjectGanttPlan | null>(null)
 const graph = ref<PlanGraph>({ tasks: [], dependencies: [] })
@@ -160,11 +166,12 @@ const selectedDescendants = computed(() =>
 )
 const shownRows = computed(() => {
   const text = query.value.trim().toLocaleLowerCase()
-  if (!text) return planRows(renderedGraph.value.tasks, collapsed.value)
+  if (!text && currentScope.value === undefined) return planRows(renderedGraph.value.tasks, collapsed.value)
   const visible = new Set<string>()
   const byId = new Map(graph.value.tasks.map((task) => [task.id, task]))
   for (const row of allRows.value)
     if (
+      inScope(row.task.subsystemId, currentScope.value) &&
       `${planTaskTitle(row.task)} ${row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))} ${row.task.sourceWorkKey || ''}`
         .toLocaleLowerCase()
         .includes(text)
@@ -175,7 +182,9 @@ const shownRows = computed(() => {
         task = task.parentId ? byId.get(task.parentId) : undefined
       }
     }
-  return allRows.value.filter((row) => visible.has(row.task.id))
+  return (text ? allRows.value : planRows(renderedGraph.value.tasks, collapsed.value)).filter((row) =>
+    visible.has(row.task.id),
+  )
 })
 const timing = computed(() => timingWindows(renderedGraph.value, project.value?.project.targetDate || null))
 const nameById = computed(() => new Map(graph.value.tasks.map((task) => [task.id, planTaskTitle(task)])))
@@ -533,7 +542,11 @@ async function addTask(child = false) {
     return
   }
   const id = crypto.randomUUID()
-  commit((next) => next.tasks.push(newPlanTask(id, today, parent?.id || null, parent?.subsystemId || null)))
+  commit((next) =>
+    next.tasks.push(
+      newPlanTask(id, today, parent?.id || null, parent ? parent.subsystemId : currentScope.value || null),
+    ),
+  )
   if (!graph.value.tasks.some((task) => task.id === id)) return
   if (parent) {
     const next = new Set(collapsed.value)
@@ -674,7 +687,7 @@ function setSuccessorLag(id: string, value: number) {
 function importWork() {
   const imported: string[] = []
   commit((next) => {
-    for (const work of works.value.filter((item) => importIds.value.includes(item.id))) {
+    for (const work of scopedWorks.value.filter((item) => importIds.value.includes(item.id))) {
       const id = crypto.randomUUID()
       imported.push(id)
       const task = newPlanTask(id, work.targetDate || today, null, work.subsystemId)
@@ -880,6 +893,12 @@ function planAction(key: string) {
   if (key === 'focus') focusMode.value = !focusMode.value
 }
 watch(() => route.params.id, load, { immediate: true })
+watch(currentScope, () => {
+  selectedId.value = ''
+  importIds.value = []
+  importDialog.value = false
+  properties.value = false
+})
 watch(focusMode, async () => {
   await nextTick()
   attachSizeObserver()
@@ -920,6 +939,7 @@ onBeforeUnmount(() => {
     </div>
     <ProjectNavigation v-if="!focusMode" :project-id="pid()" />
     <PlanNavigation v-if="!focusMode" :project-id="pid()" />
+    <ProjectScopeSelector v-if="!focusMode" :project-id="pid()" :disabled="saveState.saving" />
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="loadError" class="state-card">
       <ElAlert :title="loadError" type="error" :closable="false" show-icon /><ElButton @click="load"
@@ -1607,7 +1627,7 @@ onBeforeUnmount(() => {
                   aria-label="属性关联工作项"
                   @change="linkWork($event || null)"
                   ><ElOption
-                    v-for="work in works"
+                    v-for="work in scopedWorks"
                     :key="work.id"
                     :label="`${work.itemKey} · ${work.title}`"
                     :value="work.id" /></ElSelect
@@ -1733,7 +1753,7 @@ onBeforeUnmount(() => {
         style="width: 100%"
       >
         <ElOption
-          v-for="work in works"
+          v-for="work in scopedWorks"
           :key="work.id"
           :value="work.id"
           :label="`${workTypeLabel(work.type)} · ${work.itemKey} · ${work.title}`"

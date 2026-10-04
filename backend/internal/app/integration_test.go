@@ -383,7 +383,11 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 		if err := Migrate(c); err != nil {
 			t.Fatal(err)
 		}
-		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != 12 || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != 11 {
+		versions, err := filepath.Glob("../../migrations/" + vendor + "/V*.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one("SELECT COUNT(*) AS total FROM "+table).Int("total") != int64(len(versions)+1) || one("SELECT COUNT(*) AS total FROM "+table+" WHERE version IS NOT NULL").Int("total") != int64(len(versions)) {
 			t.Fatal("schema history changed")
 		}
 		if err := Bootstrap(c, "shouldnotappear", "unused-password", "不应创建"); err != nil {
@@ -765,6 +769,8 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	})
 	outsideAdmin := newAPIClient(t, server.URL)
 	outsideAdmin.login("otheradmin", password)
+	testSearchAndPersonalWork(t, admin, outsideAdmin, clients, users)
+	testDeliveryAndRollups(t, store, admin, outsideAdmin, clients, users, adminID)
 	testEntityWorkflow(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testProjectGantt(t, c, store, admin, clients, users, adminID)
 	testDocumentAttachmentReuse(t, c, store, admin, clients, users)

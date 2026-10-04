@@ -15,6 +15,7 @@ type deletionScope struct {
 	Root                                               Object
 	Projects, Subsystems, Work, Documents, Attachments Rows
 	GanttPlans, GanttTasks                             Rows
+	Releases, ReleaseDocuments                         Rows
 }
 
 func rowIDs(rows Rows) []string {
@@ -74,7 +75,12 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 	if subsystem != "" {
 		q, args = "project_id=? AND subsystem_id=?", []any{project, subsystem}
 	}
-	scope.Work = r.query("SELECT id,revision,updated_at FROM ts_work_item WHERE "+q+" ORDER BY id", args...)
+	if r.HTTP.Method == "DELETE" {
+		for _, p := range scope.Projects {
+			r.one("SELECT id FROM ts_project WHERE id=? FOR UPDATE", p["id"])
+		}
+	}
+	scope.Work = r.query("SELECT id,revision,updated_at,target_version FROM ts_work_item WHERE "+q+" ORDER BY id", args...)
 	scope.Documents = r.query("SELECT id,revision,current_version_id,updated_at FROM ts_document WHERE "+q+" ORDER BY id", args...)
 	scope.GanttTasks = r.query("SELECT id,project_id,subsystem_id FROM ts_gantt_task WHERE "+q+" ORDER BY project_id,id", args...)
 	planWhere, planArgs := idSet("project_id", rowIDs(scope.Projects))
@@ -86,11 +92,21 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 	docWhere, docArgs := idSet("document_id", rowIDs(scope.Documents))
 	scope.Attachments = append(scope.Attachments, r.query("SELECT id,storage_key,sha256,byte_size FROM ts_work_attachment WHERE "+workWhere+" ORDER BY id", workArgs...)...)
 	scope.Attachments = append(scope.Attachments, r.query("SELECT id,storage_key,sha256,byte_size FROM ts_document_attachment WHERE "+docWhere+" ORDER BY id", docArgs...)...)
+	releaseWhere, releaseArgs := idSet("re.project_id", rowIDs(scope.Projects))
+	if subsystem != "" {
+		workWhere, workArgs := idSet("w.id", rowIDs(scope.Work))
+		docWhere, docArgs := idSet("l.document_id", rowIDs(scope.Documents))
+		releaseWhere = "re.project_id=? AND (EXISTS (SELECT 1 FROM ts_work_item w WHERE w.project_id=re.project_id AND LOWER(w.target_version)=LOWER(re.version_label) AND " + workWhere + ") OR EXISTS (SELECT 1 FROM ts_release_document l WHERE l.release_id=re.id AND " + docWhere + "))"
+		releaseArgs = append(append([]any{project}, workArgs...), docArgs...)
+	}
+	scope.Releases = r.query("SELECT re.id,re.project_id,re.version_label,re.status,re.revision,re.updated_at,pub.request_hash AS publication_hash FROM ts_release re LEFT JOIN ts_release_publication pub ON pub.release_id=re.id WHERE "+releaseWhere+" ORDER BY re.id", releaseArgs...)
+	refWhere, refArgs := idSet("release_id", rowIDs(scope.Releases))
+	scope.ReleaseDocuments = r.query("SELECT release_id,document_id,version_id FROM ts_release_document WHERE "+refWhere+" ORDER BY release_id,document_id", refArgs...)
 	return scope
 }
 
 func (r *Request) deletionToken(scope deletionScope) string {
-	data, err := json.Marshal(Object{"kind": scope.Kind, "root": scope.Root, "projects": scope.Projects, "subsystems": scope.Subsystems, "work": scope.Work, "documents": scope.Documents, "attachments": scope.Attachments, "ganttPlans": scope.GanttPlans, "ganttTasks": scope.GanttTasks, "actor": r.actor()})
+	data, err := json.Marshal(Object{"kind": scope.Kind, "root": scope.Root, "projects": scope.Projects, "subsystems": scope.Subsystems, "work": scope.Work, "documents": scope.Documents, "attachments": scope.Attachments, "ganttPlans": scope.GanttPlans, "ganttTasks": scope.GanttTasks, "releases": scope.Releases, "releaseDocuments": scope.ReleaseDocuments, "actor": r.actor()})
 	must(err)
 	hash := hmac.New(sha256.New, []byte(r.Session.CSRF))
 	_, _ = hash.Write(data)
@@ -106,7 +122,11 @@ func (r *Request) deletionPreview(scope deletionScope) Object {
 	if scope.Kind != "PROJECT" {
 		plans = 0
 	}
-	return Object{"id": scope.Root["id"], "name": scope.Root["name"], "kind": scope.Kind, "childProjectCount": children, "subsystemCount": len(scope.Subsystems), "workItemCount": len(scope.Work), "documentCount": len(scope.Documents), "attachmentCount": len(scope.Attachments), "ganttPlanCount": plans, "ganttTaskCount": len(scope.GanttTasks), "confirmationToken": r.deletionToken(scope)}
+	releases := 0
+	if scope.Kind == "PROJECT" {
+		releases = len(scope.Releases)
+	}
+	return Object{"id": scope.Root["id"], "name": scope.Root["name"], "kind": scope.Kind, "childProjectCount": children, "subsystemCount": len(scope.Subsystems), "workItemCount": len(scope.Work), "documentCount": len(scope.Documents), "attachmentCount": len(scope.Attachments), "ganttPlanCount": plans, "ganttTaskCount": len(scope.GanttTasks), "releaseCount": releases, "confirmationToken": r.deletionToken(scope)}
 }
 
 func (r *Request) deleteRows(table, column string, ids []string) {
@@ -151,6 +171,11 @@ func (r *Request) deleteEntity(scope deletionScope) {
 	}
 	workIDs, docIDs, projectIDs := rowIDs(scope.Work), rowIDs(scope.Documents), rowIDs(scope.Projects)
 	if scope.Kind == "SUBSYSTEM" {
+		for _, release := range scope.Releases {
+			if release.String("status") != "RELEASED" {
+				r.exec("UPDATE ts_release SET revision=revision+1,updated_at=? WHERE id=? AND status<>'RELEASED'", now(), release["id"])
+			}
+		}
 		where, args := idSet("source_work_id", workIDs)
 		args = append([]any{scope.Root["project_id"], scope.Root["id"]}, args...)
 		// A scope deletion changes an independent plan too. Invalidate stale
@@ -222,6 +247,7 @@ func (a *App) entityDeletionRoutes() {
 			return r.deletionPreview(r.deletionScope(r.Params["projectId"], r.Params["subsystemId"]))
 		})
 		a.route("DELETE", pattern, false, func(r *Request) any {
+			r.one("SELECT id FROM ts_project WHERE id=? FOR UPDATE", r.Params["projectId"])
 			r.deleteEntity(r.deletionScope(r.Params["projectId"], r.Params["subsystemId"]))
 			return nil
 		})

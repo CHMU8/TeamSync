@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
+import { projectScope, inScope } from '../../shared/project-scope'
 import PlanNavigation from '../../shared/PlanNavigation.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, nextTick, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -13,6 +15,7 @@ import {
   ElEmpty,
   ElInput,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElSelect,
   ElSkeleton,
@@ -42,6 +45,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const projectId = () => String(route.params.id)
+const currentScope = computed(() => projectScope(route))
 function dateString(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
@@ -79,6 +83,26 @@ const allocationForm = reactive({ itemId: '', userId: '', workDate: '', hours: 1
 const selectedWork = ref<WorkDetail | null>(null)
 const selectingTask = ref(false)
 const allocationDirty = computed(() => Boolean(allocationForm.itemId || allocationForm.userId))
+async function canLeave() {
+  if (saving.value || selectingTask.value) return false
+  if (!allocationDirty.value) return true
+  try {
+    await ElMessageBox.confirm('当前工时尚未加入草案，离开会丢弃这条输入。', '工时尚未保存', {
+      confirmButtonText: '丢弃并继续',
+      cancelButtonText: '继续填写',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.params.id === from.params.id && to.query.subsystemId === from.query.subsystemId) return
+  if (!(await canLeave())) return false
+  clearAllocation()
+})
 const allocationPeople = computed(() => {
   const work = selectedWork.value
   if (!work || work.item.id !== allocationForm.itemId) return []
@@ -97,15 +121,20 @@ const capacityForm = reactive({
 })
 const settingsForm = reactive({ weekdayHours: 8, weekendHours: 0, revision: 0 })
 const canManage = computed(() => schedule.value?.canManage && project.value?.project.status !== 'ARCHIVED')
-const selectedRows = computed(
-  () => (tab.value === 'draft' ? schedule.value?.draft : schedule.value?.published) || [],
+const selectedRows = computed(() =>
+  ((tab.value === 'draft' ? schedule.value?.draft : schedule.value?.published) || []).filter((row) =>
+    inScope(row.subsystemId, currentScope.value),
+  ),
 )
 const ganttAllocations = computed(() =>
-  ganttSchedules.value.flatMap((week) => (tab.value === 'draft' ? week.draft : week.published)),
+  ganttSchedules.value
+    .flatMap((week) => (tab.value === 'draft' ? week.draft : week.published))
+    .filter((row) => inScope(row.subsystemId, currentScope.value)),
 )
 const activeTasks = computed(() =>
   tasks.value.filter(
     (item) =>
+      inScope(item.subsystemId, currentScope.value) &&
       ['TASK', 'BUG'].includes(item.type) &&
       !['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status) &&
       !tasks.value.some(
@@ -366,6 +395,7 @@ async function saveSettings() {
     </div>
     <ProjectNavigation :project-id="projectId()" />
     <PlanNavigation :project-id="projectId()" />
+    <ProjectScopeSelector :project-id="projectId()" :disabled="saving" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="7" animated class="state-card" />
     <template v-else-if="schedule && project">

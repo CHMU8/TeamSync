@@ -26,6 +26,12 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
         children: [
           { path: '', redirect: '/projects' },
           {
+            path: 'search',
+            name: 'search',
+            component: () => import('../features/search/SearchPage.vue'),
+            meta: { title: '统一搜索' },
+          },
+          {
             path: 'projects',
             name: 'projects',
             component: () => import('../features/projects/ProjectsPage.vue'),
@@ -42,6 +48,18 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
             name: 'project-detail',
             component: () => import('../features/projects/ProjectDetailPage.vue'),
             meta: { title: '项目概览' },
+          },
+          {
+            path: 'projects/:id/releases',
+            name: 'project-releases',
+            component: () => import('../features/releases/ReleasesPage.vue'),
+            meta: { title: '交付版本' },
+          },
+          {
+            path: 'projects/:id/releases/:releaseId',
+            name: 'release-detail',
+            component: () => import('../features/releases/ReleaseDetailPage.vue'),
+            meta: { title: '发布清单' },
           },
           {
             path: 'projects/:id/documents',

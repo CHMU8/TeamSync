@@ -18,6 +18,12 @@ export function personalPath(view: PersonalView = 'work', query: Query = {}) {
   if (view === 'updates') params.set('channel', notificationChannel(query.channel))
   if (view === 'todos' && (query.status === 'DONE' || query.status === 'CANCELLED'))
     params.set('status', query.status)
+  if (view === 'work') {
+    for (const key of ['mode', 'state', 'projectId', 'type', 'status', 'risk', 'q']) {
+      const value = query[key]
+      if (typeof value === 'string' && value) params.set(key, value.slice(0, 200))
+    }
+  }
   const page = workspacePage(query.page)
   if (page > 1) params.set('page', String(page))
   return `/my-work?${params}`

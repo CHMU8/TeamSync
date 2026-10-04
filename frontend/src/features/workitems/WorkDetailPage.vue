@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ActionMenu from '../../shared/ActionMenu.vue'
 import type { MenuAction } from '../../shared/icons'
+import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-scope'
 import { personalReturnPath } from '../../shared/workspace-navigation'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
@@ -21,7 +22,7 @@ import { errorMessage } from '../../shared/http'
 import { renderMarkdown } from '../../shared/markdown'
 import { useAuthStore } from '../auth/store'
 import type { AccountOption } from '../accounts/api'
-import { fixedVersionUrl, listDocuments, listVersions } from '../documents/api'
+import { fixedVersionUrl, listAllDocuments, listVersions } from '../documents/api'
 import type { DocumentSummary, Version } from '../documents/api'
 import { getProject, listMembers, listSubsystems, priorityLabel } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
@@ -64,6 +65,8 @@ const returnPath = computed(() => {
   const list = `/projects/${projectId()}/work-items`
   const scope = detail.value?.item.subsystemId
   const subsystemList = scope ? `/projects/${projectId()}/subsystems/${scope}` : ''
+  const projectReturn = safeWorkspaceReturn(from, projectId())
+  if (projectReturn) return projectReturn
   return typeof from === 'string' &&
     (from === '/work-items/mine' ||
       from === list ||
@@ -298,8 +301,8 @@ async function openLink() {
   selectedVersion.value = ''
   versions.value = []
   try {
-    const result = await listDocuments(projectId())
-    documents.value = result.items.filter(
+    const result = await listAllDocuments(projectId(), { state: 'published' })
+    documents.value = result.filter(
       (doc) =>
         doc.currentVersionId &&
         (doc.subsystemId === null || doc.subsystemId === detail.value?.item.subsystemId),
@@ -480,9 +483,7 @@ watch(
 </script>
 <template>
   <section>
-    <RouterLink :to="returnPath" class="back-link"
-      >← {{ returnPath.startsWith('/my-work') ? '返回我的工作' : '返回工作项列表' }}</RouterLink
-    >
+    <RouterLink :to="returnPath" class="back-link">← {{ workspaceReturnLabel(returnPath) }}</RouterLink>
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">
       <ElAlert :title="error" type="error" :closable="false" show-icon /><ElButton @click="load"
@@ -880,6 +881,7 @@ watch(
         ref="editor"
         v-if="editInput"
         :initial="editInput"
+        :project-id="projectId()"
         :members="eligible"
         :subsystems="subsystems"
         :parents="parents"

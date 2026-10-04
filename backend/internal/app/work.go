@@ -125,6 +125,10 @@ func allowedTransitions(actor string, w Object, roles []string) []string {
 	return out
 }
 func (r *Request) workRow(project, item string, writable bool) Object {
+	if writable {
+		r.project(project)
+		r.one("SELECT id FROM ts_project WHERE id=? FOR UPDATE", project)
+	}
 	q := "SELECT * FROM ts_work_item WHERE project_id=? AND id=?"
 	if writable {
 		q += " FOR UPDATE"
@@ -269,6 +273,7 @@ func (r *Request) normalizeWork(project string, b Object, current Object) Object
 	if current != nil && current.String("parent_id") != parent {
 		invalid("PARENT_IMMUTABLE", "父工作项创建后不能原地改变")
 	}
+	r.validateTargetRelease(project, normalized.String("target_version"), current)
 	normalized["owner_id"], normalized["reviewer_id"], normalized["parent_id"], normalized["collaborators"] = nullable(owner), nullable(reviewer), nullable(parent), collaborators
 	return normalized
 }
@@ -338,8 +343,8 @@ func (r *Request) createWork(project string, b Object) Object {
 	if kind == "REQUIREMENT" && !has(r.roles(project, r.actor()), "PRODUCT", "MANAGER") {
 		workDenied("只有产品或项目经理可以创建需求")
 	}
-	w := r.normalizeWork(project, b, nil)
 	r.one("SELECT id FROM ts_project WHERE id=? FOR UPDATE", project)
+	w := r.normalizeWork(project, b, nil)
 	serial := r.count("SELECT COALESCE(MAX(serial_no),0)+1 FROM ts_work_item WHERE project_id=?", project)
 	status := "NEW"
 	if kind == "REQUIREMENT" {
@@ -495,16 +500,7 @@ func (a *App) workRoutes() {
 				args = append(args, subsystem)
 			}
 		}
-		for _, filter := range []struct{ Name, Column string }{{"type", "type"}, {"status", "status"}, {"ownerId", "owner_id"}} {
-			if values.Has(filter.Name) {
-				v := values.Get(filter.Name)
-				if filter.Name == "type" && !contains(workTypes, v) {
-					invalid("TYPE_INVALID", "工作项类型不正确")
-				}
-				q += " AND w." + filter.Column + "=?"
-				args = append(args, v)
-			}
-		}
+		q, args = r.filterWork(q, args)
 		page, size := r.page()
 		total := r.count("SELECT COUNT(*)"+q, args...)
 		args = append(args, size, (page-1)*size)
@@ -516,12 +512,17 @@ func (a *App) workRoutes() {
 	})
 	a.route("GET", "/api/v1/work-items/mine", false, func(r *Request) any {
 		page, size := r.page()
+		query, args := r.myWorkQuery()
 		out := Rows{}
-		query := r.workMineQuery()
-		for _, w := range r.query("SELECT w.*"+query+" ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?", r.actor(), r.actor(), size, (page-1)*size) {
-			out = append(out, workSummary(w))
+		total := r.count("SELECT COUNT(*)"+query, args...)
+		for _, w := range r.query("SELECT w.*,p.name AS project_name"+query+" ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...) {
+			view := workSummary(w)
+			view["projectName"] = w["project_name"]
+			view["responsibilityReasons"] = r.workResponsibilities(w)
+			view["allowedTransitions"] = allowedTransitions(r.actor(), w, r.roles(w.String("project_id"), r.actor()))
+			out = append(out, view)
 		}
-		return paged(out, r.count("SELECT COUNT(*)"+query, r.actor(), r.actor()), page, size)
+		return paged(out, total, page, size)
 	})
 	a.route("GET", base+"/eligible-members", false, func(r *Request) any {
 		return r.scopeOptions(r.Params["projectId"], r.HTTP.URL.Query().Get("subsystemId"))

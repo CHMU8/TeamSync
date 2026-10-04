@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
+import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
+import { projectScope } from '../../shared/project-scope'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import { ElDropdownItem } from 'element-plus'
@@ -11,6 +13,7 @@ import {
   ElButton,
   ElDialog,
   ElEmpty,
+  ElInput,
   ElOption,
   ElPagination,
   ElSelect,
@@ -44,9 +47,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const projectId = () => String(route.params.id)
-const subsystemId = computed(() =>
-  typeof route.params.subsystemId === 'string' ? route.params.subsystemId : undefined,
-)
+const subsystemId = computed(() => projectScope(route))
 const currentSubsystem = ref<Subsystem | null>(null)
 const project = ref<ProjectDetail | null>(null)
 const subsystems = ref<Subsystem[]>([])
@@ -75,9 +76,9 @@ async function closeEditor(done: () => void) {
   if (await canLeave()) done()
 }
 const form = ref<WorkInput>(emptyWorkInput())
-const filters = reactive({ type: '', status: '', ownerId: '' })
+const filters = reactive({ type: '', status: '', ownerId: '', risk: '', state: '', q: '', targetVersion: '' })
 const availableTypes = computed(() => creationTypes(project.value?.roles || []))
-const hasFilters = computed(() => Boolean(filters.type || filters.status || filters.ownerId))
+const hasFilters = computed(() => Object.values(filters).some(Boolean))
 const memberName = (id: string | null) =>
   projectMembers.value.find((m) => m.id === id)?.displayName || '未指派'
 let requestId = 0
@@ -163,7 +164,7 @@ async function openCreate(type: WorkType, parentId: string | null = null) {
       requestedScope !== subsystemId.value
     )
       return
-    if (parent && subsystemId.value && parent.subsystemId !== subsystemId.value)
+    if (parent && subsystemId.value !== undefined && parent.subsystemId !== subsystemId.value)
       throw new Error('父工作项不属于当前子系统')
     form.value = parent ? taskFromParent(parent) : emptyWorkInput(type, subsystemId.value || null)
     if (type !== 'BUG') form.value.ownerId = auth.user?.id || null
@@ -208,6 +209,12 @@ watch(
         ? route.query.status
         : ''
     filters.ownerId = typeof route.query.ownerId === 'string' ? route.query.ownerId : ''
+    for (const key of ['q', 'targetVersion'] as const)
+      filters[key] = typeof route.query[key] === 'string' ? String(route.query[key]) : ''
+    filters.risk = ['overdue', 'blocked'].includes(String(route.query.risk)) ? String(route.query.risk) : ''
+    filters.state = ['active', 'finished', 'all'].includes(String(route.query.state))
+      ? String(route.query.state)
+      : ''
     const requestedPage = Number(route.query.page)
     page.value =
       Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1000000 ? requestedPage : 1
@@ -238,14 +245,20 @@ function filterChanged() {
   if (!workStatuses(filters.type).includes(filters.status)) filters.status = ''
   router.replace({
     query: {
+      ...route.query,
+      page: undefined,
       type: filters.type || undefined,
       status: filters.status || undefined,
       ownerId: filters.ownerId || undefined,
+      risk: filters.risk || undefined,
+      state: filters.state || undefined,
+      q: filters.q || undefined,
+      targetVersion: filters.targetVersion || undefined,
     },
   })
 }
 function clearFilters() {
-  Object.assign(filters, { type: '', status: '', ownerId: '' })
+  Object.assign(filters, { type: '', status: '', ownerId: '', risk: '', state: '', q: '', targetVersion: '' })
   filterChanged()
 }
 function changePage(value: number) {
@@ -301,6 +314,7 @@ function changePage(value: number) {
       </div>
     </div>
     <ProjectNavigation :project-id="projectId()" />
+    <ProjectScopeSelector :project-id="projectId()" :disabled="saving" />
     <div class="filter-toolbar section-panel work-filters">
       <ElSelect v-model="filters.type" placeholder="全部类型" aria-label="工作项类型" @change="filterChanged"
         ><ElOption value="" label="全部类型" /><ElOption value="REQUIREMENT" label="需求" /><ElOption
@@ -329,6 +343,32 @@ function changePage(value: number) {
           :value="member.id"
           :label="`${member.displayName} (${member.username})`"
       /></ElSelect>
+      <ElSelect
+        v-model="filters.state"
+        aria-label="工作项完成情况"
+        placeholder="全部完成情况"
+        @change="filterChanged"
+        ><ElOption value="" label="全部完成情况" /><ElOption value="active" label="未结束" /><ElOption
+          value="finished"
+          label="已结束"
+      /></ElSelect>
+      <ElSelect
+        v-model="filters.risk"
+        clearable
+        aria-label="工作项风险"
+        placeholder="全部风险"
+        @change="filterChanged"
+        ><ElOption value="blocked" label="阻塞" /><ElOption value="overdue" label="逾期"
+      /></ElSelect>
+      <ElInput
+        v-model="filters.q"
+        aria-label="工作项关键词"
+        placeholder="标题或编号"
+        maxlength="120"
+        clearable
+        @keyup.enter="filterChanged"
+        @clear="filterChanged"
+      />
       <ElButton v-if="hasFilters" text @click="clearFilters">清除筛选</ElButton>
     </div>
     <div v-if="error" class="state-card">
@@ -401,6 +441,7 @@ function changePage(value: number) {
         class="form-alert" /><WorkEditor
         ref="editor"
         :initial="form"
+        :project-id="projectId()"
         :members="eligible"
         :subsystems="subsystems"
         :parents="parents"
