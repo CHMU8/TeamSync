@@ -109,7 +109,13 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	comment["mentionUserIds"] = Object{"type": "array", "items": aiUUID("同范围内被提及的成员 ID"), "maxItems": 100, "uniqueItems": true}
 	blocked := aiWorkSchema()
 	blocked["revision"], blocked["blocked"], blocked["reason"] = aiNumber("最近读取的 revision", 0, 2147483647), Object{"type": "boolean", "description": "是否阻塞"}, aiString("阻塞原因；标记阻塞时必填", 1000)
+	tree := aiWorkFilters(aiProjectSchema())
+	tree["size"] = aiNumber("每页顶层分组数，默认 20；子项不拆到其他页", 1, 100)
+	weekly := Object{"scope": aiEnum("默认 mine 为个人工作周报；project 为指定项目全部可见工作，须提供 projectId", "mine", "project"), "projectId": aiUUID("可选项目；个人周报可限定项目，项目周报必须指定"), "weekStart": aiString("周一日期 YYYY-MM-DD；省略为 Asia/Shanghai 当前周。历史进展与当前待跟进分别列出", 10), "limit": aiNumber("每个分类展示上限，默认 50；截断会明确标记", 1, 100)}
 	return []mcpToolDefinition{
+		{Name: "get_work_tree", Description: "按现有父子关系读取需求、任务、BUG 树；筛选保留可见祖先作上下文。分页按顶层分组，不拆子项；上下文不等于匹配项。", Schema: aiSchema(tree, "projectId")},
+		{Name: "draft_weekly_report", Description: "只读生成带真实编号和来源链接的周报草稿及结构化依据；使用已登记活动，取消不算完成。历史进展与生成时待跟进分开；缺少真实测试、实际工时和下一步承诺时标为待确认，截断时不能宣称覆盖全部。不会写入或发布。", Schema: aiSchema(weekly)},
+		{Name: "draft_release_notes", Description: "只读生成交付说明草稿，带工作编号、状态、登记修复/回归记录和固定资料链接。已发布版本使用发布时清单并按当前权限过滤；未发布或部分可见时明确标记。部署、回滚和缺少的验证结果待负责人确认，不发布。", Schema: aiSchema(Object{"projectId": aiUUID("项目 ID"), "releaseId": aiUUID("交付版本 ID；可由 read_url 读取交付列表取得")}, "projectId", "releaseId")},
 		{Name: "get_current_user", Description: "确认当前合拍账号、项目角色视图及连接的读写能力。", Schema: aiSchema(Object{})},
 		{Name: "list_projects", Description: "分页列出当前用户可访问的项目，返回项目 ID 与链接；不猜测项目。", Schema: aiSchema(projectList)},
 		{Name: "get_my_work", Description: "查询我需要完成的工作：本人负责、待评审/验收/回归的工作项及资料确认/提及待办；通知计数单独返回，不等同待办。两组各自分页。", Schema: aiSchema(myWork)},

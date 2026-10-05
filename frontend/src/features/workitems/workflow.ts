@@ -27,10 +27,14 @@ export function canAssignMember(type: WorkType, purpose: 'owner' | 'reviewer', m
 }
 
 export function taskFromParent(parent: WorkSummary) {
+  return workFromParent(parent, 'TASK')
+}
+
+export function workFromParent(parent: WorkSummary, type: 'TASK' | 'BUG') {
   return {
-    ...emptyWorkInput('TASK', parent.subsystemId, parent.id),
+    ...emptyWorkInput(type, parent.subsystemId, parent.id),
     priority: parent.priority,
-    targetDate: parent.targetDate,
+    targetDate: type === 'TASK' ? parent.targetDate : null,
     targetVersion: parent.targetVersion || '',
   }
 }

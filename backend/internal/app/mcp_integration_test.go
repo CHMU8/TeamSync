@@ -161,7 +161,7 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 					t.Fatal("readonly token advertises a write tool")
 				}
 			}
-			if len(tools.Tools) != 10 {
+			if len(tools.Tools) != 13 {
 				t.Fatalf("incomplete read tools: %d", len(tools.Tools))
 			}
 			who := aiTestCall(t, session, "get_current_user", Object{}, 200)
@@ -203,7 +203,7 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 				}
 				_ = json.NewDecoder(resp.Body).Decode(&rpc)
 				resp.Body.Close()
-				if resp.StatusCode != 200 || len(objects(object(rpc["result"])["tools"])) != 10 {
+				if resp.StatusCode != 200 || len(objects(object(rpc["result"])["tools"])) != 13 {
 					t.Fatalf("legacy tool discovery failed for %s", version)
 				}
 			}

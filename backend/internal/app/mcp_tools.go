@@ -10,6 +10,32 @@ import (
 
 func (a *App) executeMCPTool(ctx context.Context, name string, input Object) (Object, error) {
 	switch name {
+	case "get_work_tree":
+		path := "/projects/" + aiID(input, "projectId") + "/work-items"
+		query := aiQuery(input, "type", "status", "state", "ownerId", "subsystemId", "q", "risk", "targetVersion", "page", "size")
+		sourceQuery := "?view=tree"
+		if query != "" {
+			sourceQuery += "&" + strings.TrimPrefix(query, "?")
+		}
+		out, err := a.aiReadResponse(ctx, "/api/v1"+path+"/tree"+query, path+sourceQuery, "")
+		if err == nil {
+			stack := aiRows(asObject(out["data"])["items"])
+			for len(stack) > 0 {
+				node := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				node["sourceUrl"] = a.aiOrigin(ctx) + path + "/" + node.String("id")
+				stack = append(stack, aiRows(node["children"])...)
+			}
+		}
+		return out, err
+	case "draft_weekly_report":
+		if input["projectId"] != nil {
+			aiID(input, "projectId")
+		}
+		return a.aiReadResponse(ctx, "/api/v1/reports/weekly"+reportQuery(input), "/my-work", "")
+	case "draft_release_notes":
+		path := "/projects/" + aiID(input, "projectId") + "/releases/" + aiID(input, "releaseId")
+		return a.aiReadResponse(ctx, "/api/v1"+path+"/draft-notes", path, "")
 	case "get_current_user":
 		return a.aiReadResponse(ctx, "/api/v1/auth/me", "/settings/ai", "")
 	case "list_projects":
@@ -272,7 +298,7 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	input := Object{}
-	for _, key := range []string{"q", "type", "status", "state", "mode", "risk", "ownerId", "projectId", "subsystemId", "targetVersion", "kind"} {
+	for _, key := range []string{"q", "type", "status", "state", "mode", "risk", "ownerId", "projectId", "subsystemId", "targetVersion", "kind", "view"} {
 		if values, ok := u.Query()[key]; ok {
 			input[key] = values[0]
 		}
@@ -303,6 +329,9 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 		case len(parts) == 2:
 			return a.aiProjectContext(ctx, input)
 		case len(parts) == 3 && parts[2] == "work-items":
+			if input.Text("view") == "tree" {
+				return a.executeMCPTool(ctx, "get_work_tree", input)
+			}
 			return a.executeMCPTool(ctx, "list_work_items", input)
 		case len(parts) == 4 && parts[2] == "work-items":
 			input["itemId"] = parts[3]

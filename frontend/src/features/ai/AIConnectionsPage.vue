@@ -384,6 +384,14 @@ codex</code></pre>
           <AppIcon name="document" />
           <p>“把刚才的处理结果回填到任务评论。”</p>
         </div>
+        <div class="ai-example">
+          <AppIcon name="document" />
+          <p>“生成我本周的周报草稿，每项保留合拍编号和来源链接；没有记录的测试结果标为待确认。”</p>
+        </div>
+        <div class="ai-example">
+          <AppIcon name="document" />
+          <p>“按这个交付版本链接生成说明草稿，列出已登记内容、未通过检查和固定资料；先给我审阅。”</p>
+        </div>
         <p class="muted">
           查询和操作始终受你的项目、子系统及角色权限约束。需要创建或修改工作项时，选择读写令牌。
         </p>

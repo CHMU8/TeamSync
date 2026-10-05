@@ -49,6 +49,13 @@ export interface WorkItem extends WorkSummary {
   createdAt: string
   statusChangedAt: string
 }
+export interface WorkTreeNode extends WorkSummary {
+  matchesFilter: boolean
+  children: WorkTreeNode[]
+}
+export interface WorkTreePage extends Page<WorkTreeNode> {
+  matchedTotal: number
+}
 export interface WorkEvent {
   id: string
   actorId: string
@@ -267,6 +274,14 @@ export async function listAllWork(
     items.push(...result.items)
     if (items.length >= result.total || !result.items.length) return items
   }
+}
+export const listWorkTree = (projectId: string, filters: Parameters<typeof listWork>[1], page = 1) => {
+  const query = new URLSearchParams({ page: String(page), size: '20' })
+  for (const [key, value] of Object.entries(filters)) {
+    if (key === 'subsystemId' && value !== undefined) query.set(key, value || '')
+    else if (value) query.set(key, value)
+  }
+  return get<WorkTreePage>(`${base(projectId)}/tree?${query}`)
 }
 export const listMine = (page = 1, filters: Record<string, string> = {}) => {
   const query = new URLSearchParams({ page: String(page), size: '20' })

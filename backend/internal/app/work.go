@@ -492,6 +492,7 @@ func (r *Request) transitionWork() any {
 }
 func (a *App) workRoutes() {
 	base := "/api/v1/projects/{projectId}/work-items"
+	a.route("GET", base+"/tree", false, func(r *Request) any { return r.workTreePage() })
 	a.route("GET", base, false, func(r *Request) any {
 		project := r.Params["projectId"]
 		p := r.project(project)

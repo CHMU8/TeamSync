@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import WorkItemList from './WorkItemList.vue'
+import WorkItemTree from './WorkItemTree.vue'
+import SegmentedControl from '../../shared/SegmentedControl.vue'
+import { flattenWorkTree } from './work-tree'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope } from '../../shared/project-scope'
@@ -33,12 +36,13 @@ import {
   getWork,
   listAllWork,
   listWork,
+  listWorkTree,
   workStatusLabel,
   workUrl,
 } from './api'
-import type { WorkInput, WorkSummary, WorkType } from './api'
+import type { WorkInput, WorkSummary, WorkTreeNode, WorkType } from './api'
 import type { PendingWorkFile } from './pending'
-import { creationTypes, taskFromParent, workStatuses } from './workflow'
+import { creationTypes, workFromParent, workStatuses } from './workflow'
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 const WorkBatchEditor = defineAsyncComponent(() => import('./WorkBatchEditor.vue'))
 
@@ -54,6 +58,16 @@ const projectMembers = ref<ProjectMember[]>([])
 const eligible = ref<AccountOption[]>([])
 const parents = ref<WorkSummary[]>([])
 const items = ref<WorkSummary[]>([])
+const treeNodes = ref<WorkTreeNode[]>([])
+const matchedTotal = ref(0)
+const view = computed({
+  get: () => (route.query.view === 'tree' ? 'tree' : 'list'),
+  set: (value: 'tree' | 'list') => {
+    void router.replace({
+      query: { ...route.query, view: value === 'tree' ? 'tree' : undefined, page: undefined },
+    })
+  },
+})
 const total = ref(0)
 const page = ref(1)
 const busy = ref(true)
@@ -118,7 +132,9 @@ async function load() {
       getProject(projectId()),
       listSubsystems(projectId()),
       listMembers(projectId()),
-      listWork(projectId(), { ...filters, subsystemId: subsystemId.value }, page.value),
+      view.value === 'tree'
+        ? listWorkTree(projectId(), { ...filters, subsystemId: subsystemId.value }, page.value)
+        : listWork(projectId(), { ...filters, subsystemId: subsystemId.value }, page.value),
       subsystemId.value ? getSubsystem(projectId(), subsystemId.value) : Promise.resolve(null),
     ])
     if (current === requestId) {
@@ -130,9 +146,17 @@ async function load() {
       project.value = currentProject
       subsystems.value = scopes
       projectMembers.value = members
-      items.value = result.items
+      treeNodes.value = 'matchedTotal' in result ? (result.items as WorkTreeNode[]) : []
+      items.value =
+        'matchedTotal' in result
+          ? flattenWorkTree(treeNodes.value).map(({ item }) => ({
+              ...item,
+              canEdit: item.canEdit && item.matchesFilter,
+            }))
+          : result.items
+      matchedTotal.value = 'matchedTotal' in result ? Number(result.matchedTotal) : result.total
       selectedIds.value = selectedIds.value.filter((id) =>
-        result.items.some((item) => item.id === id && item.canEdit),
+        items.value.some((item) => item.id === id && item.canEdit),
       )
       total.value = result.total
       currentSubsystem.value = subsystem
@@ -142,6 +166,7 @@ async function load() {
       project.value = null
       currentSubsystem.value = null
       items.value = []
+      treeNodes.value = []
       error.value = errorMessage(cause)
     }
   } finally {
@@ -193,7 +218,11 @@ async function openCreate(type: WorkType, parentId: string | null = null) {
       return
     if (parent && subsystemId.value !== undefined && parent.subsystemId !== subsystemId.value)
       throw new Error('父工作项不属于当前子系统')
-    form.value = parent ? taskFromParent(parent) : emptyWorkInput(type, subsystemId.value || null)
+    if (parent && (!['REQUIREMENT', 'TASK'].includes(parent.type) || type === 'REQUIREMENT'))
+      throw new Error('需求或任务下可创建子任务和关联 BUG')
+    form.value = parent
+      ? workFromParent(parent, type as 'TASK' | 'BUG')
+      : emptyWorkInput(type, subsystemId.value || null)
     if (type !== 'BUG') form.value.ownerId = auth.user?.id || null
     else form.value.reviewerId = auth.user?.id || null
     dialog.value = true
@@ -210,6 +239,7 @@ async function create(input: WorkInput, files: PendingWorkFile[]) {
     const created = await createWorkWithAttachments(projectId(), input, files)
     editor.value?.markSaved()
     dialog.value = false
+    saving.value = false
     await router.push({ path: workUrl(projectId(), created.item.id), query: { from: route.fullPath } })
   } catch (cause) {
     saveError.value = errorMessage(cause)
@@ -348,6 +378,20 @@ function changePage(value: number) {
     </div>
     <ProjectNavigation :project-id="projectId()" />
     <ProjectScopeSelector :project-id="projectId()" :disabled="saving" />
+    <div class="work-view-switch">
+      <SegmentedControl
+        v-model="view"
+        label="工作项视图"
+        :options="[
+          { value: 'list', label: '列表' },
+          { value: 'tree', label: '需求—任务—BUG 树' },
+        ]"
+      /><span v-if="!busy"
+        >{{ view === 'tree' ? '匹配 ' : '' }}{{ matchedTotal }} 项{{
+          view === 'tree' ? ` · ${total} 个顶层分组` : ''
+        }}</span
+      >
+    </div>
     <div class="filter-toolbar section-panel work-filters">
       <ElSelect v-model="filters.type" placeholder="全部类型" aria-label="工作项类型" @change="filterChanged"
         ><ElOption value="" label="全部类型" /><ElOption value="REQUIREMENT" label="需求" /><ElOption
@@ -428,16 +472,35 @@ function changePage(value: number) {
             type="checkbox"
             aria-label="全选本页工作项"
             :checked="pageSelected"
-            :disabled="batchBusy || !editableIds.length"
+            :disabled="batchBusy || !editableIds.length || editableIds.length > 100"
             @change="selectedIds = ($event.target as HTMLInputElement).checked ? [...editableIds] : []"
           />全选本页</label
         >
-        <span>已选 {{ selectedItems.length }} 项 · 可全选本页有编辑权限的未结束工作项</span>
+        <span
+          >已选 {{ selectedItems.length }} 项 ·
+          {{
+            view === 'tree'
+              ? '选择本页匹配项，包含收起子项；每批最多 100 项'
+              : '可全选本页有编辑权限的未结束工作项'
+          }}</span
+        >
         <ElButton type="primary" :disabled="!selectedItems.length || batchBusy" @click="batchDialog = true"
           >批量修改</ElButton
         >
       </div>
+      <WorkItemTree
+        v-if="view === 'tree'"
+        :nodes="treeNodes"
+        :people="projectMembers"
+        :selectable="selectionMode"
+        v-model:selected-ids="selectedIds"
+        :selection-disabled="batchBusy"
+        :can-create-children="!!project && project.project.status !== 'ARCHIVED'"
+        :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+        @create="(type, parentId) => openCreate(type, parentId)"
+      />
       <WorkItemList
+        v-else
         :items="items"
         :people="projectMembers"
         :selectable="selectionMode"
@@ -501,6 +564,18 @@ function changePage(value: number) {
 </template>
 
 <style scoped>
+.work-view-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.work-view-switch > span {
+  font-size: 12px;
+  color: #7a8799;
+}
 .work-batch-mobile-all {
   display: none;
 }

@@ -1,6 +1,9 @@
 [
   "DELETE /api/v1/ai/tokens/{tokenId}",
   "GET /api/v1/ai/tokens",
+  "GET /api/v1/projects/{projectId}/work-items/tree",
+  "GET /api/v1/reports/weekly",
+  "GET /api/v1/projects/{projectId}/releases/{releaseId}/draft-notes",
   "POST /api/v1/ai/tokens",
   "POST /api/v1/inbox/notifications/read-batch",
   "POST /api/v1/inbox/work-notifications/read-batch",

@@ -128,6 +128,9 @@ func (r *Request) loadAIToken() {
 // In particular tokens cannot mint tokens, switch roles, manage accounts or
 // delete projects. Business handlers remain responsible for object permissions.
 var aiReadRoutes = map[string]bool{
+	"/api/v1/projects/{projectId}/work-items/tree":                                            true,
+	"/api/v1/reports/weekly":                                                                  true,
+	"/api/v1/projects/{projectId}/releases/{releaseId}/draft-notes":                           true,
 	"/api/v1/auth/me":                                                                         true,
 	"/api/v1/projects":                                                                        true,
 	"/api/v1/projects/tree":                                                                   true,
