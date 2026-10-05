@@ -1,4 +1,13 @@
 export type AIClient = 'codex' | 'claude'
+export const tokenEnvironmentCommand = `printf '请粘贴合拍连接令牌：'
+read -r -s TEAMSYNC_AI_TOKEN
+printf '\\n'
+export TEAMSYNC_AI_TOKEN`
+export const macDesktopEnvironmentCommand = `${tokenEnvironmentCommand}
+launchctl setenv TEAMSYNC_AI_TOKEN "$TEAMSYNC_AI_TOKEN"`
+const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+export const codexRegistrationCommand = (endpoint: string) =>
+  `codex mcp add teamsync --url ${shellQuote(endpoint)} --bearer-token-env-var TEAMSYNC_AI_TOKEN`
 
 export function connectionConfig(client: AIClient, endpoint: string): string {
   if (client === 'codex')

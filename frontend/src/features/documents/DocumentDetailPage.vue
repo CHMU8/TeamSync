@@ -171,7 +171,9 @@ watch(
           <h1>{{ fixedVersion ? fixedVersion.title : detail.document.title }}</h1>
           <div
             class="muted markdown-preview rich-content document-lead"
-            v-html="renderMarkdown(detail.document.summary || '暂无摘要')"
+            v-html="
+              renderMarkdown((fixedVersion ? fixedVersion.summary : detail.document.summary) || '暂无摘要')
+            "
           ></div>
         </div>
         <div class="heading-actions">

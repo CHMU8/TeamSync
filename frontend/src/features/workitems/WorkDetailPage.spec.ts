@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import WorkDetailPage from './WorkDetailPage.vue'
+import { createWorkComment, getWork, transitionWork } from './api'
+import { confirmContextLeave } from '../../shared/navigation-guards'
+
+vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
+vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'owner' } }) }))
+vi.mock('../projects/api', async () => ({
+  ...(await vi.importActual('../projects/api')),
+  getProject: vi
+    .fn()
+    .mockResolvedValue({ project: { id: 'p', name: '项目', status: 'ACTIVE' }, roles: ['MANAGER'] }),
+  listMembers: vi.fn().mockResolvedValue([]),
+  listSubsystems: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('./api', async () => ({
+  ...(await vi.importActual('./api')),
+  getWork: vi.fn(),
+  eligibleWorkMembers: vi.fn().mockResolvedValue([]),
+  listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  createWorkComment: vi.fn().mockResolvedValue({}),
+  transitionWork: vi.fn().mockResolvedValue({}),
+}))
+vi.mock('../documents/api', async () => ({
+  ...(await vi.importActual('../documents/api')),
+  listAllDocuments: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('../../shared/RichTextEditor.vue', () => ({
+  __esModule: true,
+  default: {
+    props: ['modelValue', 'label'],
+    emits: ['update:modelValue'],
+    template:
+      '<textarea :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"/>',
+  },
+}))
+const wrappers: ReturnType<typeof mount>[] = []
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(getWork).mockImplementation(
+    async (projectId, id) =>
+      ({
+        item: {
+          id,
+          projectId,
+          title: `任务 ${id}`,
+          itemKey: id,
+          type: 'TASK',
+          status: 'IN_PROGRESS',
+          priority: 2,
+          ownerId: 'owner',
+          subsystemId: null,
+          revision: 3,
+          description: '',
+          acceptanceCriteria: '',
+          targetVersion: null,
+        },
+        parent: null,
+        children: [],
+        collaboratorIds: [],
+        history: [],
+        documents: [],
+        attachments: [],
+        predecessorIds: [],
+        dependentIds: [],
+        allowedTransitions: ['IN_ACCEPTANCE'],
+        canEdit: true,
+        canCoordinate: true,
+      }) as never,
+  )
+})
+afterEach(() => {
+  wrappers.splice(0).forEach((w) => w.unmount())
+  vi.restoreAllMocks()
+})
+async function render() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/projects/:id/work-items/:itemId', component: WorkDetailPage }],
+  })
+  await router.push('/projects/p/work-items/a')
+  const wrapper = mount(
+    { template: '<RouterView />' },
+    {
+      global: {
+        plugins: [router],
+        stubs: {
+          ActionMenu: true,
+          ElDialog: {
+            props: ['modelValue', 'title'],
+            template:
+              '<div v-if="modelValue" class="dialog"><h2>{{ title }}</h2><slot/><slot name="footer"/></div>',
+          },
+        },
+      },
+    },
+  )
+  wrappers.push(wrapper)
+  await flushPromises()
+  return { wrapper, router }
+}
+const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === text)!
+    .trigger('click')
+  await flushPromises()
+}
+describe('工作项反馈与流转上下文', () => {
+  it('继续填写时阻止路由和角色切换，原反馈只提交到原工作项', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const { wrapper, router } = await render()
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('任务 a 的反馈')
+    await router.push('/projects/p/work-items/b')
+    expect(router.currentRoute.value.params.itemId).toBe('a')
+    expect(await confirmContextLeave()).toBe(false)
+    await click(wrapper, '发表反馈')
+    expect(createWorkComment).toHaveBeenCalledWith(
+      'p',
+      'a',
+      expect.objectContaining({ body: '任务 a 的反馈' }),
+    )
+  })
+  it('放弃切换后清空反馈和旧流转弹窗，之后的流转只写入新工作项', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    const { wrapper, router } = await render()
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('任务 a 的反馈')
+    await click(wrapper, '提交验收')
+    await wrapper.get('textarea[aria-label="流转说明"]').setValue('任务 a 的交付结果')
+    await router.push('/projects/p/work-items/b')
+    await flushPromises()
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    expect((wrapper.get('textarea[aria-label="添加反馈"]').element as HTMLTextAreaElement).value).toBe('')
+    expect(createWorkComment).not.toHaveBeenCalled()
+    expect(transitionWork).not.toHaveBeenCalled()
+    await click(wrapper, '提交验收')
+    expect((wrapper.get('textarea[aria-label="流转说明"]').element as HTMLTextAreaElement).value).toBe('')
+    await wrapper.get('textarea[aria-label="流转说明"]').setValue('任务 b 的结果')
+    await click(wrapper, '确认流转')
+    expect(transitionWork).toHaveBeenCalledWith(
+      'p',
+      'b',
+      expect.objectContaining({ note: '任务 b 的结果', revision: 3 }),
+    )
+  })
+})

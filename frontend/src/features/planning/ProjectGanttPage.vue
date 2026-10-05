@@ -26,6 +26,12 @@ import {
   ElSkeleton,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import {
+  defaultSplitRatio,
+  ganttLayoutStorageKey,
+  ganttSplitLayout,
+  normalizeSplitRatio,
+} from './project-gantt-layout'
 
 import { useAuthStore } from '../auth/store'
 import { getProject, listMembers, listSubsystems } from '../projects/api'
@@ -92,6 +98,12 @@ const selectedId = ref(''),
   properties = ref(false)
 const collapsed = ref(new Set<string>())
 const viewport = ref<HTMLDivElement | null>(null)
+const tableViewport = ref<HTMLDivElement | null>(null)
+const splitViewport = ref<HTMLDivElement | null>(null)
+const splitWidth = ref(1000)
+const splitRatio = ref(defaultSplitRatio)
+const splitLayout = computed(() => ganttSplitLayout(splitWidth.value, splitRatio.value))
+const splitDragging = ref<{ pointerId: number; startX: number; startWidth: number } | null>(null)
 const zoom = ref<'day' | 'week' | 'month' | 'fit'>('day')
 const zoomOptions = [
   { value: 'day', label: '日' },
@@ -217,12 +229,16 @@ function timingValue(id: string, key: GanttColumnKey): string | null {
   }
 }
 function readColumns(projectId: string) {
+  splitRatio.value = defaultSplitRatio
   const userId = auth.user?.id
   if (!userId) {
     columnPreferences.value = normalizeGanttColumns(null)
     return
   }
   try {
+    splitRatio.value = normalizeSplitRatio(
+      JSON.parse(localStorage.getItem(ganttLayoutStorageKey(projectId, userId)) || 'null'),
+    )
     columnPreferences.value = normalizeGanttColumns(
       JSON.parse(localStorage.getItem(ganttColumnStorageKey(projectId, userId)) || 'null'),
     )
@@ -231,9 +247,6 @@ function readColumns(projectId: string) {
   }
 }
 async function applyColumns(value: GanttColumnPreferences) {
-  const priorWidth = tableWidth.value,
-    priorScroll = viewport.value?.scrollLeft || 0
-  const origin = priorWidth - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
   columnPreferences.value = value
   if (auth.user?.id)
     try {
@@ -242,8 +255,53 @@ async function applyColumns(value: GanttColumnPreferences) {
       /* The selection still works for this page if browser storage is unavailable. */
     }
   await nextTick()
-  if (viewport.value && priorScroll >= origin - 20)
-    viewport.value.scrollLeft = Math.max(0, priorScroll + tableWidth.value - priorWidth)
+}
+function syncVertical(source: 'table' | 'timeline') {
+  const from = source === 'table' ? tableViewport.value : viewport.value
+  const to = source === 'table' ? viewport.value : tableViewport.value
+  if (from && to && Math.abs(from.scrollTop - to.scrollTop) > 1) to.scrollTop = from.scrollTop
+}
+function storeSplit() {
+  if (!auth.user?.id) return
+  try {
+    localStorage.setItem(ganttLayoutStorageKey(pid(), auth.user.id), JSON.stringify(splitRatio.value))
+  } catch {
+    /* Current layout still works without storage. */
+  }
+}
+function setSplitWidth(width: number) {
+  const layout = splitLayout.value
+  splitRatio.value = layout.available
+    ? Math.max(layout.min, Math.min(layout.max, width)) / layout.available
+    : defaultSplitRatio
+}
+function startSplit(event: PointerEvent) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  ;(event.currentTarget as HTMLElement).focus()
+  splitDragging.value = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startWidth: splitLayout.value.table,
+  }
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+}
+function resetSplit() {
+  splitRatio.value = defaultSplitRatio
+  storeSplit()
+}
+function splitKeydown(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  setSplitWidth(
+    event.key === 'Home'
+      ? splitLayout.value.min
+      : event.key === 'End'
+        ? splitLayout.value.max
+        : splitLayout.value.table + (event.key === 'ArrowRight' ? 24 : -24),
+  )
+  storeSplit()
 }
 function moveColumnTo(target: GanttColumnKey) {
   if (draggingColumn.value)
@@ -281,14 +339,7 @@ const dayWidth = computed(() =>
       ? 18
       : zoom.value === 'month'
         ? 7
-        : Math.max(
-            4,
-            Math.min(
-              52,
-              (viewportWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) - 18) /
-                axis.value.days,
-            ),
-          ),
+        : Math.max(4, Math.min(52, (viewportWidth.value - 18) / axis.value.days)),
 )
 const timelineWidth = computed(() => axis.value.days * dayWidth.value)
 const dates = computed(() =>
@@ -416,7 +467,8 @@ async function load() {
     busy.value = false
     await nextTick()
     attachSizeObserver()
-    if (viewport.value) viewport.value.scrollLeft = 0
+    if (tableViewport.value) tableViewport.value.scrollLeft = 0
+    await showTimeline()
   } catch (cause) {
     if (ticket === loadVersion) {
       loadError.value = errorMessage(cause)
@@ -428,13 +480,16 @@ async function load() {
 }
 function attachSizeObserver() {
   observer?.disconnect()
+  const measure = () => {
+    splitWidth.value = splitViewport.value?.clientWidth || 1000
+    viewportWidth.value = viewport.value?.clientWidth || 500
+  }
+  measure()
   if (viewport.value) {
-    viewportWidth.value = viewport.value.clientWidth
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        viewportWidth.value = viewport.value?.clientWidth || 1000
-      })
+      observer = new ResizeObserver(measure)
       observer.observe(viewport.value)
+      if (splitViewport.value) observer.observe(splitViewport.value)
     }
   }
 }
@@ -558,8 +613,9 @@ async function addTask(child = false) {
   selectedId.value = id
   query.value = ''
   await nextTick()
-  if (viewport.value) viewport.value.scrollLeft = 0
-  const input = viewport.value?.querySelector<HTMLInputElement>(`[data-task-id="${id}"] .plan-task-name`)
+  if (tableViewport.value) tableViewport.value.scrollLeft = 0
+  await showToday()
+  const input = tableViewport.value?.querySelector<HTMLInputElement>(`[data-task-id="${id}"] .plan-task-name`)
   input?.focus()
   input?.select()
 }
@@ -741,6 +797,11 @@ function startDrag(event: PointerEvent, row: PlanRow, kind: Drag['kind']) {
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
 function pointerMove(event: PointerEvent) {
+  const split = splitDragging.value
+  if (split && split.pointerId === event.pointerId) {
+    setSplitWidth(split.startWidth + event.clientX - split.startX)
+    return
+  }
   const drag = dragging.value
   if (!drag || event.pointerId !== drag.pointerId) return
   const days = Math.round(
@@ -749,6 +810,11 @@ function pointerMove(event: PointerEvent) {
   if (drag.days !== days) dragging.value = { ...drag, days }
 }
 function pointerUp(event: PointerEvent) {
+  if (splitDragging.value?.pointerId === event.pointerId) {
+    splitDragging.value = null
+    storeSplit()
+    return
+  }
   const drag = dragging.value
   if (!drag || event.pointerId !== drag.pointerId) return
   dragging.value = null
@@ -764,6 +830,7 @@ function pointerUp(event: PointerEvent) {
 }
 function pointerCancel() {
   dragging.value = null
+  splitDragging.value = null
 }
 function setDateOnTimeline(event: MouseEvent, row: PlanRow) {
   if (!canEdit.value || row.summary) return
@@ -774,40 +841,24 @@ function setDateOnTimeline(event: MouseEvent, row: PlanRow) {
 async function showToday() {
   await nextTick()
   if (viewport.value)
-    viewport.value.scrollLeft = Math.max(
-      0,
-      tableWidth.value -
-        (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) +
-        (dayNumber(today) - axis.value.start) * dayWidth.value -
-        90,
-    )
+    viewport.value.scrollLeft = Math.max(0, (dayNumber(today) - axis.value.start) * dayWidth.value - 90)
 }
 async function showTimeline() {
   await nextTick()
-  const first = allRows.value.find((row) => row.startDate)
+  const first = shownRows.value.find((row) => row.startDate)
   const dateOffset = first?.startDate
     ? (dayNumber(first.startDate) - axis.value.start) * dayWidth.value - 70
     : 0
-  if (viewport.value)
-    viewport.value.scrollLeft = Math.max(
-      0,
-      tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth) + dateOffset,
-    )
+  if (viewport.value) viewport.value.scrollLeft = Math.max(0, dateOffset)
 }
 async function changeZoom(value: typeof zoom.value) {
   const container = viewport.value,
     left = container?.scrollLeft || 0,
-    width = dayWidth.value,
-    origin = tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
+    width = dayWidth.value
   zoom.value = value
   await nextTick()
   if (container && container === viewport.value)
-    container.scrollLeft =
-      value === 'fit'
-        ? tableWidth.value - (window.matchMedia('(max-width: 700px)').matches ? 0 : taskWidth)
-        : left < origin
-          ? left
-          : Math.max(0, origin + ((left - origin) / width) * dayWidth.value)
+    container.scrollLeft = value === 'fit' ? 0 : Math.max(0, (left / width) * dayWidth.value)
 }
 async function reload() {
   if (saveState.value.saving) return
@@ -850,7 +901,7 @@ function keyboard(event: KeyboardEvent) {
     focusMode.value = false
     return
   }
-  if ((event.target as HTMLElement).closest('input,textarea,[contenteditable=true]')) return
+  if ((event.target as HTMLElement).closest('input,textarea,[contenteditable=true],[role=separator]')) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
     event.preventDefault()
     undo(event.shiftKey)
@@ -1107,326 +1158,383 @@ onBeforeUnmount(() => {
         </div>
         <div class="gantt-workspace">
           <div
-            ref="viewport"
-            class="gantt-viewport"
-            role="region"
-            aria-label="项目甘特编辑器，任务表和时间轴可滚动"
-            tabindex="0"
+            ref="splitViewport"
+            class="gantt-split"
+            :class="{ 'is-resizing': !!splitDragging }"
             :style="{
               '--day-width': `${dayWidth}px`,
-              '--table-width': `${tableWidth}px`,
               '--task-width': `${taskWidth}px`,
+              '--table-pane-width': `${splitLayout.table}px`,
               '--data-columns': dataGridColumns || 'none',
               '--week-offset': `${((7 - ((weekDay(dates[0] || today) + 6) % 7)) % 7) * dayWidth}px`,
             }"
           >
-            <div class="gantt-canvas" :style="{ width: `${tableWidth + timelineWidth}px` }">
-              <div class="gantt-grid-head">
-                <div class="gantt-task-head gantt-sticky-left"><span>#</span><span>任务</span></div>
-                <div class="gantt-data-head" :style="{ width: `${dataWidth}px` }">
-                  <span v-for="column in visibleDataColumns" :key="column.key">{{ column.label }}</span>
+            <div
+              ref="tableViewport"
+              id="gantt-task-pane"
+              class="gantt-viewport gantt-table-viewport"
+              role="region"
+              aria-label="计划任务表，可独立横向滚动"
+              tabindex="0"
+              :style="{ width: `${splitLayout.table}px` }"
+              @scroll="syncVertical('table')"
+            >
+              <div class="gantt-canvas" :style="{ width: `${tableWidth}px` }">
+                <div class="gantt-grid-head">
+                  <div class="gantt-task-head gantt-sticky-left"><span>#</span><span>任务</span></div>
+                  <div class="gantt-data-head" :style="{ width: `${dataWidth}px` }">
+                    <span v-for="column in visibleDataColumns" :key="column.key">{{ column.label }}</span>
+                  </div>
                 </div>
-                <div class="gantt-time-head" :style="{ width: `${timelineWidth}px` }">
-                  <div class="gantt-periods">
-                    <div
-                      v-for="tick in ticks"
-                      :key="tick.key"
-                      :style="{ width: `${tick.days * dayWidth}px` }"
-                    >
-                      {{ tick.title }}
+                <div class="gantt-rows" :style="{ minHeight: '360px' }">
+                  <div
+                    v-for="(row, index) in shownRows"
+                    :key="row.task.id"
+                    class="gantt-grid-row"
+                    :class="{ selected: selectedId === row.task.id, summary: row.summary }"
+                    :data-task-id="row.task.id"
+                    @click="select(row.task.id)"
+                  >
+                    <div class="gantt-task-cell gantt-sticky-left">
+                      <span class="gantt-row-index">{{ index + 1 }}</span>
+                      <div class="gantt-task-title" :style="{ paddingLeft: `${7 + row.depth * 15}px` }">
+                        <button
+                          v-if="row.summary"
+                          class="gantt-tree-toggle"
+                          :aria-label="`${collapsed.has(row.task.id) ? '展开' : '收起'} ${planTaskTitle(row.task)}`"
+                          @click.stop="toggle(row.task.id)"
+                        >
+                          {{ collapsed.has(row.task.id) ? '▸' : '▾' }}</button
+                        ><span v-else class="gantt-tree-spacer">{{ row.task.milestone ? '◆' : '·' }}</span>
+                        <input
+                          class="plan-task-name"
+                          :value="planTaskTitle(row.task)"
+                          :aria-label="`任务名称 ${planTaskTitle(row.task)}`"
+                          :title="planTaskTitle(row.task)"
+                          :readonly="!canEdit || !!row.task.sourceWorkId"
+                          maxlength="200"
+                          @input="
+                            updateTask(row.task.id, { title: inputValue($event) }, `title-${row.task.id}`)
+                          "
+                          @dblclick="properties = true"
+                        />
+                        <span
+                          v-if="row.task.sourceWorkId"
+                          class="gantt-source-dot"
+                          :title="`关联 ${row.task.sourceWorkKey || '工作项'}`"
+                          >↗</span
+                        >
+                      </div>
+                    </div>
+                    <div class="gantt-data-cells" :style="{ width: `${dataWidth}px` }">
+                      <template v-for="column in visibleDataColumns" :key="column.key">
+                        <input
+                          v-if="column.key === 'startDate' || column.key === 'endDate'"
+                          type="date"
+                          class="gantt-cell-date"
+                          :value="(column.key === 'startDate' ? row.startDate : row.endDate) || ''"
+                          :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
+                          :disabled="!canEdit || row.summary"
+                          min="2000-01-01"
+                          max="2099-12-31"
+                          @change="changeDate(row.task.id, column.key, inputValue($event))"
+                        />
+                        <div v-else-if="column.key === 'duration'" class="gantt-duration-cell">
+                          <input
+                            type="number"
+                            :value="row.duration"
+                            :aria-label="`工期 ${planTaskTitle(row.task)}`"
+                            min="1"
+                            max="3651"
+                            :disabled="!canEdit || row.summary || row.task.milestone"
+                            @change="changeDuration(row.task.id, inputNumber($event))"
+                          /><span>d</span>
+                        </div>
+                        <div v-else-if="column.key === 'progress'" class="gantt-progress-cell">
+                          <input
+                            type="number"
+                            :value="row.progress"
+                            :aria-label="`进度 ${planTaskTitle(row.task)}`"
+                            min="0"
+                            max="100"
+                            :disabled="!canEdit || row.summary"
+                            @change="updateTask(row.task.id, { progress: inputNumber($event) })"
+                          /><span>%</span>
+                        </div>
+                        <button
+                          v-else-if="column.key === 'predecessors' || column.key === 'successors'"
+                          type="button"
+                          class="gantt-cell-detail"
+                          :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
+                          :title="
+                            names(
+                              column.key === 'predecessors'
+                                ? predecessors(row.task.id)
+                                : successors(row.task.id),
+                            )
+                          "
+                          @click.stop="openProperty(row.task.id, column.key)"
+                        >
+                          {{
+                            names(
+                              column.key === 'predecessors'
+                                ? predecessors(row.task.id)
+                                : successors(row.task.id),
+                            )
+                          }}
+                        </button>
+                        <select
+                          v-else-if="column.key === 'priority'"
+                          class="gantt-cell-select gantt-status-select"
+                          :style="statusPresentation('priority', row.task.priority || '').style"
+                          :aria-label="`优先级 ${planTaskTitle(row.task)}`"
+                          :value="row.task.priority ?? ''"
+                          :disabled="!canEdit"
+                          @change="
+                            updateTask(row.task.id, {
+                              priority: inputValue($event) ? inputNumber($event) : null,
+                            })
+                          "
+                        >
+                          <option value="">未设置</option>
+                          <option value="1">高</option>
+                          <option value="2">中</option>
+                          <option value="3">低</option>
+                        </select>
+                        <button
+                          v-else-if="column.key === 'owner' || column.key === 'notes'"
+                          type="button"
+                          class="gantt-cell-detail"
+                          :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
+                          :title="
+                            column.key === 'owner'
+                              ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
+                              : row.task.notes
+                          "
+                          @click.stop="openProperty(row.task.id, column.key)"
+                        >
+                          {{
+                            column.key === 'owner'
+                              ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
+                              : row.task.notes || '—'
+                          }}
+                        </button>
+                        <input
+                          v-else-if="column.key === 'actualStartDate' || column.key === 'actualEndDate'"
+                          type="date"
+                          class="gantt-cell-date"
+                          :value="
+                            (column.key === 'actualStartDate' ? row.actualStartDate : row.actualEndDate) || ''
+                          "
+                          :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
+                          :disabled="!canEdit || row.summary"
+                          min="2000-01-01"
+                          max="2099-12-31"
+                          @change="changeActualDate(row.task.id, column.key, inputValue($event))"
+                        />
+                        <StatusBadge
+                          v-else-if="column.key === 'status' && row.task.sourceWorkId"
+                          kind="work-status"
+                          :value="row.task.sourceWorkStatus || ''"
+                          :label="planTaskStatus(row.task)"
+                          size="small"
+                        />
+                        <select
+                          v-else-if="column.key === 'status'"
+                          class="gantt-cell-select gantt-status-select"
+                          :style="statusPresentation('plan-status', row.status).style"
+                          :aria-label="`状态 ${planTaskTitle(row.task)}`"
+                          :value="row.status"
+                          :disabled="!canEdit || row.summary"
+                          @change="updateTask(row.task.id, { status: inputValue($event) as PlanStatus })"
+                        >
+                          <option v-for="(label, value) in statusLabels" :key="value" :value="value">
+                            {{ label }}
+                          </option>
+                        </select>
+                        <span
+                          v-else
+                          class="gantt-cell-derived"
+                          :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
+                          :title="`按可见任务的依赖和项目目标日期计算：${timingValue(row.task.id, column.key) || '未排期'}`"
+                          >{{ timingValue(row.task.id, column.key) || '—' }}</span
+                        >
+                      </template>
                     </div>
                   </div>
-                  <div class="gantt-days">
-                    <div
-                      v-for="(date, index) in dates"
-                      :key="date"
-                      :class="{ weekend: [0, 6].includes(weekDay(date)), today: date === today }"
-                      :title="date"
-                      :style="{ width: `${dayWidth}px` }"
+                  <div v-if="!graph.tasks.length" class="gantt-empty">
+                    <ElEmpty description="还没有计划任务"
+                      ><ElButton v-if="canEdit" type="primary" @click="addTask()"
+                        >创建第一个任务</ElButton
+                      ></ElEmpty
                     >
-                      <span v-if="dayWidth >= 14 || index % 7 === 0">{{ Number(date.slice(8)) }}</span>
-                    </div>
+                  </div>
+                  <div v-else-if="!shownRows.length" class="gantt-empty">
+                    <ElEmpty description="没有匹配的任务"
+                      ><ElButton @click="query = ''">清空查找</ElButton></ElEmpty
+                    >
                   </div>
                 </div>
               </div>
-              <div class="gantt-rows" :style="{ minHeight: '360px' }">
-                <svg
-                  v-if="shownRows.length"
-                  class="gantt-links"
-                  :width="timelineWidth"
-                  :height="shownRows.length * rowHeight"
-                  :style="{ left: `${tableWidth}px` }"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <marker id="gantt-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                      <path d="M0,0 L6,3 L0,6" fill="#8caccb" />
-                    </marker>
-                    <marker
-                      id="gantt-arrow-conflict"
-                      markerWidth="6"
-                      markerHeight="6"
-                      refX="5"
-                      refY="3"
-                      orient="auto"
-                    >
-                      <path d="M0,0 L6,3 L0,6" fill="#df8172" />
-                    </marker>
-                  </defs>
-                  <path
-                    v-for="edge in dependencyPaths"
-                    :key="edge.key"
-                    :d="edge.path"
-                    fill="none"
-                    :stroke="edge.conflict ? '#df8172' : '#8caccb'"
-                    stroke-width="1.5"
-                    :marker-end="edge.conflict ? 'url(#gantt-arrow-conflict)' : 'url(#gantt-arrow)'"
-                  />
-                </svg>
-                <div
-                  v-for="(row, index) in shownRows"
-                  :key="row.task.id"
-                  class="gantt-grid-row"
-                  :class="{ selected: selectedId === row.task.id, summary: row.summary }"
-                  :data-task-id="row.task.id"
-                  @click="select(row.task.id)"
-                >
-                  <div class="gantt-task-cell gantt-sticky-left">
-                    <span class="gantt-row-index">{{ index + 1 }}</span>
-                    <div class="gantt-task-title" :style="{ paddingLeft: `${7 + row.depth * 15}px` }">
-                      <button
-                        v-if="row.summary"
-                        class="gantt-tree-toggle"
-                        :aria-label="`${collapsed.has(row.task.id) ? '展开' : '收起'} ${planTaskTitle(row.task)}`"
-                        @click.stop="toggle(row.task.id)"
+            </div>
+            <div
+              class="gantt-splitter"
+              role="separator"
+              tabindex="0"
+              aria-label="调整任务表与时间线宽度"
+              aria-orientation="vertical"
+              aria-controls="gantt-task-pane gantt-date-pane"
+              :aria-valuenow="Math.round(splitLayout.table)"
+              :aria-valuemin="Math.round(splitLayout.min)"
+              :aria-valuemax="Math.round(splitLayout.max)"
+              title="拖动调整左右宽度，双击恢复默认；也可使用方向键"
+              @pointerdown="startSplit"
+              @keydown="splitKeydown"
+              @dblclick="resetSplit"
+            >
+              <span></span>
+            </div>
+            <div
+              ref="viewport"
+              id="gantt-date-pane"
+              class="gantt-viewport gantt-timeline-viewport"
+              role="region"
+              aria-label="计划日期图，可独立横向滚动"
+              tabindex="0"
+              @scroll="syncVertical('timeline')"
+            >
+              <div class="gantt-canvas" :style="{ width: `${timelineWidth}px` }">
+                <div class="gantt-grid-head">
+                  <div class="gantt-time-head" :style="{ width: `${timelineWidth}px` }">
+                    <div class="gantt-periods">
+                      <div
+                        v-for="tick in ticks"
+                        :key="tick.key"
+                        :style="{ width: `${tick.days * dayWidth}px` }"
                       >
-                        {{ collapsed.has(row.task.id) ? '▸' : '▾' }}</button
-                      ><span v-else class="gantt-tree-spacer">{{ row.task.milestone ? '◆' : '·' }}</span>
-                      <input
-                        class="plan-task-name"
-                        :value="planTaskTitle(row.task)"
-                        :aria-label="`任务名称 ${planTaskTitle(row.task)}`"
-                        :title="planTaskTitle(row.task)"
-                        :readonly="!canEdit || !!row.task.sourceWorkId"
-                        maxlength="200"
-                        @input="
-                          updateTask(row.task.id, { title: inputValue($event) }, `title-${row.task.id}`)
-                        "
-                        @dblclick="properties = true"
-                      />
-                      <span
-                        v-if="row.task.sourceWorkId"
-                        class="gantt-source-dot"
-                        :title="`关联 ${row.task.sourceWorkKey || '工作项'}`"
-                        >↗</span
+                        {{ tick.title }}
+                      </div>
+                    </div>
+                    <div class="gantt-days">
+                      <div
+                        v-for="(date, index) in dates"
+                        :key="date"
+                        :class="{ weekend: [0, 6].includes(weekDay(date)), today: date === today }"
+                        :title="date"
+                        :style="{ width: `${dayWidth}px` }"
                       >
+                        <span v-if="dayWidth >= 14 || index % 7 === 0">{{ Number(date.slice(8)) }}</span>
+                      </div>
                     </div>
                   </div>
-                  <div class="gantt-data-cells" :style="{ width: `${dataWidth}px` }">
-                    <template v-for="column in visibleDataColumns" :key="column.key">
-                      <input
-                        v-if="column.key === 'startDate' || column.key === 'endDate'"
-                        type="date"
-                        class="gantt-cell-date"
-                        :value="(column.key === 'startDate' ? row.startDate : row.endDate) || ''"
-                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
-                        :disabled="!canEdit || row.summary"
-                        min="2000-01-01"
-                        max="2099-12-31"
-                        @change="changeDate(row.task.id, column.key, inputValue($event))"
-                      />
-                      <div v-else-if="column.key === 'duration'" class="gantt-duration-cell">
-                        <input
-                          type="number"
-                          :value="row.duration"
-                          :aria-label="`工期 ${planTaskTitle(row.task)}`"
-                          min="1"
-                          max="3651"
-                          :disabled="!canEdit || row.summary || row.task.milestone"
-                          @change="changeDuration(row.task.id, inputNumber($event))"
-                        /><span>d</span>
-                      </div>
-                      <div v-else-if="column.key === 'progress'" class="gantt-progress-cell">
-                        <input
-                          type="number"
-                          :value="row.progress"
-                          :aria-label="`进度 ${planTaskTitle(row.task)}`"
-                          min="0"
-                          max="100"
-                          :disabled="!canEdit || row.summary"
-                          @change="updateTask(row.task.id, { progress: inputNumber($event) })"
-                        /><span>%</span>
-                      </div>
-                      <button
-                        v-else-if="column.key === 'predecessors' || column.key === 'successors'"
-                        type="button"
-                        class="gantt-cell-detail"
-                        :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
-                        :title="
-                          names(
-                            column.key === 'predecessors'
-                              ? predecessors(row.task.id)
-                              : successors(row.task.id),
-                          )
-                        "
-                        @click.stop="openProperty(row.task.id, column.key)"
+                </div>
+                <div class="gantt-rows" :style="{ minHeight: '360px' }">
+                  <svg
+                    v-if="shownRows.length"
+                    class="gantt-links"
+                    :width="timelineWidth"
+                    :height="shownRows.length * rowHeight"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <marker
+                        id="gantt-arrow"
+                        markerWidth="6"
+                        markerHeight="6"
+                        refX="5"
+                        refY="3"
+                        orient="auto"
                       >
-                        {{
-                          names(
-                            column.key === 'predecessors'
-                              ? predecessors(row.task.id)
-                              : successors(row.task.id),
-                          )
-                        }}
-                      </button>
-                      <select
-                        v-else-if="column.key === 'priority'"
-                        class="gantt-cell-select gantt-status-select"
-                        :style="statusPresentation('priority', row.task.priority || '').style"
-                        :aria-label="`优先级 ${planTaskTitle(row.task)}`"
-                        :value="row.task.priority ?? ''"
-                        :disabled="!canEdit"
-                        @change="
-                          updateTask(row.task.id, {
-                            priority: inputValue($event) ? inputNumber($event) : null,
-                          })
-                        "
+                        <path d="M0,0 L6,3 L0,6" fill="#8caccb" />
+                      </marker>
+                      <marker
+                        id="gantt-arrow-conflict"
+                        markerWidth="6"
+                        markerHeight="6"
+                        refX="5"
+                        refY="3"
+                        orient="auto"
                       >
-                        <option value="">未设置</option>
-                        <option value="1">高</option>
-                        <option value="2">中</option>
-                        <option value="3">低</option>
-                      </select>
-                      <button
-                        v-else-if="column.key === 'owner' || column.key === 'notes'"
-                        type="button"
-                        class="gantt-cell-detail"
-                        :aria-label="`编辑${column.label} ${planTaskTitle(row.task)}`"
-                        :title="
-                          column.key === 'owner'
-                            ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
-                            : row.task.notes
-                        "
-                        @click.stop="openProperty(row.task.id, column.key)"
-                      >
-                        {{
-                          column.key === 'owner'
-                            ? row.task.sourceWorkOwnerName || ownerName(planTaskOwnerId(row.task))
-                            : row.task.notes || '—'
-                        }}
-                      </button>
-                      <input
-                        v-else-if="column.key === 'actualStartDate' || column.key === 'actualEndDate'"
-                        type="date"
-                        class="gantt-cell-date"
-                        :value="
-                          (column.key === 'actualStartDate' ? row.actualStartDate : row.actualEndDate) || ''
-                        "
-                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
-                        :disabled="!canEdit || row.summary"
-                        min="2000-01-01"
-                        max="2099-12-31"
-                        @change="changeActualDate(row.task.id, column.key, inputValue($event))"
-                      />
-                      <StatusBadge
-                        v-else-if="column.key === 'status' && row.task.sourceWorkId"
-                        kind="work-status"
-                        :value="row.task.sourceWorkStatus || ''"
-                        :label="planTaskStatus(row.task)"
-                        size="small"
-                      />
-                      <select
-                        v-else-if="column.key === 'status'"
-                        class="gantt-cell-select gantt-status-select"
-                        :style="statusPresentation('plan-status', row.status).style"
-                        :aria-label="`状态 ${planTaskTitle(row.task)}`"
-                        :value="row.status"
-                        :disabled="!canEdit || row.summary"
-                        @change="updateTask(row.task.id, { status: inputValue($event) as PlanStatus })"
-                      >
-                        <option v-for="(label, value) in statusLabels" :key="value" :value="value">
-                          {{ label }}
-                        </option>
-                      </select>
-                      <span
-                        v-else
-                        class="gantt-cell-derived"
-                        :aria-label="`${column.label} ${planTaskTitle(row.task)}`"
-                        :title="`按可见任务的依赖和项目目标日期计算：${timingValue(row.task.id, column.key) || '未排期'}`"
-                        >{{ timingValue(row.task.id, column.key) || '—' }}</span
-                      >
-                    </template>
-                  </div>
+                        <path d="M0,0 L6,3 L0,6" fill="#df8172" />
+                      </marker>
+                    </defs>
+                    <path
+                      v-for="edge in dependencyPaths"
+                      :key="edge.key"
+                      :d="edge.path"
+                      fill="none"
+                      :stroke="edge.conflict ? '#df8172' : '#8caccb'"
+                      stroke-width="1.5"
+                      :marker-end="edge.conflict ? 'url(#gantt-arrow-conflict)' : 'url(#gantt-arrow)'"
+                    />
+                  </svg>
                   <div
-                    class="gantt-timeline-row"
-                    :style="{ width: `${timelineWidth}px` }"
-                    @dblclick="setDateOnTimeline($event, row)"
+                    v-for="row in shownRows"
+                    :key="row.task.id"
+                    class="gantt-grid-row"
+                    :class="{ selected: selectedId === row.task.id, summary: row.summary }"
+                    :data-task-id="row.task.id"
+                    @click="select(row.task.id)"
                   >
                     <div
-                      v-if="row.startDate"
-                      class="project-gantt-bar"
-                      :class="{
-                        'gantt-summary-bar': row.summary,
-                        'gantt-milestone': row.task.milestone,
-                        'has-conflict': conflicts.has(row.task.id),
-                        'is-dragging': dragging?.id === row.task.id,
-                      }"
-                      :style="{
-                        ...statusPresentation(
-                          row.task.sourceWorkId ? 'work-status' : 'plan-status',
-                          row.task.sourceWorkId ? row.task.sourceWorkStatus || 'TODO' : row.status,
-                        ).style,
-                        left: `${barLeft(row)}px`,
-                        width: `${barWidth(row)}px`,
-                      }"
-                      role="button"
-                      tabindex="0"
-                      :aria-label="`时间条 ${planTaskTitle(row.task)}`"
-                      :title="`${planTaskTitle(row.task)} · ${row.startDate} 至 ${row.endDate} · ${row.progress}%`"
-                      @pointerdown="startDrag($event, row, 'move')"
-                      @keydown.enter.stop="select(row.task.id, true)"
+                      class="gantt-timeline-row"
+                      :style="{ width: `${timelineWidth}px` }"
+                      @dblclick="setDateOnTimeline($event, row)"
                     >
                       <div
-                        v-if="!row.summary && !row.task.milestone"
-                        class="gantt-bar-progress"
-                        :style="{ width: `${row.progress}%` }"
-                      ></div>
-                      <span
-                        v-if="!row.task.milestone && !row.summary && barWidth(row) > 95"
-                        class="gantt-bar-label"
-                        >{{ planTaskTitle(row.task) }}</span
+                        v-if="row.startDate"
+                        class="project-gantt-bar"
+                        :class="{
+                          'gantt-summary-bar': row.summary,
+                          'gantt-milestone': row.task.milestone,
+                          'has-conflict': conflicts.has(row.task.id),
+                          'is-dragging': dragging?.id === row.task.id,
+                        }"
+                        :style="{
+                          ...statusPresentation(
+                            row.task.sourceWorkId ? 'work-status' : 'plan-status',
+                            row.task.sourceWorkId ? row.task.sourceWorkStatus || 'TODO' : row.status,
+                          ).style,
+                          left: `${barLeft(row)}px`,
+                          width: `${barWidth(row)}px`,
+                        }"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="`时间条 ${planTaskTitle(row.task)}`"
+                        :title="`${planTaskTitle(row.task)} · ${row.startDate} 至 ${row.endDate} · ${row.progress}%`"
+                        @pointerdown="startDrag($event, row, 'move')"
+                        @keydown.enter.stop="select(row.task.id, true)"
                       >
-                      <span
-                        v-if="canEdit && !row.summary && !row.task.milestone"
-                        class="gantt-resize gantt-resize-start"
-                        :aria-label="`调整开始日期 ${planTaskTitle(row.task)}`"
-                        @pointerdown.stop="startDrag($event, row, 'start')"
-                      ></span>
-                      <span
-                        v-if="canEdit && !row.summary && !row.task.milestone"
-                        class="gantt-resize gantt-resize-end"
-                        :aria-label="`调整完成日期 ${planTaskTitle(row.task)}`"
-                        @pointerdown.stop="startDrag($event, row, 'end')"
-                      ></span>
-                      <span
-                        v-if="row.task.milestone || barWidth(row) <= 95 || row.summary"
-                        class="gantt-bar-outside-label"
-                        >{{ planTaskTitle(row.task) }}</span
-                      >
+                        <div
+                          v-if="!row.summary && !row.task.milestone"
+                          class="gantt-bar-progress"
+                          :style="{ width: `${row.progress}%` }"
+                        ></div>
+                        <span
+                          v-if="!row.task.milestone && !row.summary && barWidth(row) > 95"
+                          class="gantt-bar-label"
+                          >{{ planTaskTitle(row.task) }}</span
+                        >
+                        <span
+                          v-if="canEdit && !row.summary && !row.task.milestone"
+                          class="gantt-resize gantt-resize-start"
+                          :aria-label="`调整开始日期 ${planTaskTitle(row.task)}`"
+                          @pointerdown.stop="startDrag($event, row, 'start')"
+                        ></span>
+                        <span
+                          v-if="canEdit && !row.summary && !row.task.milestone"
+                          class="gantt-resize gantt-resize-end"
+                          :aria-label="`调整完成日期 ${planTaskTitle(row.task)}`"
+                          @pointerdown.stop="startDrag($event, row, 'end')"
+                        ></span>
+                        <span
+                          v-if="row.task.milestone || barWidth(row) <= 95 || row.summary"
+                          class="gantt-bar-outside-label"
+                          >{{ planTaskTitle(row.task) }}</span
+                        >
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div v-if="!graph.tasks.length" class="gantt-empty">
-                  <ElEmpty description="还没有计划任务"
-                    ><ElButton v-if="canEdit" type="primary" @click="addTask()"
-                      >创建第一个任务</ElButton
-                    ></ElEmpty
-                  >
-                </div>
-                <div v-else-if="!shownRows.length" class="gantt-empty">
-                  <ElEmpty description="没有匹配的任务"
-                    ><ElButton @click="query = ''">清空查找</ElButton></ElEmpty
-                  >
                 </div>
               </div>
             </div>

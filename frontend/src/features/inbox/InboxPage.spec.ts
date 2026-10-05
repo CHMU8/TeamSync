@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import InboxPage from './InboxPage.vue'
-import { completeTodo, markWorkNotificationRead } from './api'
+import { completeTodo, listWorkNotifications, markNotificationsRead, markWorkNotificationRead } from './api'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
+vi.mock('../projects/api', () => ({
+  listProjectTree: vi.fn().mockResolvedValue([{ id: 'project', name: '项目' }]),
+}))
 vi.mock('./api', () => ({
   getInboxCounts: vi.fn().mockResolvedValue({
     unreadNotifications: 0,
@@ -51,6 +54,7 @@ vi.mock('./api', () => ({
     total: 1,
   }),
   markWorkNotificationRead: vi.fn().mockResolvedValue(undefined),
+  markNotificationsRead: vi.fn().mockResolvedValue({ updated: 1 }),
   completeTodo: vi.fn().mockResolvedValue(undefined),
   announceInboxChange: vi.fn(),
   markNotificationRead: vi.fn(),
@@ -61,12 +65,12 @@ afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
   vi.clearAllMocks()
 })
-async function render(section: 'todos' | 'updates') {
+async function render(section: 'todos' | 'updates', query = '') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/my-work', component: { template: '<div />' } }],
   })
-  await router.push(`/my-work?tab=${section}&channel=work`)
+  await router.push(`/my-work?tab=${section}&channel=work${query}`)
   const wrapper = mount(InboxPage, {
     props: { embedded: true, section, channel: 'work' },
     global: { plugins: [router] },
@@ -76,6 +80,25 @@ async function render(section: 'todos' | 'updates') {
   return wrapper
 }
 describe('合并工作台中的消息与待办', () => {
+  it('批量只提交选中的当前分类通知，并保留筛选返回地址', async () => {
+    const wrapper = await render('updates', '&projectId=project&readState=unread')
+    expect(listWorkNotifications).toHaveBeenCalledWith(1, { projectId: 'project', readState: 'unread' })
+    const from = new URL(
+      wrapper.get('a[href*=work-items]').attributes('href')!,
+      'https://teamsync.test',
+    ).searchParams.get('from')!
+    expect(from).toContain('projectId=project')
+    expect(from).toContain('readState=unread')
+    await wrapper.get('.notice-selection').setValue(true)
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '标记选中已读')!
+      .trigger('click')
+    await flushPromises()
+    expect(markNotificationsRead).toHaveBeenCalledExactlyOnceWith('work', ['notice'])
+    expect(completeTodo).not.toHaveBeenCalled()
+    expect(wrapper.get('.notice-selection').element).toHaveProperty('checked', false)
+  })
   it('标记工作项消息已读只调用消息接口，不确认资料待办', async () => {
     const wrapper = await render('updates')
     const read = wrapper.findAll('button').find((button) => button.text() === '标记已读')!

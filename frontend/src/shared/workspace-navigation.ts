@@ -15,7 +15,12 @@ export const workspacePage = (value: unknown): number => {
 }
 export function personalPath(view: PersonalView = 'work', query: Query = {}) {
   const params = new URLSearchParams({ tab: view })
-  if (view === 'updates') params.set('channel', notificationChannel(query.channel))
+  if (view === 'updates') {
+    params.set('channel', notificationChannel(query.channel))
+    if (typeof query.projectId === 'string' && query.projectId)
+      params.set('projectId', query.projectId.slice(0, 200))
+    if (query.readState === 'unread' || query.readState === 'read') params.set('readState', query.readState)
+  }
   if (view === 'todos' && (query.status === 'DONE' || query.status === 'CANCELLED'))
     params.set('status', query.status)
   if (view === 'work') {

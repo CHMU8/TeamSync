@@ -1,5 +1,6 @@
 import { get, post } from '../../shared/http'
 import type { Page } from '../projects/api'
+import type { NotificationChannel } from '../../shared/workspace-navigation'
 
 export interface Notification {
   id: string
@@ -63,18 +64,36 @@ export interface WorkNotification {
   readAt: string | null
 }
 export const getInboxCounts = () => get<InboxCounts>('/inbox/counts')
-export const listNotifications = (page = 1) =>
-  get<Page<Notification>>(`/inbox/notifications?page=${page}&size=20`)
+export interface NotificationFilters {
+  projectId?: string
+  readState?: 'all' | 'unread' | 'read'
+}
+function noticeQuery(page: number, filters: NotificationFilters) {
+  const query = new URLSearchParams({ page: String(page), size: '20' })
+  if (filters.projectId) query.set('projectId', filters.projectId)
+  if (filters.readState && filters.readState !== 'all') query.set('readState', filters.readState)
+  return query.toString()
+}
+export const listNotifications = (page = 1, filters: NotificationFilters = {}) =>
+  get<Page<Notification>>(`/inbox/notifications?${noticeQuery(page, filters)}`)
 export const markNotificationRead = (id: string) =>
   post<void>(`/inbox/notifications/${encodeURIComponent(id)}/read`)
 export const listTodos = (status: 'OPEN' | 'DONE' | 'CANCELLED' = 'OPEN', page = 1) =>
   get<Page<Todo>>(`/inbox/todos?status=${status}&page=${page}&size=20`)
 export const completeTodo = (id: string) => post<void>(`/inbox/todos/${encodeURIComponent(id)}/complete`)
-export const listWorkNotifications = (page = 1) =>
-  get<Page<WorkNotification>>(`/inbox/work-notifications?page=${page}&size=20`)
+export const listWorkNotifications = (page = 1, filters: NotificationFilters = {}) =>
+  get<Page<WorkNotification>>(`/inbox/work-notifications?${noticeQuery(page, filters)}`)
 export const markWorkNotificationRead = (id: string) =>
   post<void>(`/inbox/work-notifications/${encodeURIComponent(id)}/read`)
-export const listScheduleNotifications = (page = 1) =>
-  get<Page<ScheduleNotification>>(`/inbox/schedule-notifications?page=${page}&size=20`)
+export const listScheduleNotifications = (page = 1, filters: NotificationFilters = {}) =>
+  get<Page<ScheduleNotification>>(`/inbox/schedule-notifications?${noticeQuery(page, filters)}`)
 export const markScheduleNotificationRead = (id: string) =>
   post<void>(`/inbox/schedule-notifications/${encodeURIComponent(id)}/read`)
+export const markNotificationsRead = (channel: NotificationChannel, ids: string[]) => {
+  const kind = {
+    notifications: 'notifications',
+    work: 'work-notifications',
+    schedule: 'schedule-notifications',
+  }[channel]
+  return post<{ updated: number }>(`/inbox/${kind}/read-batch`, { ids })
+}

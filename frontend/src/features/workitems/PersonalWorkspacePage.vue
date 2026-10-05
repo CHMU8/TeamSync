@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { notificationChannel, personalPath, personalView } from '../../shared/workspace-navigation'
@@ -31,10 +31,19 @@ onUnmounted(() => {
   countsVersion++
   globalThis.removeEventListener('teamsync:inbox-changed', refreshCounts)
 })
+const rememberedViews: Partial<Record<PersonalView, string>> = {}
+watch(
+  () => route.fullPath,
+  () => {
+    const view = personalView(route.query.tab)
+    rememberedViews[view] = personalPath(view, route.query)
+  },
+  { immediate: true },
+)
 const tab = computed({
   get: () => personalView(route.query.tab),
   set: (value: PersonalView) => {
-    void router.push(personalPath(value))
+    void router.push(rememberedViews[value] || personalPath(value))
   },
 })
 const channels = computed(() => notificationChannel(route.query.channel))

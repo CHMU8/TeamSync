@@ -4,6 +4,29 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkItemList from './WorkItemList.vue'
 import type { WorkSummary } from './api'
 describe('紧凑工作列表', () => {
+  it('勾选与详情跳转分离，全选只包含可编辑工作项', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/list', component: { template: '<p/>' } }],
+    })
+    await router.push('/list')
+    const items = [
+      { id: 'a', itemKey: 'P-1', title: '可编辑', type: 'TASK', status: 'TODO', canEdit: true },
+      { id: 'b', itemKey: 'P-2', title: '已结束', type: 'TASK', status: 'DONE', canEdit: false },
+    ] as WorkSummary[]
+    const wrapper = mount(WorkItemList, {
+      props: { items, selectable: true, selectedIds: [], itemLink: () => '/list?detail=1' },
+      global: { plugins: [router] },
+    })
+    const boxes = wrapper.findAll('input[type=checkbox]')
+    expect(boxes[2]!.attributes('disabled')).toBeDefined()
+    await boxes[1]!.setValue(true)
+    expect(router.currentRoute.value.fullPath).toBe('/list')
+    expect(wrapper.emitted('update:selectedIds')?.at(-1)).toEqual([['a']])
+    await boxes[0]!.setValue(true)
+    expect(wrapper.emitted('update:selectedIds')?.at(-1)).toEqual([['a']])
+    wrapper.unmount()
+  })
   it('按行展示三种类型，并保留进入详情前的筛选地址', async () => {
     const router = createRouter({
       history: createMemoryHistory(),

@@ -6,7 +6,18 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { notificationChannel, personalPath, workspacePage } from '../../shared/workspace-navigation'
 import type { NotificationChannel } from '../../shared/workspace-navigation'
-import { ElAlert, ElButton, ElEmpty, ElPagination, ElSkeleton } from 'element-plus'
+import {
+  ElAlert,
+  ElButton,
+  ElEmpty,
+  ElMessage,
+  ElOption,
+  ElPagination,
+  ElSelect,
+  ElSkeleton,
+} from 'element-plus'
+import { listProjectTree } from '../projects/api'
+import type { Project } from '../projects/api'
 import { errorMessage } from '../../shared/http'
 import { fixedVersionUrl } from '../documents/api'
 import { workUrl } from '../workitems/api'
@@ -19,6 +30,7 @@ import {
   listTodos,
   listWorkNotifications,
   markNotificationRead,
+  markNotificationsRead,
   markScheduleNotificationRead,
   markWorkNotificationRead,
 } from './api'
@@ -31,6 +43,11 @@ const props = withDefaults(
 const emit = defineEmits<{ counts: [value: InboxCounts] }>()
 const route = useRoute()
 const router = useRouter()
+const projects = ref<Project[]>([])
+const projectFilter = ref('')
+const readState = ref<'all' | 'unread' | 'read'>('all')
+const selectedIds = ref<string[]>([])
+const noticeFilters = () => ({ projectId: projectFilter.value, readState: readState.value })
 const tab = computed<'notifications' | 'todos' | 'work' | 'schedule'>(() =>
   props.section === 'todos' ? 'todos' : notificationChannel(props.channel),
 )
@@ -40,11 +57,19 @@ const noticeOptions = computed(() => [
   { value: 'schedule' as const, label: `排期 · ${counts.value.unreadScheduleNotifications}` },
 ])
 function changeChannel(value: NotificationChannel) {
-  void router.push(personalPath('updates', { channel: value }))
+  void router.push(personalPath('updates', { ...noticeFilters(), channel: value }))
+}
+function changeFilters() {
+  void router.push(personalPath('updates', { ...noticeFilters(), channel: props.channel }))
 }
 function changePage(value: number) {
   void router.push(
-    personalPath(props.section, { channel: props.channel, status: todoStatus.value, page: String(value) }),
+    personalPath(props.section, {
+      ...noticeFilters(),
+      channel: props.channel,
+      status: todoStatus.value,
+      page: String(value),
+    }),
   )
 }
 function changeTodoStatus(value: 'OPEN' | 'DONE' | 'CANCELLED') {
@@ -73,6 +98,34 @@ const busy = ref(true)
 const error = ref('')
 useVisibleErrors(error)
 const acting = ref('')
+const currentNotifications = computed(() =>
+  tab.value === 'notifications'
+    ? notifications.value
+    : tab.value === 'work'
+      ? workNotifications.value
+      : scheduleNotifications.value,
+)
+const unreadIds = computed(() =>
+  currentNotifications.value.filter((item) => !item.readAt).map((item) => item.id),
+)
+const allSelected = computed(
+  () => unreadIds.value.length > 0 && unreadIds.value.every((id) => selectedIds.value.includes(id)),
+)
+function selectNotice(id: string, checked: boolean) {
+  selectedIds.value = checked
+    ? [...new Set([...selectedIds.value, id])]
+    : selectedIds.value.filter((value) => value !== id)
+}
+function selectPage(checked: boolean) {
+  selectedIds.value = checked ? [...unreadIds.value] : []
+}
+const notificationReturn = computed(() =>
+  personalPath('updates', {
+    ...noticeFilters(),
+    channel: props.channel,
+    page: String(notificationPage.value),
+  }),
+)
 const eventLabel = (value: string) =>
   (({ PUBLISHED: '资料更新', MENTION: '有人 @ 我', REPLY: '讨论回复' }) as Record<string, string>)[value] ||
   value
@@ -82,6 +135,7 @@ const target = (item: Notification | Todo) => ({
   path: fixedVersionUrl(item.projectId, item.documentId, item.versionId),
   query: {
     from: personalPath(props.section, {
+      ...noticeFilters(),
       channel: props.channel,
       status: todoStatus.value,
       page: String(props.section === 'todos' ? todoPage.value : notificationPage.value),
@@ -107,6 +161,7 @@ let requestId = 0
 let disposed = false
 let timer: ReturnType<typeof globalThis.setInterval> | undefined
 async function refresh(silent = false) {
+  if (disposed) return
   if (silent && (busy.value || acting.value)) return
   const current = ++requestId
   if (!silent) busy.value = true
@@ -114,10 +169,10 @@ async function refresh(silent = false) {
   try {
     const [summary, notices, work, workNotices, planNotices] = await Promise.all([
       getInboxCounts(),
-      listNotifications(notificationPage.value),
+      listNotifications(notificationPage.value, noticeFilters()),
       listTodos(todoStatus.value, todoPage.value),
-      listWorkNotifications(workPage.value),
-      listScheduleNotifications(schedulePage.value),
+      listWorkNotifications(workPage.value, noticeFilters()),
+      listScheduleNotifications(schedulePage.value, noticeFilters()),
     ])
     if (current === requestId) {
       counts.value = summary
@@ -130,6 +185,20 @@ async function refresh(silent = false) {
       scheduleTotal.value = planNotices.total
       todos.value = work.items
       todoTotal.value = work.total
+      selectedIds.value = selectedIds.value.filter((id) => unreadIds.value.includes(id))
+      if (props.section === 'updates') {
+        const total =
+          tab.value === 'notifications'
+            ? notices.total
+            : tab.value === 'work'
+              ? workNotices.total
+              : planNotices.total
+        const lastPage = Math.max(1, Math.ceil(total / 20))
+        if (notificationPage.value > lastPage)
+          void router.replace(
+            personalPath('updates', { ...noticeFilters(), channel: props.channel, page: String(lastPage) }),
+          )
+      }
     }
   } catch (cause) {
     if (current === requestId) error.value = errorMessage(cause)
@@ -141,6 +210,7 @@ function load() {
   return refresh(false)
 }
 async function read(id: string) {
+  if (acting.value) return
   acting.value = id
   try {
     await markNotificationRead(id)
@@ -153,6 +223,7 @@ async function read(id: string) {
   }
 }
 async function done(id: string) {
+  if (acting.value) return
   const originalPage = todoPage.value
   const originalStatus = todoStatus.value
   acting.value = id
@@ -177,6 +248,7 @@ async function done(id: string) {
   }
 }
 async function readWork(id: string) {
+  if (acting.value) return
   acting.value = id
   try {
     await markWorkNotificationRead(id)
@@ -189,6 +261,7 @@ async function readWork(id: string) {
   }
 }
 async function readSchedule(id: string) {
+  if (acting.value) return
   acting.value = id
   try {
     await markScheduleNotificationRead(id)
@@ -200,19 +273,57 @@ async function readSchedule(id: string) {
     acting.value = ''
   }
 }
+async function readSelected() {
+  if (acting.value || props.section !== 'updates' || !selectedIds.value.length) return
+  const channel = props.channel
+  const ids = [...selectedIds.value]
+  const originalPath = route.fullPath
+  acting.value = 'batch'
+  try {
+    const result = await markNotificationsRead(channel, ids)
+    announceInboxChange()
+    ElMessage.success(`已将 ${result.updated} 条通知标记为已读`)
+    if (!disposed && originalPath === route.fullPath) {
+      selectedIds.value = []
+      await load()
+    }
+  } catch (cause) {
+    if (!disposed && originalPath === route.fullPath) error.value = errorMessage(cause)
+  } finally {
+    acting.value = ''
+  }
+}
 watch(
-  () => [props.section, props.channel, route.query.page, route.query.status],
+  () => [
+    props.section,
+    props.channel,
+    route.query.page,
+    route.query.status,
+    route.query.projectId,
+    route.query.readState,
+  ],
   () => {
     const currentPage = workspacePage(route.query.page)
     notificationPage.value = workPage.value = schedulePage.value = todoPage.value = currentPage
     todoStatus.value =
       route.query.status === 'DONE' || route.query.status === 'CANCELLED' ? route.query.status : 'OPEN'
+    projectFilter.value = typeof route.query.projectId === 'string' ? route.query.projectId : ''
+    readState.value =
+      route.query.readState === 'unread' || route.query.readState === 'read' ? route.query.readState : 'all'
+    selectedIds.value = []
     void load()
   },
   { immediate: true },
 )
 onMounted(() => {
   timer = globalThis.setInterval(() => refresh(true), 30_000)
+  void listProjectTree()
+    .then((value) => {
+      if (!disposed) projects.value = value
+    })
+    .catch((cause) => {
+      if (!disposed) error.value = errorMessage(cause)
+    })
 })
 onUnmounted(() => {
   disposed = true
@@ -244,6 +355,43 @@ onUnmounted(() => {
         @update:model-value="changeChannel"
       />
       <p class="workspace-view-help">标记已读只处理消息，不会确认资料或完成工作项。</p>
+      <div class="notification-filters">
+        <ElSelect
+          v-model="projectFilter"
+          filterable
+          clearable
+          placeholder="全部项目"
+          aria-label="通知项目"
+          :disabled="!!acting"
+          @change="changeFilters"
+        >
+          <ElOption v-for="project in projects" :key="project.id" :value="project.id" :label="project.name" />
+        </ElSelect>
+        <ElSelect v-model="readState" aria-label="通知阅读状态" :disabled="!!acting" @change="changeFilters">
+          <ElOption value="all" label="全部通知" /><ElOption value="unread" label="只看未读" /><ElOption
+            value="read"
+            label="已读通知"
+          />
+        </ElSelect>
+      </div>
+      <div v-if="!busy && unreadIds.length" class="notification-batch" role="group" aria-label="批量处理通知">
+        <label
+          ><input
+            type="checkbox"
+            :checked="allSelected"
+            :indeterminate="selectedIds.length > 0 && !allSelected"
+            :disabled="!!acting"
+            @change="selectPage(($event.target as HTMLInputElement).checked)"
+          />全选本页未读</label
+        >
+        <span>已选 {{ selectedIds.length }} 条</span>
+        <ElButton
+          :disabled="!selectedIds.length || !!acting"
+          :loading="acting === 'batch'"
+          @click="readSelected"
+          >标记选中已读</ElButton
+        >
+      </div>
     </template>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="6" animated class="state-card" />
@@ -314,10 +462,18 @@ onUnmounted(() => {
         <article
           v-for="item in notifications"
           :key="item.id"
-          class="inbox-item inbox-row"
+          class="inbox-item inbox-row with-selection"
           :class="{ 'is-unread': !item.readAt }"
           role="listitem"
         >
+          <input
+            type="checkbox"
+            class="notice-selection"
+            :aria-label="`选择通知：${item.documentTitle}`"
+            :checked="selectedIds.includes(item.id)"
+            :disabled="!!item.readAt || !!acting"
+            @change="selectNotice(item.id, ($event.target as HTMLInputElement).checked)"
+          />
           <div class="inbox-row-type">
             <StatusBadge kind="read-state" :value="item.readAt ? 'READ' : 'UNREAD'" /><span>{{
               eventLabel(item.eventType)
@@ -362,10 +518,18 @@ onUnmounted(() => {
         <article
           v-for="item in workNotifications"
           :key="item.id"
-          class="inbox-item inbox-row"
+          class="inbox-item inbox-row with-selection"
           :class="{ 'is-unread': !item.readAt }"
           role="listitem"
         >
+          <input
+            type="checkbox"
+            class="notice-selection"
+            :aria-label="`选择通知：${item.itemTitle}`"
+            :checked="selectedIds.includes(item.id)"
+            :disabled="!!item.readAt || !!acting"
+            @change="selectNotice(item.id, ($event.target as HTMLInputElement).checked)"
+          />
           <div class="inbox-row-type">
             <StatusBadge kind="work-type" :value="item.itemType" /><StatusBadge
               kind="read-state"
@@ -377,7 +541,7 @@ onUnmounted(() => {
             <RouterLink
               :to="{
                 path: workUrl(item.projectId, item.itemId),
-                query: { from: personalPath('updates', { channel: 'work', page: String(workPage) }) },
+                query: { from: notificationReturn },
               }"
               >{{ item.itemTitle }}</RouterLink
             >
@@ -390,7 +554,7 @@ onUnmounted(() => {
             <RouterLink
               :to="{
                 path: workUrl(item.projectId, item.itemId),
-                query: { from: personalPath('updates', { channel: 'work', page: String(workPage) }) },
+                query: { from: notificationReturn },
               }"
               ><ElButton text size="small">查看工作项</ElButton></RouterLink
             ><ElButton
@@ -422,10 +586,18 @@ onUnmounted(() => {
         <article
           v-for="item in scheduleNotifications"
           :key="item.id"
-          class="inbox-item inbox-row"
+          class="inbox-item inbox-row with-selection"
           :class="{ 'is-unread': !item.readAt }"
           role="listitem"
         >
+          <input
+            type="checkbox"
+            class="notice-selection"
+            :aria-label="`选择通知：${item.projectKey} 排期 v${item.versionNo}`"
+            :checked="selectedIds.includes(item.id)"
+            :disabled="!!item.readAt || !!acting"
+            @change="selectNotice(item.id, ($event.target as HTMLInputElement).checked)"
+          />
           <div class="inbox-row-type">
             <StatusBadge kind="read-state" :value="item.readAt ? 'READ' : 'UNREAD'" /><span>排期已发布</span>
           </div>
@@ -464,3 +636,68 @@ onUnmounted(() => {
     /></template>
   </section>
 </template>
+
+<style scoped>
+.notification-filters,
+.notification-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+.notification-filters .el-select {
+  width: 220px;
+}
+.notification-batch {
+  padding: 10px 14px;
+  border: 1px solid #e0e5ee;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 13px;
+}
+.notification-batch label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.notification-batch span {
+  color: #64748b;
+}
+.notification-batch input,
+.notice-selection {
+  width: 18px;
+  height: 18px;
+  accent-color: #3977e3;
+  margin: 0;
+  cursor: pointer;
+}
+.notice-selection:disabled {
+  cursor: default;
+}
+.inbox-row.with-selection {
+  grid-template-columns: 22px 100px minmax(180px, 1fr) 136px auto;
+}
+@media (max-width: 1120px) {
+  .inbox-row.with-selection {
+    grid-template-columns: 22px 90px minmax(150px, 1fr) auto;
+  }
+}
+@media (max-width: 760px) {
+  .notification-filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .notification-filters .el-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .inbox-row.with-selection {
+    grid-template-columns: 20px 65px minmax(0, 1fr);
+  }
+  .inbox-row.with-selection .inbox-actions {
+    grid-column: 2 / -1;
+  }
+}
+</style>

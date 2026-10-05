@@ -374,7 +374,7 @@ func (r *Request) createWork(project string, b Object) Object {
 	}
 	return r.workRow(project, w.String("id"), false)
 }
-func (r *Request) updateWork(project, item string, b Object) Object {
+func (r *Request) prepareWorkUpdate(project, item string, b Object) (Object, Object) {
 	w := r.workRow(project, item, true)
 	if b["revision"] == nil {
 		conflict("STALE_WORK_ITEM", "工作项已变化，请刷新后重试")
@@ -401,6 +401,14 @@ func (r *Request) updateWork(project, item string, b Object) Object {
 	if (w.String("owner_id") != n.String("owner_id") || w.String("reviewer_id") != n.String("reviewer_id")) && !canAssign(roles, w.String("type")) {
 		workDenied("只有授权角色可以调整负责人或验收人")
 	}
+	return w, n
+}
+func (r *Request) updateWork(project, item string, b Object) Object {
+	w, n := r.prepareWorkUpdate(project, item, b)
+	return r.writeWorkUpdate(w, n)
+}
+func (r *Request) writeWorkUpdate(w, n Object) Object {
+	project, item, rev := w.String("project_id"), w.String("id"), w.Int("revision")
 	sets := []string{}
 	args := []any{}
 	for _, col := range workUpdateColumns {
@@ -486,7 +494,8 @@ func (a *App) workRoutes() {
 	base := "/api/v1/projects/{projectId}/work-items"
 	a.route("GET", base, false, func(r *Request) any {
 		project := r.Params["projectId"]
-		r.project(project)
+		p := r.project(project)
+		roles := r.roles(project, r.actor())
 		q := workVisibility
 		args := []any{r.actor(), r.actor(), project}
 		values := r.HTTP.URL.Query()
@@ -506,7 +515,9 @@ func (a *App) workRoutes() {
 		args = append(args, size, (page-1)*size)
 		out := Rows{}
 		for _, w := range r.query("SELECT w.*"+q+" ORDER BY w.priority ASC,w.updated_at DESC,w.id ASC LIMIT ? OFFSET ?", args...) {
-			out = append(out, workSummary(w))
+			view := workSummary(w)
+			view["canEdit"] = p.String("status") != "ARCHIVED" && !contains(terminal, w.String("status")) && canEditWork(r.actor(), w, roles)
+			out = append(out, view)
 		}
 		return paged(out, total, page, size)
 	})
@@ -533,6 +544,8 @@ func (a *App) workRoutes() {
 		r.Headers.Set("Location", "/api/v1/projects/"+w.String("project_id")+"/work-items/"+w.String("id"))
 		return r.workDetail(w)
 	})
+	a.route("POST", base+"/batch-preview", false, func(r *Request) any { return r.batchWork(true) })
+	a.route("POST", base+"/batch", false, func(r *Request) any { return r.batchWork(false) })
 	a.route("GET", base+"/{itemId}", false, func(r *Request) any { return r.workDetail(r.workRow(r.Params["projectId"], r.Params["itemId"], false)) })
 	a.route("PUT", base+"/{itemId}", false, func(r *Request) any {
 		return r.workDetail(r.updateWork(r.Params["projectId"], r.Params["itemId"], r.body()))

@@ -32,6 +32,8 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 
 在客户端 MCP 列表确认工具加载后，先询问「确认当前合拍账号，再查询我的待办」。配置存在不等同于连接已经成功。
 
+桌面端可在设置中的 MCP servers 添加 Streamable HTTP 服务器；桌面端、CLI 与 IDE 使用同一 Codex 主机的 MCP 配置。页面分别提供桌面与命令行步骤，以及让桌面进程读取环境变量的说明。配置字段与入口已按 [OpenAI 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp) 核对；完全退出后重新打开客户端与仅刷新合拍网页的作用不同。
+
 ### Claude Code
 
 合并到 `.mcp.json`：
@@ -51,6 +53,14 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 ```
 
 在 Claude Code 中使用 `/mcp` 检查连接。项目级配置如需提交，只提交环境变量引用，不包含令牌值。
+
+### 页面连接自检
+
+创建令牌前展示绑定账号、角色、只读／读写范围和有效期。管理员令牌固定创建时的角色，之后切换网页角色不会改变已经创建的令牌；普通成员按项目角色授权。
+
+页面可使用刚生成的令牌，或粘贴完整令牌自检。检测只向当前站点的 `/mcp` 发请求，依次握手、发现工具并调用 `get_current_user`，显示实际账号、角色、权限、到期时间及工具数量。检测不携带浏览器 Cookie，不跟随重定向，不写入业务工作；粘贴字段在开始时清空，令牌不写入本地存储或 URL，离开页面会中止检测。
+
+浏览器检测通过只证明当前实例与令牌可用，客户端还需使用页面公布的 MCP 地址执行一次真实读取。403 的本机 Host 校验失败与 401 的令牌失效分别提示；开发实例应从 `localhost` 或 `127.0.0.1` 访问。自定义本机域名可能被 MCP SDK 的 DNS 重绑定保护拒绝，页面不会为通过检测而关闭这项保护。代理部署需正确配置转发主机与对外地址。
 
 ## 一期工具
 

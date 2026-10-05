@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import RichTextEditor from './RichTextEditor.vue'
+import { flushPendingInputs } from './navigation-guards'
 
 const editor = vi.hoisted(() => ({ markdown: '', blur: undefined as undefined | (() => void) }))
 vi.mock('@milkdown/crepe', () => ({
@@ -33,6 +34,18 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 
 describe('富文本提交前同步', () => {
+  it('浏览器返回未触发失焦时也能同步正文，卸载后解除同步注册', async () => {
+    const update = vi.fn()
+    const wrapper = mount(RichTextEditor, { props: { modelValue: '', 'onUpdate:modelValue': update } })
+    await flushPromises()
+    editor.markdown = '刚输入即按返回的正文'
+    flushPendingInputs()
+    expect(wrapper.emitted('update:modelValue')).toEqual([['刚输入即按返回的正文']])
+    wrapper.unmount()
+    editor.markdown = '旧编辑器迟到内容'
+    flushPendingInputs()
+    expect(update).toHaveBeenCalledExactlyOnceWith('刚输入即按返回的正文')
+  })
   it('失焦时立即提交最新正文，无需等待延迟更新回调', async () => {
     const wrapper = mount(RichTextEditor, { props: { modelValue: '' } })
     wrappers.push(wrapper)

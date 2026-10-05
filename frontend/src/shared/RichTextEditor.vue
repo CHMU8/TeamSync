@@ -6,6 +6,7 @@ import { Crepe } from '@milkdown/crepe'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { $remark, replaceAll } from '@milkdown/kit/utils'
 import { preferPastedImageFile } from './image-paste'
+import { registerInputSynchronizer } from './navigation-guards'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/frame.css'
 import 'katex/dist/katex.min.css'
@@ -78,6 +79,7 @@ function syncLatestMarkdown() {
   const value = crepe.getMarkdown()
   if (value !== props.modelValue) emit('update:modelValue', value)
 }
+const unregisterInput = registerInputSynchronizer(syncLatestMarkdown)
 
 onMounted(async () => {
   if (!host.value) return
@@ -167,6 +169,7 @@ watch(
   },
 )
 onBeforeUnmount(() => {
+  unregisterInput()
   active = false
   editorContent?.removeEventListener('paste', onPaste, true)
   editorContent = null

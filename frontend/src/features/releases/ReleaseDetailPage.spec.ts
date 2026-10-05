@@ -1,15 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { ElSelect } from 'element-plus'
 import ReleaseDetailPage from './ReleaseDetailPage.vue'
-import { getRelease } from './api'
+import { getRelease, linkReleaseWorkBatch } from './api'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
 vi.mock('../projects/api', () => ({
   getProject: vi.fn().mockResolvedValue({ project: { id: 'p1', projectKey: 'P1' }, roles: ['DEVELOPMENT'] }),
   listMembers: vi.fn().mockResolvedValue([]),
 }))
-vi.mock('./api', async (original) => ({ ...(await original<object>()), getRelease: vi.fn() }))
+vi.mock('./api', async (original) => ({
+  ...(await original<object>()),
+  getRelease: vi.fn(),
+  linkReleaseWorkBatch: vi.fn(),
+}))
+vi.mock('../workitems/api', async (original) => ({
+  ...(await original<object>()),
+  listAllWork: vi.fn().mockResolvedValue([
+    { id: 'a', itemKey: 'P-1', title: '任务一', status: 'TODO', targetVersion: null, revision: 2 },
+    { id: 'b', itemKey: 'P-2', title: '任务二', status: 'DONE', targetVersion: 'older', revision: 4 },
+  ]),
+}))
 const wrappers: ReturnType<typeof mount>[] = []
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 const detail = () => ({
@@ -61,12 +73,65 @@ async function render(path: string) {
   })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(ReleaseDetailPage, { global: { plugins: [router] } })
+  const wrapper = mount(
+    { template: '<RouterView />' },
+    {
+      global: {
+        plugins: [router],
+        stubs: {
+          ElSelect: true,
+          ActionMenu: true,
+          ProjectNavigation: true,
+          ElDialog: {
+            props: ['modelValue'],
+            template: '<div v-if="modelValue"><slot/><slot name="footer"/></div>',
+          },
+        },
+      },
+    },
+  )
   wrappers.push(wrapper)
   await flushPromises()
   return wrapper
 }
 describe('固定发布清单', () => {
+  it('一次预览并加入多个工作项，提交各工作项与交付版本的修订号', async () => {
+    const editable = {
+      ...detail(),
+      release: { ...detail().release, status: 'READY', revision: 5 },
+      publication: null,
+      canManage: true,
+    }
+    vi.mocked(getRelease).mockResolvedValue(editable as never)
+    vi.mocked(linkReleaseWorkBatch).mockResolvedValue(editable as never)
+    const wrapper = await render('/projects/p1/releases/r1')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === '加入工作项')!
+      .trigger('click')
+    await flushPromises()
+    const select = wrapper
+      .findAllComponents(ElSelect)
+      .find((s) => s.attributes('aria-label') === '选择加入版本的工作项')!
+    expect(select.props('multiple')).toBe(true)
+    select.vm.$emit('update:modelValue', ['a', 'b'])
+    await flushPromises()
+    expect(wrapper.text()).toContain('将修改 2 个工作项的目标版本')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === '确认加入 2 项')!
+      .trigger('click')
+    await flushPromises()
+    expect(linkReleaseWorkBatch).toHaveBeenCalledWith(
+      'p1',
+      'r1',
+      [
+        { id: 'a', revision: 2 },
+        { id: 'b', revision: 4 },
+      ],
+      5,
+    )
+  })
   it('展示发布时状态、证据和实际发布人，冻结后隐藏管理动作', async () => {
     vi.mocked(getRelease).mockResolvedValue(detail() as never)
     const wrapper = await render('/projects/p1/releases/r1')

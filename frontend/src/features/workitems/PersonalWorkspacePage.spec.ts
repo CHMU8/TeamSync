@@ -50,4 +50,39 @@ describe('个人工作区视图', () => {
       embedded: true,
     })
   })
+  it('往返三个视图时分别保留工作筛选、待办状态、通知分类和页码', async () => {
+    const { wrapper, router } = await render(
+      '/my-work?tab=work&projectId=p1&type=BUG&mode=owned&state=active&q=登录&page=3',
+    )
+    const tabs = () => wrapper.findAll('.segmented-control button')
+    await tabs()[1]!.trigger('click')
+    await flushPromises()
+    await router.push('/my-work?tab=todos&status=DONE&page=2')
+    await tabs()[2]!.trigger('click')
+    await flushPromises()
+    await router.push('/my-work?tab=updates&channel=schedule&projectId=p1&readState=unread&page=4')
+    await tabs()[0]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({
+      tab: 'work',
+      projectId: 'p1',
+      type: 'BUG',
+      mode: 'owned',
+      state: 'active',
+      q: '登录',
+      page: '3',
+    })
+    await tabs()[1]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'todos', status: 'DONE', page: '2' })
+    await tabs()[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({
+      tab: 'updates',
+      channel: 'schedule',
+      projectId: 'p1',
+      readState: 'unread',
+      page: '4',
+    })
+  })
 })

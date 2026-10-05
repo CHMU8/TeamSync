@@ -322,6 +322,28 @@ func (a *App) releaseRoutes() {
 		r.bumpRelease(row, "RELEASE_WORK_LINKED")
 		return r.releaseDetail(r.releaseRow(project, row.String("id"), false))
 	})
+	a.route("POST", base+"/{releaseId}/work-items/batch", false, func(r *Request) any {
+		project := r.Params["projectId"]
+		b := r.body()
+		items := batchWorkSelection(b)
+		row := r.writableRelease(project, r.Params["releaseId"], b)
+		work := Rows{}
+		for _, item := range items {
+			w := r.workRow(project, item.ID, true)
+			revision(w, item.Revision, "STALE_WORK_ITEM", "工作项已变化，请刷新后重试")
+			work = append(work, w)
+		}
+		for _, w := range work {
+			if !strings.EqualFold(w.String("target_version"), row.String("version_label")) {
+				if r.exec("UPDATE ts_work_item SET target_version=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?", row["version_label"], now(), w["id"], w["revision"]) != 1 {
+					conflict("STALE_WORK_ITEM", "工作项已变化，请刷新后重试")
+				}
+				r.workEvent(w, "DELIVERY_VERSION_ASSIGNED", "", "", row.String("version_label"))
+			}
+		}
+		r.bumpRelease(row, "RELEASE_WORK_LINKED")
+		return r.releaseDetail(r.releaseRow(project, row.String("id"), false))
+	})
 	a.route("DELETE", base+"/{releaseId}/work-items/{itemId}", false, func(r *Request) any {
 		project := r.Params["projectId"]
 		b := r.body()

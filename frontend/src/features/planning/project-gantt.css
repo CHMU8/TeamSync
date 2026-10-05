@@ -201,9 +201,55 @@
   display: flex;
   min-width: 0;
 }
+.gantt-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.gantt-split .gantt-table-viewport {
+  flex: 0 0 auto;
+}
+.gantt-split .gantt-timeline-viewport {
+  flex: 1 1 0;
+}
+.gantt-splitter {
+  flex: 0 0 10px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #edf1f7;
+  border-inline: 1px solid #dce3ed;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  z-index: 12;
+}
+.gantt-splitter > span {
+  height: 34px;
+  width: 3px;
+  border-radius: 3px;
+  background: #adbcd1;
+}
+.gantt-splitter:hover,
+.gantt-splitter:focus-visible {
+  background: #dbeafe;
+  outline: 2px solid #5b9ee6;
+  outline-offset: -2px;
+}
+.gantt-split.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+.gantt-split.is-resizing .gantt-viewport {
+  pointer-events: none;
+}
 .gantt-viewport {
   position: relative;
   min-width: 0;
+  min-height: 0;
   flex: 1;
   overflow: auto;
   height: clamp(410px, 61vh, 710px);
@@ -679,6 +725,7 @@
 .gantt-links {
   position: absolute;
   top: 0;
+  left: 0;
   pointer-events: none;
   z-index: 2;
   overflow: visible;
@@ -691,6 +738,9 @@
 }
 .gantt-empty .el-empty {
   padding: 25px 0;
+}
+.gantt-table-viewport .gantt-empty {
+  width: var(--table-pane-width);
 }
 .gantt-empty .el-empty__image {
   width: 105px;

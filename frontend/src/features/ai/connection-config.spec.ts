@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectionConfig, copyConnectionText } from './connection-config'
+import {
+  codexRegistrationCommand,
+  connectionConfig,
+  copyConnectionText,
+  tokenEnvironmentCommand,
+} from './connection-config'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -8,6 +13,13 @@ afterEach(() => {
 })
 
 describe('客户端连接配置与内网复制', () => {
+  it('注册命令引用环境变量，并保护地址中的 shell 特殊字符', () => {
+    expect(codexRegistrationCommand("https://teamsync.test/a'b$(literal)")).toBe(
+      "codex mcp add teamsync --url 'https://teamsync.test/a'\\''b$(literal)' --bearer-token-env-var TEAMSYNC_AI_TOKEN",
+    )
+    expect(tokenEnvironmentCommand).toContain('read -r -s TEAMSYNC_AI_TOKEN')
+    expect(tokenEnvironmentCommand).toContain("printf '\\n'")
+  })
   it('两种配置均引用同一环境变量，URL 使用对应格式转义', () => {
     const endpoint = 'https://teamsync.example.internal/mcp'
     expect(connectionConfig('codex', endpoint)).toContain(`url = "${endpoint}"`)

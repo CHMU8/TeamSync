@@ -21,6 +21,7 @@ import type { WorkInput, WorkSummary, WorkType } from './api'
 import { workStatusLabel, workTypeLabel } from './api'
 import type { PendingWorkFile } from './pending'
 import { canAssignMember, workStatuses } from './workflow'
+import { flushPendingInputs } from '../../shared/navigation-guards'
 
 const props = defineProps<{
   initial: WorkInput
@@ -110,6 +111,7 @@ function markSaved() {
   savedSnapshot.value = snapshot()
 }
 async function confirmDiscard() {
+  flushPendingInputs()
   if (!dirty.value) return true
   try {
     await ElMessageBox.confirm('已填写的内容和待上传附件尚未保存，离开后会丢失。', '放弃本次编辑？', {
@@ -124,6 +126,7 @@ async function confirmDiscard() {
   }
 }
 function beforeUnload(event: BeforeUnloadEvent) {
+  flushPendingInputs()
   if (!dirty.value) return
   event.preventDefault()
   event.returnValue = ''

@@ -98,6 +98,12 @@ export const linkReleaseWork = (
   itemRevision: number,
   revision: number,
 ) => post<ReleaseDetail>(`${path(projectId, releaseId)}/work-items`, { itemId, itemRevision, revision })
+export const linkReleaseWorkBatch = (
+  projectId: string,
+  releaseId: string,
+  items: { id: string; revision: number }[],
+  revision: number,
+) => post<ReleaseDetail>(`${path(projectId, releaseId)}/work-items/batch`, { items, revision })
 export const removeReleaseWork = (
   projectId: string,
   releaseId: string,

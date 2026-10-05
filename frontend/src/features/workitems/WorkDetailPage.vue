@@ -5,14 +5,16 @@ import type { MenuAction } from '../../shared/icons'
 import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-scope'
 import { personalReturnPath } from '../../shared/workspace-navigation'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { flushPendingInputs, registerContextLeaveCheck } from '../../shared/navigation-guards'
 import {
   ElAlert,
   ElButton,
   ElDialog,
   ElEmpty,
   ElInput,
+  ElMessageBox,
   ElOption,
   ElPagination,
   ElSelect,
@@ -92,14 +94,8 @@ const dialogError = ref('')
 useVisibleErrors(error, dialogError)
 const editDialog = ref(false)
 const editor = ref<{ confirmDiscard: () => Promise<boolean>; markSaved: () => void } | null>(null)
-const canLeave = () => !editDialog.value || (!saving.value && (editor.value?.confirmDiscard() ?? true))
-onBeforeRouteLeave(canLeave)
-onBeforeRouteUpdate(async () => {
-  if (!(await canLeave())) return false
-  editDialog.value = false
-})
 async function closeEditor(done: () => void) {
-  if (await canLeave()) done()
+  if (!busySaving.value && (await (editor.value?.confirmDiscard() ?? true))) done()
 }
 const transitionDialog = ref(false)
 const linkDialog = ref(false)
@@ -134,22 +130,116 @@ watch(
   },
 )
 const blockForm = reactive({ blocked: false, reason: '' })
+const transitionBaseline = ref('')
+const transitionSnapshot = () => JSON.stringify({ ...transitionForm, revision: 0 })
+const pendingUploads = ref(0)
+const busySaving = computed(() => saving.value || pendingUploads.value > 0)
+const actionDirty = computed(
+  () =>
+    (transitionDialog.value && transitionSnapshot() !== transitionBaseline.value) ||
+    (blockedDialog.value && !!blockForm.reason.trim()) ||
+    (linkDialog.value && !!selectedDocument.value) ||
+    (dependencyDialog.value && !!selectedPredecessor.value),
+)
+const feedbackDirty = computed(
+  () => !!commentForm.body.trim() || commentForm.mentionUserIds.length > 0 || !!replyTo.value,
+)
+async function confirmDiscard(dirty: boolean) {
+  if (busySaving.value) return false
+  if (!dirty) return true
+  try {
+    await ElMessageBox.confirm('当前工作项的反馈或操作尚未提交，离开会丢弃这些输入。', '内容尚未提交', {
+      confirmButtonText: '放弃输入',
+      cancelButtonText: '继续填写',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+async function canLeave() {
+  flushPendingInputs()
+  if (busySaving.value) return false
+  if (!(await confirmDiscard(actionDirty.value || feedbackDirty.value))) return false
+  if (editDialog.value && !(await (editor.value?.confirmDiscard() ?? true))) return false
+  return true
+}
+async function closeAction(done: () => void) {
+  flushPendingInputs()
+  if (await confirmDiscard(actionDirty.value)) done()
+}
+let optionsVersion = 0
+let commentsVersion = 0
+let disposed = false
+function resetContext() {
+  optionsVersion++
+  commentsVersion++
+  editDialog.value =
+    transitionDialog.value =
+    blockedDialog.value =
+    linkDialog.value =
+    dependencyDialog.value =
+      false
+  editInput.value = null
+  selectedDocument.value = selectedVersion.value = selectedPredecessor.value = ''
+  documents.value = []
+  versions.value = []
+  dependencyOptions.value = []
+  duplicateOptions.value = []
+  replyTo.value = null
+  Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: globalThis.crypto.randomUUID() })
+  dialogError.value = ''
+}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.params.id === from.params.id && to.params.itemId === from.params.itemId) return
+  if (!(await canLeave())) return false
+  resetContext()
+})
+const unregister = registerContextLeaveCheck(canLeave)
+function beforeUnload(event: BeforeUnloadEvent) {
+  flushPendingInputs()
+  if (busySaving.value || actionDirty.value || feedbackDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+globalThis.addEventListener('beforeunload', beforeUnload)
+onBeforeUnmount(() => {
+  disposed = true
+  requestId++
+  optionsVersion++
+  commentsVersion++
+  unregister()
+  globalThis.removeEventListener('beforeunload', beforeUnload)
+})
+type WorkTarget = { projectId: string; itemId: string }
+function currentTarget(): WorkTarget | null {
+  const item = detail.value?.item
+  return !disposed && item?.id === itemId() && item.projectId === projectId()
+    ? { projectId: item.projectId, itemId: item.id }
+    : null
+}
+const isCurrent = (target: WorkTarget) =>
+  !disposed && target.projectId === projectId() && target.itemId === itemId()
 const nameOf = (id: string | null) => members.value.find((m) => m.id === id)?.displayName || '未指定'
 const archived = () => project.value?.project.status === 'ARCHIVED'
 let requestId = 0
 async function load() {
   const current = ++requestId
+  const target = { projectId: projectId(), itemId: itemId() }
   busy.value = true
   error.value = ''
   try {
     const [currentDetail, currentProject, currentMembers, scopes, discussion] = await Promise.all([
-      getWork(projectId(), itemId()),
-      getProject(projectId()),
-      listMembers(projectId()),
-      listSubsystems(projectId()),
-      listWorkComments(projectId(), itemId(), commentPage.value),
+      getWork(target.projectId, target.itemId),
+      getProject(target.projectId),
+      listMembers(target.projectId),
+      listSubsystems(target.projectId),
+      listWorkComments(target.projectId, target.itemId, commentPage.value),
     ])
-    const people = await eligibleWorkMembers(projectId(), currentDetail.item.subsystemId)
+    const people = await eligibleWorkMembers(target.projectId, currentDetail.item.subsystemId)
     if (current === requestId) {
       detail.value = currentDetail
       project.value = currentProject
@@ -168,19 +258,23 @@ async function load() {
     if (current === requestId) busy.value = false
   }
 }
-async function loadScopeOptions() {
-  if (!detail.value) return
+async function loadScopeOptions(target: WorkTarget, version: number) {
+  if (!detail.value) return false
   const scope = detail.value.item.subsystemId
   const [people, requirements, tasks] = await Promise.all([
-    eligibleWorkMembers(projectId(), scope),
-    listAllWork(projectId(), { type: 'REQUIREMENT' }),
-    listAllWork(projectId(), { type: 'TASK' }),
+    eligibleWorkMembers(target.projectId, scope),
+    listAllWork(target.projectId, { type: 'REQUIREMENT' }),
+    listAllWork(target.projectId, { type: 'TASK' }),
   ])
+  if (!isCurrent(target) || version !== optionsVersion) return false
   eligible.value = people
   parents.value = [...requirements, ...tasks].filter((item) => item.subsystemId === scope)
+  return true
 }
 async function openEdit() {
-  if (!detail.value) return
+  const target = currentTarget()
+  if (!detail.value || !target) return
+  const version = ++optionsVersion
   const item = detail.value.item
   editInput.value = {
     type: item.type,
@@ -208,17 +302,18 @@ async function openEdit() {
   }
   dialogError.value = ''
   try {
-    await loadScopeOptions()
-    editDialog.value = true
+    if (await loadScopeOptions(target, version)) editDialog.value = true
   } catch (cause) {
-    error.value = errorMessage(cause)
+    if (isCurrent(target) && version === optionsVersion) error.value = errorMessage(cause)
   }
 }
 async function saveEdit(input: WorkInput, files: PendingWorkFile[]) {
+  const target = currentTarget()
+  if (!target || !editDialog.value || busySaving.value) return
   saving.value = true
   dialogError.value = ''
   try {
-    await updateWorkWithAttachments(projectId(), itemId(), input, files)
+    await updateWorkWithAttachments(target.projectId, target.itemId, input, files)
     editor.value?.markSaved()
     editDialog.value = false
     await load()
@@ -229,7 +324,9 @@ async function saveEdit(input: WorkInput, files: PendingWorkFile[]) {
   }
 }
 async function openTransition(status: string) {
-  if (!detail.value) return
+  const target = currentTarget()
+  if (!detail.value || !target) return
+  const version = ++optionsVersion
   Object.assign(transitionForm, {
     toStatus: status,
     revision: detail.value.item.revision,
@@ -241,23 +338,26 @@ async function openTransition(status: string) {
     dispositionReason: '',
     duplicateOf: null,
   })
+  transitionBaseline.value = transitionSnapshot()
   dialogError.value = ''
   transitionDialog.value = true
   if (status === 'WONT_FIX') {
     try {
-      duplicateOptions.value = (await listAllWork(projectId(), { type: 'BUG' })).filter(
-        (item) => item.id !== itemId(),
-      )
+      const items = await listAllWork(target.projectId, { type: 'BUG' })
+      if (isCurrent(target) && version === optionsVersion)
+        duplicateOptions.value = items.filter((item) => item.id !== target.itemId)
     } catch (cause) {
-      dialogError.value = errorMessage(cause)
+      if (isCurrent(target) && version === optionsVersion) dialogError.value = errorMessage(cause)
     }
   }
 }
 async function applyTransition() {
+  const target = currentTarget()
+  if (!target || !transitionDialog.value || busySaving.value) return
   saving.value = true
   dialogError.value = ''
   try {
-    await transitionWork(projectId(), itemId(), { ...transitionForm })
+    await transitionWork(target.projectId, target.itemId, { ...transitionForm })
     transitionDialog.value = false
     await load()
   } catch (cause) {
@@ -273,13 +373,14 @@ function openBlocked() {
   blockedDialog.value = true
 }
 async function saveBlocked() {
-  if (!detail.value) return
+  const target = currentTarget()
+  if (!detail.value || !target || !blockedDialog.value || busySaving.value) return
   saving.value = true
   dialogError.value = ''
   try {
     await setWorkBlocked(
-      projectId(),
-      itemId(),
+      target.projectId,
+      target.itemId,
       blockForm.blocked,
       blockForm.reason,
       detail.value.item.revision,
@@ -293,13 +394,16 @@ async function saveBlocked() {
   }
 }
 async function openLink() {
-  if (!detail.value) return
+  const target = currentTarget()
+  if (!detail.value || !target) return
+  const version = ++optionsVersion
   dialogError.value = ''
   selectedDocument.value = ''
   selectedVersion.value = ''
   versions.value = []
   try {
-    const result = await listAllDocuments(projectId(), { state: 'published' })
+    const result = await listAllDocuments(target.projectId, { state: 'published' })
+    if (!isCurrent(target) || version !== optionsVersion) return
     documents.value = result.filter(
       (doc) =>
         doc.currentVersionId &&
@@ -307,19 +411,26 @@ async function openLink() {
     )
     linkDialog.value = true
   } catch (cause) {
-    error.value = errorMessage(cause)
+    if (isCurrent(target) && version === optionsVersion) error.value = errorMessage(cause)
   }
 }
 async function chooseDocument(id: string) {
+  const target = currentTarget()
+  if (!target) return
+  const version = ++optionsVersion
   selectedDocument.value = id
   selectedVersion.value = ''
   try {
-    versions.value = await listVersions(projectId(), id)
+    const result = await listVersions(target.projectId, id)
+    if (isCurrent(target) && version === optionsVersion && selectedDocument.value === id)
+      versions.value = result
   } catch (cause) {
-    dialogError.value = errorMessage(cause)
+    if (isCurrent(target) && version === optionsVersion) dialogError.value = errorMessage(cause)
   }
 }
 async function saveLink() {
+  const target = currentTarget()
+  if (!target || !linkDialog.value || busySaving.value) return
   if (!selectedDocument.value || !selectedVersion.value) {
     dialogError.value = '请选择资料和固定版本'
     return
@@ -327,7 +438,7 @@ async function saveLink() {
   saving.value = true
   dialogError.value = ''
   try {
-    await linkWorkDocument(projectId(), itemId(), selectedDocument.value, selectedVersion.value)
+    await linkWorkDocument(target.projectId, target.itemId, selectedDocument.value, selectedVersion.value)
     linkDialog.value = false
     await load()
   } catch (cause) {
@@ -337,20 +448,25 @@ async function saveLink() {
   }
 }
 async function openDependency() {
-  if (!detail.value) return
+  const target = currentTarget()
+  if (!detail.value || !target) return
+  const version = ++optionsVersion
   dialogError.value = ''
   selectedPredecessor.value = ''
   try {
-    const result = await listAllWork(projectId())
+    const result = await listAllWork(target.projectId)
+    if (!isCurrent(target) || version !== optionsVersion) return
     dependencyOptions.value = result.filter(
       (item) => item.id !== itemId() && item.subsystemId === detail.value?.item.subsystemId,
     )
     dependencyDialog.value = true
   } catch (cause) {
-    error.value = errorMessage(cause)
+    if (isCurrent(target) && version === optionsVersion) error.value = errorMessage(cause)
   }
 }
 async function saveDependency() {
+  const target = currentTarget()
+  if (!target || !dependencyDialog.value || busySaving.value) return
   if (!selectedPredecessor.value) {
     dialogError.value = '请选择前置工作项'
     return
@@ -358,7 +474,7 @@ async function saveDependency() {
   saving.value = true
   dialogError.value = ''
   try {
-    await addWorkDependency(projectId(), itemId(), selectedPredecessor.value)
+    await addWorkDependency(target.projectId, target.itemId, selectedPredecessor.value)
     dependencyDialog.value = false
     await load()
   } catch (cause) {
@@ -370,7 +486,8 @@ async function saveDependency() {
 async function uploadEvidence(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || !detail.value) return
+  const target = currentTarget()
+  if (!file || !detail.value || !target || busySaving.value) return
   if (file.size > 20 * 1024 * 1024) {
     error.value = '单个文件不能超过 20 MiB'
     input.value = ''
@@ -379,7 +496,7 @@ async function uploadEvidence(event: Event) {
   saving.value = true
   error.value = ''
   try {
-    await uploadWorkEvidence(projectId(), itemId(), detail.value.item.revision, file)
+    await uploadWorkEvidence(target.projectId, target.itemId, detail.value.item.revision, file)
     await load()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -390,23 +507,42 @@ async function uploadEvidence(event: Event) {
 }
 let inlineUploadQueue: Promise<unknown> = Promise.resolve()
 function uploadInlineImage(file: File): Promise<string> {
-  const operation = inlineUploadQueue.then(async () => {
-    if (!detail.value) throw new Error('工作项尚未加载完成')
-    const attachment = await uploadWorkEvidence(projectId(), itemId(), detail.value.item.revision, file)
-    detail.value = await getWork(projectId(), itemId())
-    if (transitionDialog.value) transitionForm.revision = detail.value.item.revision
-    return workPreviewUrl(projectId(), itemId(), attachment.id)
-  })
+  const target = currentTarget()
+  if (!target) return Promise.reject(new Error('工作项尚未加载完成'))
+  pendingUploads.value++
+  const operation = inlineUploadQueue
+    .then(async () => {
+      if (!isCurrent(target) || !detail.value) throw new Error('工作项已切换，请重新上传')
+      const attachment = await uploadWorkEvidence(
+        target.projectId,
+        target.itemId,
+        detail.value.item.revision,
+        file,
+      )
+      const updated = await getWork(target.projectId, target.itemId)
+      if (isCurrent(target)) {
+        detail.value = updated
+        if (transitionDialog.value) transitionForm.revision = updated.item.revision
+      }
+      return workPreviewUrl(target.projectId, target.itemId, attachment.id)
+    })
+    .finally(() => {
+      pendingUploads.value--
+    })
   inlineUploadQueue = operation.catch(() => undefined)
   return operation
 }
 async function loadComments() {
+  const target = currentTarget()
+  if (!target) return
+  const version = ++commentsVersion
   try {
-    const result = await listWorkComments(projectId(), itemId(), commentPage.value)
+    const result = await listWorkComments(target.projectId, target.itemId, commentPage.value)
+    if (!isCurrent(target) || version !== commentsVersion) return
     comments.value = result.items
     commentTotal.value = result.total
   } catch (cause) {
-    error.value = errorMessage(cause)
+    if (isCurrent(target) && version === commentsVersion) error.value = errorMessage(cause)
   }
 }
 function reply(comment: WorkComment) {
@@ -416,6 +552,8 @@ function reply(comment: WorkComment) {
   commentForm.requestKey = globalThis.crypto.randomUUID()
 }
 async function postComment() {
+  const target = currentTarget()
+  if (!target || busySaving.value) return
   if (!commentForm.body.trim()) {
     error.value = '请填写反馈内容'
     return
@@ -423,7 +561,7 @@ async function postComment() {
   saving.value = true
   error.value = ''
   try {
-    await createWorkComment(projectId(), itemId(), {
+    await createWorkComment(target.projectId, target.itemId, {
       parentId: replyTo.value?.id || null,
       body: commentForm.body,
       requestKey: commentForm.requestKey,
@@ -896,8 +1034,10 @@ watch(
       v-model="transitionDialog"
       :title="transitionLabel(detail?.item.status || '', transitionForm.toStatus)"
       width="min(560px, 92vw)"
-      :close-on-click-modal="!saving"
-      :show-close="!saving"
+      :before-close="closeAction"
+      :close-on-press-escape="!busySaving"
+      :close-on-click-modal="!busySaving"
+      :show-close="!busySaving"
       ><ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -960,14 +1100,21 @@ watch(
               :value="candidate.id"
               :label="`${candidate.itemKey} · ${candidate.title}`" /></ElSelect></template></template
       ><template #footer
-        ><ElButton :disabled="saving" @click="transitionDialog = false">取消</ElButton
-        ><ElButton type="primary" :loading="saving" @click="applyTransition">确认流转</ElButton></template
+        ><ElButton :disabled="busySaving" @click="closeAction(() => (transitionDialog = false))"
+          >取消</ElButton
+        ><ElButton type="primary" :loading="saving" :disabled="pendingUploads > 0" @click="applyTransition"
+          >确认流转</ElButton
+        ></template
       ></ElDialog
     >
     <ElDialog
       v-model="blockedDialog"
       :title="blockForm.blocked ? '标记阻塞' : '解除阻塞'"
       width="min(500px, 92vw)"
+      :before-close="closeAction"
+      :close-on-click-modal="!busySaving"
+      :close-on-press-escape="!busySaving"
+      :show-close="!busySaving"
       ><ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -984,11 +1131,20 @@ watch(
         :disabled="saving"
         :image-upload="uploadInlineImage"
       /><template #footer
-        ><ElButton @click="blockedDialog = false">取消</ElButton
-        ><ElButton type="primary" :loading="saving" @click="saveBlocked">保存</ElButton></template
+        ><ElButton :disabled="busySaving" @click="closeAction(() => (blockedDialog = false))">取消</ElButton
+        ><ElButton type="primary" :loading="saving" :disabled="pendingUploads > 0" @click="saveBlocked"
+          >保存</ElButton
+        ></template
       ></ElDialog
     >
-    <ElDialog v-model="linkDialog" title="关联固定资料版本" width="min(560px, 92vw)"
+    <ElDialog
+      v-model="linkDialog"
+      title="关联固定资料版本"
+      width="min(560px, 92vw)"
+      :before-close="closeAction"
+      :close-on-click-modal="!busySaving"
+      :close-on-press-escape="!busySaving"
+      :show-close="!busySaving"
       ><ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -1009,11 +1165,18 @@ watch(
           :value="version.id"
           :label="`${version.versionLabel} · ${version.changeSummary}`" /></ElSelect
       ><template #footer
-        ><ElButton @click="linkDialog = false">取消</ElButton
+        ><ElButton :disabled="busySaving" @click="closeAction(() => (linkDialog = false))">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveLink">关联</ElButton></template
       ></ElDialog
     >
-    <ElDialog v-model="dependencyDialog" title="添加前置依赖" width="min(560px, 92vw)"
+    <ElDialog
+      v-model="dependencyDialog"
+      title="添加前置依赖"
+      width="min(560px, 92vw)"
+      :before-close="closeAction"
+      :close-on-click-modal="!busySaving"
+      :close-on-press-escape="!busySaving"
+      :show-close="!busySaving"
       ><ElAlert
         v-if="dialogError"
         :title="dialogError"
@@ -1028,7 +1191,8 @@ watch(
           :value="candidate.id"
           :label="`${candidate.itemKey} · ${candidate.title}`" /></ElSelect
       ><template #footer
-        ><ElButton @click="dependencyDialog = false">取消</ElButton
+        ><ElButton :disabled="busySaving" @click="closeAction(() => (dependencyDialog = false))"
+          >取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveDependency">添加</ElButton></template
       ></ElDialog
     >

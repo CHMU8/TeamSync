@@ -40,6 +40,7 @@ import type { WorkInput, WorkSummary, WorkType } from './api'
 import type { PendingWorkFile } from './pending'
 import { creationTypes, taskFromParent, workStatuses } from './workflow'
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
+const WorkBatchEditor = defineAsyncComponent(() => import('./WorkBatchEditor.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -62,16 +63,43 @@ const error = ref('')
 const saveError = ref('')
 useVisibleErrors(error, saveError)
 const dialog = ref(false)
+const selectionMode = ref(false)
+const selectedIds = ref<string[]>([])
+const batchDialog = ref(false)
+const batchBusy = ref(false)
+const batchEditor = ref<{ confirmDiscard: () => Promise<boolean> } | null>(null)
+const selectedItems = computed(() =>
+  items.value.filter((item) => selectedIds.value.includes(item.id) && item.canEdit),
+)
+const editableIds = computed(() => items.value.filter((item) => item.canEdit).map((item) => item.id))
+const pageSelected = computed(
+  () => editableIds.value.length > 0 && editableIds.value.every((id) => selectedIds.value.includes(id)),
+)
 const editor = ref<{ confirmDiscard: () => Promise<boolean>; markSaved: () => void } | null>(null)
-const canLeave = () => !dialog.value || (!saving.value && (editor.value?.confirmDiscard() ?? true))
+async function canLeave() {
+  if (saving.value || batchBusy.value) return false
+  if (dialog.value && !(await (editor.value?.confirmDiscard() ?? true))) return false
+  return !batchDialog.value || (await (batchEditor.value?.confirmDiscard() ?? true))
+}
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate(async () => {
   if (!(await canLeave())) return false
   dialog.value = false
+  batchDialog.value = false
+  selectedIds.value = []
   scopeRequestId += 1
 })
 async function closeEditor(done: () => void) {
   if (await canLeave()) done()
+}
+function toggleSelection() {
+  selectionMode.value = !selectionMode.value
+  selectedIds.value = []
+}
+async function batchSaved() {
+  batchDialog.value = false
+  selectedIds.value = []
+  await load()
 }
 const form = ref<WorkInput>(emptyWorkInput())
 const filters = reactive({ type: '', status: '', ownerId: '', risk: '', state: '', q: '', targetVersion: '' })
@@ -103,6 +131,9 @@ async function load() {
       subsystems.value = scopes
       projectMembers.value = members
       items.value = result.items
+      selectedIds.value = selectedIds.value.filter((id) =>
+        result.items.some((item) => item.id === id && item.canEdit),
+      )
       total.value = result.total
       currentSubsystem.value = subsystem
     }
@@ -277,6 +308,12 @@ function changePage(value: number) {
         <p v-if="currentSubsystem" class="field-help">此处新增的需求、任务、BUG 均归属当前子系统。</p>
       </div>
       <div v-if="project" class="heading-actions">
+        <ElButton
+          v-if="project.project.status !== 'ARCHIVED'"
+          :disabled="saving || batchBusy"
+          @click="toggleSelection"
+          >{{ selectionMode ? '退出多选' : '批量处理' }}</ElButton
+        >
         <div v-if="project.project.status !== 'ARCHIVED'" class="split-action">
           <ElButton type="primary" @click="openCreate('TASK')"><AppIcon name="plus" />新建任务</ElButton>
           <ActionMenu
@@ -384,11 +421,40 @@ function changePage(value: number) {
         >
       </ElEmpty>
     </div>
-    <WorkItemList
-      v-else
-      :items="items"
-      :people="projectMembers"
-      :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+    <template v-else>
+      <div v-if="selectionMode" class="work-batch-toolbar">
+        <label class="work-batch-mobile-all"
+          ><input
+            type="checkbox"
+            aria-label="全选本页工作项"
+            :checked="pageSelected"
+            :disabled="batchBusy || !editableIds.length"
+            @change="selectedIds = ($event.target as HTMLInputElement).checked ? [...editableIds] : []"
+          />全选本页</label
+        >
+        <span>已选 {{ selectedItems.length }} 项 · 可全选本页有编辑权限的未结束工作项</span>
+        <ElButton type="primary" :disabled="!selectedItems.length || batchBusy" @click="batchDialog = true"
+          >批量修改</ElButton
+        >
+      </div>
+      <WorkItemList
+        :items="items"
+        :people="projectMembers"
+        :selectable="selectionMode"
+        v-model:selected-ids="selectedIds"
+        :selection-disabled="batchBusy"
+        :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+      />
+    </template>
+    <WorkBatchEditor
+      v-if="batchDialog"
+      ref="batchEditor"
+      :project-id="projectId()"
+      :items="selectedItems"
+      :members="projectMembers"
+      @busy="batchBusy = $event"
+      @close="batchDialog = false"
+      @saved="batchSaved"
     />
     <ElPagination
       v-if="total > 20"
@@ -433,3 +499,35 @@ function changePage(value: number) {
     /></ElDialog>
   </section>
 </template>
+
+<style scoped>
+.work-batch-mobile-all {
+  display: none;
+}
+@media (max-width: 760px) {
+  .work-batch-mobile-all {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .work-batch-mobile-all input {
+    width: 18px;
+    height: 18px;
+    accent-color: #3977e3;
+  }
+}
+.work-batch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 12px 16px;
+  border: 1px solid #dce5f2;
+  border-radius: 10px;
+  background: #f2f6fd;
+  font-size: 13px;
+  color: #52647d;
+}
+</style>

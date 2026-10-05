@@ -4,6 +4,13 @@ import { ElButton } from 'element-plus'
 import AIConnectionsPage from './AIConnectionsPage.vue'
 import { createAIConnection, listAIConnections, revokeAIConnection } from './api'
 import type { AIConnectionToken } from './api'
+import { checkAIConnection } from './connection-check'
+
+const { auth } = vi.hoisted(() => ({
+  auth: { user: { id: 'owner', username: 'admin', displayName: '管理员', activeRole: 'MANAGER' } },
+}))
+vi.mock('../auth/store', () => ({ useAuthStore: () => auth }))
+vi.mock('./connection-check', () => ({ checkAIConnection: vi.fn() }))
 
 vi.mock('./api', () => ({
   createAIConnection: vi.fn(),
@@ -24,6 +31,17 @@ const token: AIConnectionToken = {
 }
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
+  auth.user = { id: 'owner', username: 'admin', displayName: '管理员', activeRole: 'MANAGER' }
+  vi.mocked(checkAIConnection).mockReset().mockResolvedValue({
+    userId: 'owner',
+    username: 'admin',
+    displayName: '管理员',
+    activeRole: 'MANAGER',
+    tokenName: '工作电脑',
+    canWrite: false,
+    expiresAt: '2026-11-03T00:00:00Z',
+    toolCount: 10,
+  })
   vi.mocked(listAIConnections)
     .mockReset()
     .mockResolvedValue({
@@ -77,6 +95,8 @@ describe('AI 连接管理', () => {
     const wrapper = await open()
     await button(wrapper, '创建连接令牌').trigger('click')
     await flushPromises()
+    expect(wrapper.get('.ai-create-scope').text()).toContain('研发经理')
+    expect(wrapper.get('.ai-create-scope').text()).toContain('只读')
     const name = wrapper.get('input[aria-label="连接名称"]')
     await name.setValue('  我的 Codex  ')
     await button(wrapper, '生成令牌').trigger('click')
@@ -94,6 +114,32 @@ describe('AI 连接管理', () => {
     expect(wrapper.get('.ai-config').text()).not.toContain('test-only-new-secret')
     await button(wrapper, '我已保存，隐藏令牌').trigger('click')
     expect(wrapper.find('input[aria-label="新连接令牌"]').exists()).toBe(false)
+  })
+
+  it('自检显示真实身份与权限，输入立即清空且不会写进配置', async () => {
+    const wrapper = await open()
+    const secret = 'ts_pat_' + 'x'.repeat(43)
+    await wrapper.get('input[aria-label="待检测的完整令牌"]').setValue(secret)
+    await button(wrapper, '开始自检').trigger('click')
+    await flushPromises()
+    expect(checkAIConnection).toHaveBeenCalledWith(secret, expect.any(AbortSignal), expect.any(Function))
+    expect(wrapper.get('input[aria-label="待检测的完整令牌"]').element).toHaveProperty('value', '')
+    expect(wrapper.get('.ai-check-result').text()).toContain('10 个可用工具')
+    expect(wrapper.get('.ai-check-result').text()).toContain('研发经理 · 只读')
+    expect(wrapper.get('.ai-config').text()).not.toContain(secret)
+    expect(wrapper.text()).toContain('浏览器自检不代表桌面客户端已连接')
+  })
+
+  it('创建前账号角色变化会阻止按旧身份说明生成令牌', async () => {
+    const wrapper = await open()
+    await button(wrapper, '创建连接令牌').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[aria-label="连接名称"]').setValue('我的连接')
+    auth.user.activeRole = 'ALL'
+    await button(wrapper, '生成令牌').trigger('click')
+    await flushPromises()
+    expect(createAIConnection).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('当前账号或角色已变化')
   })
 
   it('等待创建时不重复提交，失败后保留用户填写内容', async () => {

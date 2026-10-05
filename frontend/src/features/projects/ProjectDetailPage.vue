@@ -6,8 +6,9 @@ import ProjectSummaryPanel from './ProjectSummaryPanel.vue'
 import ProjectLifecycle from './ProjectLifecycle.vue'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { flushPendingInputs, registerContextLeaveCheck } from '../../shared/navigation-guards'
 import {
   ElAlert,
   ElButton,
@@ -97,6 +98,62 @@ const subsystemForm = reactive({
   restricted: false,
   memberIds: [] as string[],
 })
+const editorProjectId = ref('')
+const projectBaseline = ref('')
+const memberBaseline = ref('')
+const subsystemBaseline = ref('')
+const dirty = computed(
+  () =>
+    (projectDialog.value && JSON.stringify(projectForm) !== projectBaseline.value) ||
+    (memberDialog.value && JSON.stringify(memberForm) !== memberBaseline.value) ||
+    (subsystemDialog.value && JSON.stringify(subsystemForm) !== subsystemBaseline.value),
+)
+async function canLeave() {
+  flushPendingInputs()
+  if (saving.value) return false
+  if (!dirty.value) return true
+  try {
+    await ElMessageBox.confirm('当前项目的修改尚未保存，离开会丢弃这些输入。', '修改尚未保存', {
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+function resetEditors() {
+  projectDialog.value = memberDialog.value = subsystemDialog.value = false
+  editorProjectId.value = ''
+  editingMember.value = null
+  editingSubsystem.value = null
+  candidates.value = []
+  saveError.value = ''
+}
+async function closeEditor(done: () => void) {
+  if (await canLeave()) done()
+}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.params.id === from.params.id) return
+  if (!(await canLeave())) return false
+  resetEditors()
+})
+const unregister = registerContextLeaveCheck(canLeave)
+function beforeUnload(event: BeforeUnloadEvent) {
+  flushPendingInputs()
+  if (dirty.value || saving.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+globalThis.addEventListener('beforeunload', beforeUnload)
+onBeforeUnmount(() => {
+  requestId++
+  unregister()
+  globalThis.removeEventListener('beforeunload', beforeUnload)
+})
 const roleOptions = [
   { code: 'PRODUCT', label: '产品' },
   { code: 'DESIGN', label: 'UI 设计' },
@@ -131,15 +188,16 @@ let requestId = 0
 
 async function load() {
   const current = ++requestId
+  const target = projectId()
   busy.value = true
   error.value = ''
   try {
-    const currentDetail = await getProject(projectId())
+    const currentDetail = await getProject(target)
     const manager = currentDetail.roles.includes('MANAGER')
     const [currentMembers, currentSubs, managed, tree] = await Promise.all([
-      listMembers(projectId()),
-      listSubsystems(projectId()),
-      manager ? listManagedSubsystems(projectId()) : Promise.resolve([] as SubsystemSettings[]),
+      listMembers(target),
+      listSubsystems(target),
+      manager ? listManagedSubsystems(target) : Promise.resolve([] as SubsystemSettings[]),
       listProjectTree(),
     ])
     if (current === requestId) {
@@ -169,11 +227,14 @@ function editProject() {
     targetDate: detail.value.project.targetDate || '',
     revision: detail.value.project.revision,
   })
+  editorProjectId.value = detail.value.project.id
+  projectBaseline.value = JSON.stringify(projectForm)
   saveError.value = ''
   projectDialog.value = true
 }
 async function saveProject() {
-  if (!detail.value || saving.value) return
+  const target = editorProjectId.value
+  if (!projectDialog.value || !target || target !== projectId() || !detail.value || saving.value) return
   if (projectForm.description.length > 2000) {
     saveError.value = '项目说明不能超过 2000 字符'
     return
@@ -181,7 +242,7 @@ async function saveProject() {
   saving.value = true
   saveError.value = ''
   try {
-    await updateProject(projectId(), { ...projectForm, targetDate: projectForm.targetDate || null })
+    await updateProject(target, { ...projectForm, targetDate: projectForm.targetDate || null })
     projectDialog.value = false
     ElMessage.success('项目信息已更新')
     await load()
@@ -222,6 +283,8 @@ function editMember(member: ProjectMember | null = null) {
     userId: member?.id || '',
     roles: member ? [...(member.assignedRoles ?? member.roles)] : [],
   })
+  editorProjectId.value = projectId()
+  memberBaseline.value = JSON.stringify(memberForm)
   candidateQuery.value = ''
   candidates.value = []
   saveError.value = ''
@@ -233,14 +296,20 @@ async function findCandidates() {
     return
   }
   saveError.value = ''
+  const target = editorProjectId.value
+  const query = candidateQuery.value.trim()
   try {
-    candidates.value = await searchCandidates(projectId(), candidateQuery.value.trim())
+    const result = await searchCandidates(target, query)
+    if (target === projectId() && memberDialog.value && candidateQuery.value.trim() === query)
+      candidates.value = result
   } catch (cause) {
-    saveError.value = errorMessage(cause)
+    if (target === projectId() && memberDialog.value && candidateQuery.value.trim() === query)
+      saveError.value = errorMessage(cause)
   }
 }
 async function saveMember() {
-  if (saving.value) return
+  const target = editorProjectId.value
+  if (!memberDialog.value || !target || target !== projectId() || saving.value) return
   if (!memberForm.roles.length || (!editingMember.value && !memberForm.userId)) {
     saveError.value = '请选择成员和至少一个项目角色'
     return
@@ -248,8 +317,8 @@ async function saveMember() {
   saving.value = true
   saveError.value = ''
   try {
-    if (editingMember.value) await setMemberRoles(projectId(), editingMember.value.id, memberForm.roles)
-    else await addMember(projectId(), memberForm.userId, memberForm.roles)
+    if (editingMember.value) await setMemberRoles(target, editingMember.value.id, memberForm.roles)
+    else await addMember(target, memberForm.userId, memberForm.roles)
     memberDialog.value = false
     ElMessage.success('项目成员已更新')
     await load()
@@ -288,11 +357,14 @@ function editSubsystem(item: SubsystemSettings | null = null) {
     restricted: item?.subsystem.restricted || false,
     memberIds: item ? [...item.memberIds] : [],
   })
+  editorProjectId.value = projectId()
+  subsystemBaseline.value = JSON.stringify(subsystemForm)
   saveError.value = ''
   subsystemDialog.value = true
 }
 async function saveSubsystem() {
-  if (saving.value) return
+  const target = editorProjectId.value
+  if (!subsystemDialog.value || !target || target !== projectId() || saving.value) return
   if (subsystemForm.description.length > 2000) {
     saveError.value = '子系统说明不能超过 2000 字符'
     return
@@ -329,11 +401,12 @@ async function saveSubsystem() {
     restricted: subsystemForm.restricted,
     memberIds: subsystemForm.restricted ? subsystemForm.memberIds : [],
   }
+  if (target !== projectId() || !subsystemDialog.value) return
   saving.value = true
   saveError.value = ''
   try {
-    if (editingSubsystem.value) await updateSubsystem(projectId(), editingSubsystem.value.subsystem.id, body)
-    else await createSubsystem(projectId(), body)
+    if (editingSubsystem.value) await updateSubsystem(target, editingSubsystem.value.subsystem.id, body)
+    else await createSubsystem(target, body)
     subsystemDialog.value = false
     ElMessage.success('子系统已保存')
     await load()
@@ -597,6 +670,8 @@ watch(() => route.params.id, load, { immediate: true })
       v-model="projectDialog"
       title="编辑项目"
       width="min(560px, 92vw)"
+      :before-close="closeEditor"
+      :close-on-press-escape="!saving"
       :close-on-click-modal="!saving"
       :show-close="!saving"
       ><ElAlert
@@ -646,7 +721,7 @@ watch(() => route.params.id, load, { immediate: true })
               :label="`${member.displayName} (${member.username})`" /></ElSelect></ElFormItem
       ></ElForm>
       <template #footer
-        ><ElButton :disabled="saving" @click="projectDialog = false">取消</ElButton
+        ><ElButton :disabled="saving" @click="closeEditor(() => (projectDialog = false))">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveProject">保存</ElButton></template
       ></ElDialog
     >
@@ -654,6 +729,8 @@ watch(() => route.params.id, load, { immediate: true })
       v-model="memberDialog"
       :title="editingMember ? '设置项目角色' : '加入项目成员'"
       width="min(560px, 92vw)"
+      :before-close="closeEditor"
+      :close-on-press-escape="!saving"
       :close-on-click-modal="!saving"
       :show-close="!saving"
       ><ElAlert
@@ -692,7 +769,7 @@ watch(() => route.params.id, load, { immediate: true })
         ></ElForm
       >
       <template #footer
-        ><ElButton :disabled="saving" @click="memberDialog = false">取消</ElButton
+        ><ElButton :disabled="saving" @click="closeEditor(() => (memberDialog = false))">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveMember">保存</ElButton></template
       ></ElDialog
     >
@@ -700,6 +777,8 @@ watch(() => route.params.id, load, { immediate: true })
       v-model="subsystemDialog"
       :title="editingSubsystem ? '管理子系统' : '新建子系统'"
       width="min(620px, 94vw)"
+      :before-close="closeEditor"
+      :close-on-press-escape="!saving"
       :close-on-click-modal="!saving"
       :show-close="!saving"
       ><ElAlert
@@ -746,7 +825,7 @@ watch(() => route.params.id, load, { immediate: true })
         ></ElForm
       >
       <template #footer
-        ><ElButton :disabled="saving" @click="subsystemDialog = false">取消</ElButton
+        ><ElButton :disabled="saving" @click="closeEditor(() => (subsystemDialog = false))">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveSubsystem">保存</ElButton></template
       ></ElDialog
     >

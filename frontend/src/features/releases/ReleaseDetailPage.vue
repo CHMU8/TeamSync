@@ -36,7 +36,7 @@ import type { WorkSummary } from '../workitems/api'
 import {
   getRelease,
   linkReleaseDocument,
-  linkReleaseWork,
+  linkReleaseWorkBatch,
   publishRelease,
   releaseInput,
   removeReleaseDocument,
@@ -75,7 +75,7 @@ const editForm = ref<ReleaseInput>({
 const workOptions = ref<WorkSummary[]>([]),
   documents = ref<DocumentSummary[]>([]),
   versions = ref<Version[]>([])
-const selectedWork = ref(''),
+const selectedWork = ref<string[]>([]),
   selectedDoc = ref(''),
   selectedVersion = ref('')
 const publication = reactive({ releaseNotes: '', exceptionReason: '', requestKey: '' })
@@ -90,13 +90,20 @@ const passedChecks = computed(() => (detail.value?.checks.length || 0) - failedC
 async function canLeave() {
   if (saving.value) return false
   if (editing.value && !(await (editor.value?.confirmDiscard() ?? true))) return false
-  if (!publicationDirty.value) return true
+  const workDirty = workDialog.value && selectedWork.value.length > 0
+  if (!publicationDirty.value && !workDirty) return true
   try {
-    await ElMessageBox.confirm('本次发布说明尚未登记，离开会丢弃这些输入。', '发布尚未登记', {
-      confirmButtonText: '放弃并继续',
-      cancelButtonText: '继续填写',
-      type: 'warning',
-    })
+    await ElMessageBox.confirm(
+      workDirty
+        ? '所选工作项尚未加入版本，离开会丢弃本次选择。'
+        : '本次发布说明尚未登记，离开会丢弃这些输入。',
+      workDirty ? '工作项尚未加入' : '发布尚未登记',
+      {
+        confirmButtonText: '放弃并继续',
+        cancelButtonText: '继续填写',
+        type: 'warning',
+      },
+    )
     publicationBaseline.value = JSON.stringify([publication.releaseNotes, publication.exceptionReason])
     return true
   } catch {
@@ -112,7 +119,7 @@ onBeforeRouteUpdate(async () => {
 })
 const unregister = registerContextLeaveCheck(canLeave)
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (publicationDirty.value) {
+  if (publicationDirty.value || (workDialog.value && selectedWork.value.length)) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -195,7 +202,7 @@ function prepare() {
 }
 async function openWork() {
   workDialog.value = true
-  selectedWork.value = ''
+  selectedWork.value = []
   actionError.value = ''
   workOptions.value = []
   optionsBusy.value = true
@@ -214,14 +221,20 @@ async function openWork() {
   }
 }
 function saveWork() {
-  const item = workOptions.value.find((item) => item.id === selectedWork.value),
+  const items = workOptions.value.filter((item) => selectedWork.value.includes(item.id)),
     current = detail.value
-  if (!item || !current) {
+  if (!items.length || !current) {
     actionError.value = '请选择工作项'
     return
   }
   void act(
-    () => linkReleaseWork(projectId(), releaseId(), item.id, item.revision, current.release.revision),
+    () =>
+      linkReleaseWorkBatch(
+        projectId(),
+        releaseId(),
+        items.map(({ id, revision }) => ({ id, revision })),
+        current.release.revision,
+      ),
     () => (workDialog.value = false),
   )
 }
@@ -572,14 +585,18 @@ const documentDestination = (doc: ReleaseDocument) => ({
       v-model="workDialog"
       title="加入工作项"
       width="min(600px, 94vw)"
+      :before-close="closeEditor"
+      :close-on-press-escape="!saving"
       :close-on-click-modal="!saving"
       :show-close="!saving"
       ><ElAlert v-if="actionError" :title="actionError" type="error" :closable="false" class="form-alert" />
       <p class="muted">将所选工作项的目标交付版本改为 {{ detail?.release.versionLabel }}。</p>
       <ElSelect
         v-model="selectedWork"
+        multiple
+        :multiple-limit="100"
         filterable
-        placeholder="选择同项目工作项"
+        placeholder="选择同项目工作项，可多选"
         aria-label="选择加入版本的工作项"
         :loading="optionsBusy"
         :disabled="saving || optionsBusy"
@@ -587,11 +604,26 @@ const documentDestination = (doc: ReleaseDocument) => ({
           v-for="item in workOptions"
           :key="item.id"
           :value="item.id"
-          :label="`${item.itemKey} · ${item.title} · ${workStatusLabel(item.status)}`" /></ElSelect
-      ><template #footer
-        ><ElButton :disabled="saving" @click="workDialog = false">取消</ElButton
-        ><ElButton type="primary" :loading="saving" :disabled="optionsBusy || !selectedWork" @click="saveWork"
-          >加入此版本</ElButton
+          :label="`${item.itemKey} · ${item.title} · ${workStatusLabel(item.status)}`"
+      /></ElSelect>
+      <div v-if="selectedWork.length" class="release-work-preview">
+        <p>将修改 {{ selectedWork.length }} 个工作项的目标版本：</p>
+        <ul>
+          <li v-for="item in workOptions.filter((item) => selectedWork.includes(item.id))" :key="item.id">
+            {{ item.itemKey }} · {{ item.title }}：{{ item.targetVersion || '未设置' }} →
+            {{ detail?.release.versionLabel }}
+          </li>
+        </ul>
+        <p class="muted">提交前会统一检查权限和版本，任何一项不通过则整批不保存。</p>
+      </div>
+      <template #footer
+        ><ElButton :disabled="saving" @click="closeEditor(() => (workDialog = false))">取消</ElButton
+        ><ElButton
+          type="primary"
+          :loading="saving"
+          :disabled="optionsBusy || !selectedWork.length"
+          @click="saveWork"
+          >{{ selectedWork.length ? `确认加入 ${selectedWork.length} 项` : '加入此版本' }}</ElButton
         ></template
       ></ElDialog
     >

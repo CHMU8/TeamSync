@@ -4,7 +4,7 @@ import { ElInput } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import DocumentDetailPage from './DocumentDetailPage.vue'
 import DocumentEditor from './DocumentEditor.vue'
-import { getDocument, listVersions, saveDraft } from './api'
+import { getDocument, getVersion, listVersions, saveDraft } from './api'
 import type { DocumentDetail } from './api'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
@@ -21,6 +21,7 @@ vi.mock('../../shared/RichTextEditor.vue', () => ({
 vi.mock('./api', async () => ({
   ...(await vi.importActual('./api')),
   getDocument: vi.fn(),
+  getVersion: vi.fn(),
   listVersions: vi.fn(),
   saveDraft: vi.fn(),
 }))
@@ -70,6 +71,36 @@ async function render() {
 const button = (wrapper: ReturnType<typeof mount>, text: string) =>
   wrapper.findAll('button').find((b) => b.text() === text)!
 describe('资料页面切换保护', () => {
+  it.each(['旧版本摘要', ''])('固定版本使用发布时的摘要，包括空摘要：%s', async (summary) => {
+    vi.mocked(getDocument).mockResolvedValue({
+      ...structuredClone(original),
+      document: { ...original.document, title: '新标题', summary: '最新摘要' },
+    })
+    vi.mocked(getVersion).mockResolvedValue({
+      id: 'v1',
+      title: '旧标题',
+      summary,
+      versionLabel: 'v1.0',
+      body: '旧正文',
+      attachments: [],
+    } as never)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/projects/:id/documents/:documentId/versions/:versionId', component: DocumentDetailPage },
+      ],
+    })
+    await router.push('/projects/p/documents/d/versions/v1')
+    const wrapper = mount(
+      { template: '<RouterView />' },
+      { global: { plugins: [router], stubs: { VersionReader: true, ActionMenu: true } } },
+    )
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('旧标题')
+    expect(wrapper.get('.document-lead').text()).toBe(summary || '暂无摘要')
+    expect(wrapper.get('.document-lead').text()).not.toContain('最新摘要')
+  })
   it('切换版本历史可继续编辑，路由离开需明确放弃', async () => {
     const { wrapper, router } = await render()
     await button(wrapper, '版本历史').trigger('click')

@@ -54,6 +54,14 @@
 
 本地验证范围与未验证事项见 [工程验证记录](./verification.md)。
 
+## 通知筛选与批量已读（2026-10-05）
+
+资料、工作项、排期三类通知均支持 `projectId` 和 `readState=all|unread|read`，过滤在服务端执行并返回过滤后的分页总数。页面提供项目筛选、只看未读、本页多选及“标记选中已读”；进入工作项或资料后返回仍保留通知筛选。
+
+分别调用 `POST /inbox/notifications/read-batch`、`POST /inbox/work-notifications/read-batch`、`POST /inbox/schedule-notifications/read-batch`，请求为 `{ "ids": ["通知ID"] }`，每次 1—100 条，返回 `{ "updated": 实际更新数量 }`。整组选中通知必须属于本人且当前可访问，否则全部不修改；重复标记已读返回 0。没有资料待办的批量完成接口，通知已读不会替代阅读确认或改变工作项状态。
+
+固定版本页面的页头标题和摘要均使用该版本发布时的数据；历史版本的空摘要显示“暂无摘要”，不回退到最新资料摘要。
+
 ## 沿用正式版本附件
 
 草稿提供“沿用上一版附件”，调用 `POST /api/v1/projects/{projectId}/documents/{documentId}/attachments/reuse`，提交 `revision` 和 `versionId`。仅当前资料作者或有范围访问权的经理可以操作，归档项目只读；源版本须属于同一资料。附件复制为独立草稿文件，更新对应正文和摘要图片引用，旧版不变。同名同 SHA-256 的草稿附件复用当前项，重复沿用不新增附件或无意义修订；失败回滚复制的文件和数据。尚未保存的本地编辑先保存草稿后再沿用。

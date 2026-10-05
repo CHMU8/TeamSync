@@ -60,6 +60,16 @@ func (a *App) inboxRoutes() {
 					q += " AND t.status=?"
 					args = append(args, status)
 				}
+			} else {
+				switch r.HTTP.URL.Query().Get("readState") {
+				case "", "all":
+				case "unread":
+					q += " AND n.read_at IS NULL"
+				case "read":
+					q += " AND n.read_at IS NOT NULL"
+				default:
+					invalid("INVALID_READ_STATE", "请选择全部、未读或已读通知")
+				}
 			}
 			if project := r.HTTP.URL.Query().Get("projectId"); project != "" {
 				r.project(project)
@@ -75,6 +85,32 @@ func (a *App) inboxRoutes() {
 			}
 			return paged(out, total, page, size)
 		})
+		if k != "todos" {
+			a.route("POST", "/api/v1/inbox/"+k+"/read-batch", false, func(r *Request) any {
+				ids := unique(r.body().Strings("ids"))
+				if len(ids) == 0 || len(ids) > 100 {
+					invalid("INVALID_BATCH_SIZE", "每次请选择 1 至 100 条通知")
+				}
+				q, args, _, _ := r.inboxScope(k)
+				// Validate the entire selection before changing any read state.
+				for _, notificationID := range ids {
+					if r.one("SELECT n.id"+q+" AND n.id=?", append(append([]any{}, args...), notificationID)...) == nil {
+						missing()
+					}
+				}
+				table := "ts_notification"
+				if k == "work-notifications" {
+					table = "ts_work_notification"
+				} else if k == "schedule-notifications" {
+					table = "ts_schedule_notification"
+				}
+				changed := int64(0)
+				for _, notificationID := range ids {
+					changed += r.exec("UPDATE "+table+" SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL", now(), notificationID, r.actor())
+				}
+				return Object{"updated": changed}
+			})
+		}
 		suffix := "read"
 		if k == "todos" {
 			suffix = "complete"

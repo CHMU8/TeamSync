@@ -26,6 +26,7 @@ export interface WorkSummary {
   projectName?: string
   responsibilityReasons?: string[]
   allowedTransitions?: string[]
+  canEdit?: boolean
 }
 export interface WorkItem extends WorkSummary {
   description: string
@@ -277,6 +278,27 @@ export const eligibleWorkMembers = (projectId: string, subsystemId: string | nul
     `${base(projectId)}/eligible-members${subsystemId ? `?subsystemId=${encodeURIComponent(subsystemId)}` : ''}`,
   )
 export const getWork = (projectId: string, itemId: string) => get<WorkDetail>(path(projectId, itemId))
+export interface WorkBatchInput {
+  items: { id: string; revision: number }[]
+  changes: { ownerId?: string | null; targetDate?: string | null; targetVersion?: string | null }
+}
+export interface WorkBatchResult {
+  items: {
+    id: string
+    itemKey: string
+    title: string
+    revision: number
+    changed: boolean
+    before: { ownerId: string | null; targetDate: string | null; targetVersion: string | null }
+    after: { ownerId: string | null; targetDate: string | null; targetVersion: string | null }
+  }[]
+  updated: number
+  preview: boolean
+}
+export const previewWorkBatch = (projectId: string, input: WorkBatchInput) =>
+  post<WorkBatchResult>(`${base(projectId)}/batch-preview`, input)
+export const updateWorkBatch = (projectId: string, input: WorkBatchInput) =>
+  post<WorkBatchResult>(`${base(projectId)}/batch`, input)
 export const createWork = (projectId: string, input: WorkInput) => post<WorkDetail>(base(projectId), input)
 function workUploadForm(prepared: ReturnType<typeof prepareWorkUpload>) {
   const form = new FormData()
