@@ -1022,6 +1022,109 @@ button:focus-visible {
   flex: 1;
   min-width: 0;
 }
+.summary-metrics .metric-button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+}
+.summary-metrics .metric-button:hover span {
+  text-decoration: underline;
+}
+.metric-button:focus-visible {
+  outline: 2px solid #3975d5;
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+.plan-target-differences {
+  margin-bottom: 12px;
+  color: #915011;
+  font-size: 13px;
+}
+.plan-target-differences summary {
+  cursor: pointer;
+}
+.gantt-source-facts {
+  font-size: 12px;
+  background: #f4f7fb;
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+.pending-count-help {
+  display: block;
+  padding: 0 12px 8px 42px;
+  font-size: 11px;
+  color: #64748b;
+}
+.mobile-filter-toggle {
+  display: none;
+}
+.reading-confirmation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+.reading-confirmation p {
+  margin: 0;
+  flex: 1 1 300px;
+}
+.block-followup {
+  margin: 12px 0;
+  justify-content: flex-start;
+}
+.publication-change-list {
+  max-height: 300px;
+  overflow: auto;
+}
+.release-readiness.warning {
+  color: #a94b0d;
+  background: #fff3df;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.role-capability-list {
+  font-size: 13px;
+  margin: 14px 0 0;
+}
+.role-capability-list > div {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+.role-capability-list dt {
+  flex: 0 0 70px;
+  font-weight: 600;
+}
+.role-capability-list dd {
+  margin: 0;
+  color: #566476;
+}
+@media (max-width: 760px) {
+  .pending-count-help {
+    display: none;
+  }
+  .work-items-page .mobile-filter-toggle {
+    display: inline-flex;
+    margin: 0 0 14px;
+  }
+  .work-items-page .work-filters.filters-collapsed {
+    display: none;
+  }
+  .work-items-page .page-heading {
+    margin-bottom: 16px;
+  }
+  .work-items-page .page-heading .muted {
+    display: none;
+  }
+}
 .dialog-form-actions {
   display: flex;
   justify-content: flex-end;

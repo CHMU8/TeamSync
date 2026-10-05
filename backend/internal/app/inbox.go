@@ -60,6 +60,23 @@ func (a *App) inboxRoutes() {
 					q += " AND t.status=?"
 					args = append(args, status)
 				}
+				for _, field := range []string{"documentId", "versionId"} {
+					if value := r.HTTP.URL.Query().Get(field); value != "" {
+						column := "document_id"
+						if field == "versionId" {
+							column = "version_id"
+						}
+						q += " AND t." + column + "=?"
+						args = append(args, value)
+					}
+				}
+				if kind := r.HTTP.URL.Query().Get("kind"); kind != "" {
+					if !contains([]string{"VERSION_CONFIRM", "MENTION"}, kind) {
+						invalid("TODO_KIND_INVALID", "请选择有效的资料待办类型")
+					}
+					q += " AND t.kind=?"
+					args = append(args, kind)
+				}
 			} else {
 				switch r.HTTP.URL.Query().Get("readState") {
 				case "", "all":

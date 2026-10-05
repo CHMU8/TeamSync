@@ -193,8 +193,21 @@ async function create(input: ReleaseInput) {
         ><div class="work-card-title">
           <span class="project-key">{{ release.versionLabel }}</span
           ><StatusBadge kind="release-status" :value="release.status" />
+          <span v-if="release.checkFailed" class="release-readiness warning"
+            >{{ release.checkFailed }} 项{{ release.status === 'RELEASED' ? '发布时未通过' : '待处理' }}</span
+          >
         </div>
         <h2>{{ release.title }}</h2>
+        <p v-if="release.checkTotal !== undefined" class="field-help">
+          {{ release.status === 'RELEASED' ? '发布时' : '当前' }}可见检查 {{ release.checkPassed }} /
+          {{ release.checkTotal }} 通过 · 阻塞 {{ release.blockedItems }} 项{{
+            release.partialAccess
+              ? ' · 部分内容不在你的可见范围，不能据此确认完整版本'
+              : release.checkTotal === 0
+                ? ' · 尚未纳入工作项'
+                : ''
+          }}
+        </p>
         <div class="work-card-foot">
           <span>负责人：{{ release.ownerName }}</span
           ><span>目标：{{ release.targetDate || '未设置' }}</span

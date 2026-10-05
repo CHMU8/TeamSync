@@ -83,12 +83,13 @@ function accountAction(key: string) {
       <nav aria-label="主导航">
         <RouterLink to="/projects" class="nav-item"><AppIcon name="projects" /> 项目空间</RouterLink>
         <RouterLink to="/boards/projects" class="nav-item"><AppIcon name="portfolio" /> 项目看板</RouterLink>
-        <RouterLink to="/my-work" class="nav-item"
+        <RouterLink to="/my-work" class="nav-item" :aria-label="`我的工作；${openTodos} 条未读消息与资料待办`"
           ><AppIcon name="tasks" /> 我的工作
           <strong v-if="openTodos" class="nav-count" title="未读通知与资料待办合计">{{
             openTodos
           }}</strong></RouterLink
         >
+        <small class="pending-count-help">角标：未读消息与资料待办</small>
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
           ><AppIcon name="users" /> 成员账号</RouterLink
         >

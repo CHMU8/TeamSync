@@ -12,6 +12,8 @@ import {
   ElInput,
   ElMessage,
   ElMessageBox,
+  ElOption,
+  ElSelect,
   ElPagination,
   ElSkeleton,
   ElTag,
@@ -20,8 +22,15 @@ import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
 import { createUser, listUsers, renameUser, resetUserPassword, setPlatformAdmin, setUserEnabled } from './api'
 import type { ManagedAccount } from './api'
+import { listProjectTreeSnapshot } from '../projects/api'
+import type { Project } from '../projects/api'
+import { projectRoleLabel } from '../../shared/project-roles'
+import { useRouter } from 'vue-router'
 
 const auth = useAuthStore()
+const router = useRouter()
+const joinProject = ref('')
+const projects = ref<Project[]>([])
 const users = ref<ManagedAccount[]>([])
 const page = ref(1)
 const total = ref(0)
@@ -59,6 +68,7 @@ async function load() {
 }
 function open(mode: 'create' | 'rename' | 'reset', user: ManagedAccount | null = null) {
   selected.value = user
+  joinProject.value = ''
   Object.assign(form, { username: '', displayName: user?.displayName || '', password: '' })
   saveError.value = ''
   dialog.value = mode
@@ -86,9 +96,20 @@ async function save() {
   saving.value = true
   saveError.value = ''
   try {
-    if (dialog.value === 'create')
-      await createUser({ username: form.username, displayName: form.displayName, password: form.password })
-    else if (dialog.value === 'rename' && selected.value) {
+    if (dialog.value === 'create') {
+      const account = await createUser({
+        username: form.username,
+        displayName: form.displayName,
+        password: form.password,
+      })
+      if (joinProject.value) {
+        dialog.value = ''
+        form.password = ''
+        ElMessage.success('账号已创建，请继续选择项目角色并确认加入')
+        await router.push({ path: `/projects/${joinProject.value}`, query: { invite: account.username } })
+        return
+      }
+    } else if (dialog.value === 'rename' && selected.value) {
       await renameUser(selected.value.id, form.displayName)
       if (selected.value.id === auth.user?.id) await auth.refresh()
     } else if (dialog.value === 'reset' && selected.value)
@@ -123,7 +144,16 @@ async function changeStatus(user: ManagedAccount, field: 'enabled' | 'platformAd
     error.value = errorMessage(cause)
   }
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  try {
+    projects.value = (await listProjectTreeSnapshot()).entries
+      .filter((entry) => entry.canCreateChild && entry.project.status !== 'ARCHIVED')
+      .map((entry) => entry.project)
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+})
 </script>
 
 <template>
@@ -145,6 +175,7 @@ onMounted(load)
             <th>姓名 / 用户名</th>
             <th>账号状态</th>
             <th>平台权限</th>
+            <th>可见项目 / 角色</th>
             <th>操作</th>
           </tr>
         </thead>
@@ -162,6 +193,17 @@ onMounted(load)
             <td>
               <ElTag v-if="user.platformAdmin" effect="plain">平台管理员</ElTag
               ><span v-else class="muted">普通成员</span>
+            </td>
+            <td class="account-memberships">
+              <div
+                v-for="project in user.projects || []"
+                :key="project.id"
+                class="account-project-membership"
+              >
+                <RouterLink :to="`/projects/${project.id}`">{{ project.name }}</RouterLink
+                ><small>{{ project.roles.map(projectRoleLabel).join('、') }}</small>
+              </div>
+              <span v-if="!user.projects?.length" class="field-help">在你可见的项目中暂无成员关系</span>
             </td>
             <td class="row-actions">
               <ElButton text type="primary" @click="open('rename', user)">修改姓名</ElButton>
@@ -216,6 +258,18 @@ onMounted(load)
         class="form-alert"
       />
       <ElForm label-position="top" @submit.prevent="save">
+        <ElFormItem v-if="dialog === 'create'" label="创建后继续配置项目（可选）"
+          ><ElSelect v-model="joinProject" clearable placeholder="稍后加入项目"
+            ><ElOption
+              v-for="project in projects"
+              :key="project.id"
+              :value="project.id"
+              :label="project.name"
+          /></ElSelect>
+          <p class="field-help">
+            创建账号后进入所选项目，确认业务角色再加入。受限子系统需单独授权。
+          </p></ElFormItem
+        >
         <ElFormItem v-if="dialog === 'create'" label="用户名"
           ><ElInput v-model="form.username" maxlength="64" autocomplete="off" :disabled="saving"
         /></ElFormItem>

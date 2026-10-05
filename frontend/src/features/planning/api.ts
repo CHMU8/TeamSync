@@ -57,12 +57,33 @@ export interface PublishResult {
   conflicts: ScheduleConflict[]
   publishedAt: string
 }
+export interface SchedulePublishPreview {
+  draftRevision: number
+  publishedVersion: number
+  dateFrom: string
+  dateTo: string
+  previewToken: string
+  changes: {
+    itemId: string
+    itemKey: string
+    title: string
+    userId: string
+    userName: string
+    workDate: string
+    beforeHours: number
+    afterHours: number
+    kind: 'ADDED' | 'CHANGED' | 'REMOVED'
+  }[]
+  conflicts: ScheduleConflict[]
+}
 export interface ScheduleSettings {
   weekdayHours: number
   weekendHours: number
   revision: number
 }
 const path = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/schedule`
+export const previewSchedule = (projectId: string) =>
+  get<SchedulePublishPreview>(`${path(projectId)}/publish-preview`)
 export const getSchedule = (projectId: string, weekStart: string) =>
   get<WeekSchedule>(`${path(projectId)}?weekStart=${encodeURIComponent(weekStart)}`)
 export const editDraft = (
@@ -71,7 +92,7 @@ export const editDraft = (
 ) => put<WeekSchedule>(`${path(projectId)}/draft`, body)
 export const publishSchedule = (
   projectId: string,
-  body: { revision: number; reason: string; conflictReason: string },
+  body: { revision: number; reason: string; conflictReason: string; previewToken?: string },
 ) => post<PublishResult>(`${path(projectId)}/publish`, body)
 export const getCapacity = (projectId: string, weekStart: string) =>
   get<CapacityDay[]>(`${path(projectId)}/capacity?weekStart=${encodeURIComponent(weekStart)}`)

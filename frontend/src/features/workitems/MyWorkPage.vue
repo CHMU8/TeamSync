@@ -31,7 +31,8 @@ const filters = reactive({ mode: 'all', state: 'active', projectId: '', type: ''
 const modes = [
   { value: 'all', label: '需要我跟进' },
   { value: 'owned', label: '我负责' },
-  { value: 'review', label: '等待我验收' },
+  { value: 'review', label: '待我评审或验收' },
+  { value: 'delegated', label: '可代办' },
   { value: 'created', label: '我创建' },
 ]
 onMounted(async () => {
@@ -104,6 +105,9 @@ function changePage(value: number) {
       :options="modes"
       @update:model-value="filterChanged"
     />
+    <p v-if="filters.mode === 'delegated'" class="field-help">
+      这些工作由其他成员负责，你可以按当前角色代办。处理前请核对指定责任人；操作历史会记录代办身份。
+    </p>
     <form class="search-toolbar my-work-filters" @submit.prevent="filterChanged">
       <ElSelect
         v-model="filters.projectId"

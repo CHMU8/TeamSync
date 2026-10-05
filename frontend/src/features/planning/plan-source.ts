@@ -11,3 +11,10 @@ export function planTaskStatus(task: PlanTask) {
   return { NOT_STARTED: '未开始', IN_PROGRESS: '进行中', PAUSED: '暂停', DONE: '完成' }[task.status]
 }
 export const planBusinessFieldsEditable = (task: PlanTask) => !task.sourceWorkId
+export const planTargetDiffers = (task: PlanTask) =>
+  Boolean(
+    task.sourceWorkId &&
+    task.endDate &&
+    task.sourceWorkTargetDate &&
+    task.endDate !== task.sourceWorkTargetDate,
+  )

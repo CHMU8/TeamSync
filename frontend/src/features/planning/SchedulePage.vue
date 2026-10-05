@@ -35,10 +35,18 @@ import {
   getSchedule,
   getScheduleSettings,
   publishSchedule,
+  previewSchedule,
   updateCapacity,
   updateScheduleSettings,
 } from './api'
-import type { Allocation, CapacityDay, ScheduleSettings, WeekSchedule } from './api'
+import type {
+  Allocation,
+  CapacityDay,
+  ScheduleConflict,
+  SchedulePublishPreview,
+  ScheduleSettings,
+  WeekSchedule,
+} from './api'
 import ScheduleGantt from './ScheduleGantt.vue'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 
@@ -78,6 +86,8 @@ const error = ref('')
 const formError = ref('')
 useVisibleErrors(error, formError)
 const publishDialog = ref(false)
+const publishPreview = ref<SchedulePublishPreview | null>(null)
+const previewing = ref(false)
 const capacityDialog = ref(false)
 const settingsDialog = ref(false)
 const allocationForm = reactive({ itemId: '', userId: '', workDate: '', hours: 1 })
@@ -148,6 +158,26 @@ const activeTasks = computed(() =>
       ),
   ),
 )
+function conflictDescription(conflict: ScheduleConflict) {
+  const labels: Record<string, string> = {
+    OVER_CAPACITY: '人员超载',
+    AFTER_TARGET_DATE: '超过交付目标日期',
+    DEPENDENCY_DATE: '前置依赖日期冲突',
+  }
+  return [
+    labels[conflict.code] || conflict.code,
+    conflict.workDate,
+    conflict.userId ? memberName(conflict.userId) : '',
+    conflict.itemId ? tasks.value.find((task) => task.id === conflict.itemId)?.title : '',
+    conflict.plannedHours !== null
+      ? conflict.code === 'OVER_CAPACITY'
+        ? `${conflict.plannedHours} / ${conflict.availableHours} 小时`
+        : `计划投入 ${conflict.plannedHours} 小时`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 const memberName = (id: string) => members.value.find((member) => member.id === id)?.displayName || '原成员'
 const capacityKey = (userId: string, date: string) => `${userId}:${date}`
 const capacityMap = computed(
@@ -296,9 +326,9 @@ async function removeAllocation(row: Allocation) {
     saving.value = false
   }
 }
-function openPublish() {
+async function openPublish() {
   formError.value = ''
-  if (saving.value) return
+  if (saving.value || previewing.value) return
   if (allocationDirty.value) {
     formError.value = '编辑区还有未保存的投入，请先保存草案或清空编辑，再发布'
     tab.value = 'draft'
@@ -308,9 +338,29 @@ function openPublish() {
     return
   }
   publishDialog.value = true
+  publishPreview.value = null
+  previewing.value = true
+  const target = projectId()
+  try {
+    const result = await previewSchedule(target)
+    if (projectId() === target) publishPreview.value = result
+  } catch (cause) {
+    if (projectId() === target) formError.value = errorMessage(cause)
+  } finally {
+    previewing.value = false
+  }
 }
 async function publish() {
-  if (!schedule.value || saving.value || allocationDirty.value) return
+  if (!schedule.value || saving.value || allocationDirty.value || !publishPreview.value || previewing.value)
+    return
+  if (!publishPreview.value.changes.length) {
+    formError.value = '草案与正式排期一致，没有需要发布的变更'
+    return
+  }
+  if (publishPreview.value.conflicts.length && !publication.conflictReason.trim()) {
+    formError.value = '请先查看冲突，并填写接受冲突的原因'
+    return
+  }
   if (schedule.value.publishedVersion && !publication.reason.trim()) {
     formError.value = '调整已发布的排期时，请说明本次变更原因'
     return
@@ -322,7 +372,11 @@ async function publish() {
   saving.value = true
   formError.value = ''
   try {
-    await publishSchedule(projectId(), { revision: schedule.value.draftRevision, ...publication })
+    await publishSchedule(projectId(), {
+      revision: publishPreview.value.draftRevision,
+      previewToken: publishPreview.value.previewToken,
+      ...publication,
+    })
     publishDialog.value = false
     publication.reason = ''
     publication.conflictReason = ''
@@ -639,7 +693,50 @@ async function saveSettings() {
         show-icon
         class="form-alert"
       />
-      <p class="muted">发布将更新本项目的正式工时排期，保留此前版本。改期需说明原因。</p>
+      <p class="muted">发布完整项目草案，包含所有周次。请先核对人员、日期和每日投入；保留此前正式版本。</p>
+      <ElSkeleton v-if="previewing" :rows="3" animated />
+      <div v-else-if="publishPreview" class="schedule-publication-preview">
+        <p>
+          本次范围：{{ publishPreview.dateFrom || '暂无安排' }} — {{ publishPreview.dateTo || '暂无安排' }} ·
+          {{ publishPreview.changes.length }} 条变更
+        </p>
+        <p v-if="!publishPreview.changes.length" class="field-help">草案与已发布排期一致。</p>
+        <div class="table-scroll publication-change-list">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>工作 / 成员</th>
+                <th>日期</th>
+                <th>原投入 → 新投入</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="change in publishPreview.changes"
+                :key="`${change.itemId}:${change.userId}:${change.workDate}`"
+              >
+                <td>
+                  {{ change.itemKey }} · {{ change.title }}<small>{{ change.userName }}</small>
+                </td>
+                <td>{{ change.workDate }}</td>
+                <td>{{ change.beforeHours }} → {{ change.afterHours }} 小时</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ElAlert
+          v-if="publishPreview.conflicts.length"
+          :title="`${publishPreview.conflicts.length} 项冲突需要说明原因`"
+          type="warning"
+          :closable="false"
+        />
+        <ul v-if="publishPreview.conflicts.length">
+          <li v-for="(conflict, index) in publishPreview.conflicts" :key="index">
+            {{ conflictDescription(conflict) }}
+          </li>
+        </ul>
+      </div>
+      <ElButton v-if="!previewing" @click="openPublish">重新预览</ElButton>
       <p>发布或变更说明</p>
       <RichTextEditor
         v-model="publication.reason"
@@ -658,7 +755,13 @@ async function saveSettings() {
       />
       <template #footer>
         <ElButton :disabled="saving" @click="publishDialog = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="publish">确认发布</ElButton>
+        <ElButton
+          type="primary"
+          :loading="saving"
+          :disabled="previewing || !publishPreview?.changes.length"
+          @click="publish"
+          >确认发布</ElButton
+        >
       </template>
     </ElDialog>
     <ElDialog

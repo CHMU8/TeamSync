@@ -226,6 +226,7 @@ func (a *App) identityRoutes() {
 		for _, u := range r.query("SELECT * FROM ts_user ORDER BY created_at DESC,id ASC LIMIT ? OFFSET ?", size, (page-1)*size) {
 			out = append(out, managedAccount(u))
 		}
+		r.attachAccountProjects(out)
 		return paged(out, r.count("SELECT COUNT(*) FROM ts_user"), page, size)
 	})
 	a.route("POST", "/api/v1/users", false, func(r *Request) any { return r.createAccount(false) })

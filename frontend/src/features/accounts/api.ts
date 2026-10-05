@@ -2,6 +2,7 @@ import { get, post, put } from '../../shared/http'
 import type { Page } from '../projects/api'
 
 export interface ManagedAccount {
+  projects?: { id: string; name: string; status: string; roles: string[] }[]
   id: string
   username: string
   displayName: string

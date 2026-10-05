@@ -23,6 +23,10 @@ export interface PlanTask {
   sourceWorkTitle?: string | null
   sourceWorkOwnerId?: string | null
   sourceWorkOwnerName?: string | null
+  sourceWorkTargetDate?: string | null
+  sourceScheduledHours?: number
+  sourceScheduleFirstDate?: string | null
+  sourceScheduleLastDate?: string | null
 }
 export interface PlanDependency {
   predecessorId: string

@@ -68,7 +68,7 @@ func (r *Request) ganttPlan(project string) Object {
 	}
 	visible := map[string]bool{}
 	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.status AS source_work_status,
-		w.title AS source_work_title,w.owner_id AS source_work_owner_id,u.display_name AS source_work_owner_name FROM ts_gantt_task t
+		w.title AS source_work_title,w.owner_id AS source_work_owner_id,w.target_date AS source_work_target_date,u.display_name AS source_work_owner_name FROM ts_gantt_task t
 		LEFT JOIN ts_subsystem s ON s.project_id=t.project_id AND s.id=t.subsystem_id
 		LEFT JOIN ts_subsystem_member m ON m.project_id=s.project_id AND m.subsystem_id=s.id AND m.user_id=?
 		LEFT JOIN ts_work_item w ON w.project_id=t.project_id AND w.id=t.source_work_id
@@ -82,10 +82,19 @@ func (r *Request) ganttPlan(project string) Object {
 		visible[task.String("id")] = true
 	}
 	tasks := Rows{}
+	published := map[string]Object{}
+	for _, row := range r.query(`SELECT a.item_id,SUM(a.hours) AS hours,MIN(a.work_date) AS first_date,MAX(a.work_date) AS last_date FROM ts_schedule_allocation a JOIN ts_schedule_plan plan ON plan.project_id=a.project_id AND plan.published_version=a.version_no WHERE a.project_id=? GROUP BY a.item_id`, project) {
+		published[row.String("item_id")] = row
+	}
 	for _, task := range rows {
 		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_status", "source_work_title", "source_work_owner_id", "source_work_owner_name")
 		if !visible[task.String("parent_id")] {
 			view["parentId"] = nil
+		}
+		view["sourceWorkTargetDate"] = task["source_work_target_date"]
+		view["sourceScheduledHours"], view["sourceScheduleFirstDate"], view["sourceScheduleLastDate"] = 0, nil, nil
+		if hours := published[task.String("source_work_id")]; hours != nil {
+			view["sourceScheduledHours"], view["sourceScheduleFirstDate"], view["sourceScheduleLastDate"] = hours["hours"], hours["first_date"], hours["last_date"]
 		}
 		tasks = append(tasks, view)
 	}

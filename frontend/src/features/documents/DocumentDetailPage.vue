@@ -14,6 +14,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElAlert, ElButton, ElEmpty, ElOption, ElSelect, ElSkeleton } from 'element-plus'
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
+import { personalReturnPath } from '../../shared/workspace-navigation'
+import { announceInboxChange, completeTodo, listTodos } from '../inbox/api'
 import { getProject } from '../projects/api'
 import type { ProjectDetail } from '../projects/api'
 import {
@@ -54,11 +56,22 @@ const selectedLine = ref<number | null>(null)
 const busy = ref(true)
 const acting = ref(false)
 const error = ref('')
+const confirmationIds = ref<string[]>([])
+const confirming = ref(false)
+const confirmationDone = ref(false)
 useVisibleErrors(error)
 const archived = computed(() => project.value?.project.status === 'ARCHIVED')
 const manager = computed(() => project.value?.roles.includes('MANAGER') || false)
 const shownVersion = computed(() =>
   fixedVersionId() ? fixedVersion.value : detail.value?.currentVersion || null,
+)
+const lead = computed(() =>
+  tab.value === 'draft' && detail.value?.draft && !fixedVersionId()
+    ? detail.value.draft
+    : shownVersion.value || detail.value?.document,
+)
+const returnPath = computed(
+  () => personalReturnPath(route.query.from) || safeWorkspaceReturn(route.query.from, projectId()),
 )
 const compareVersion = computed(
   () => versions.value.find((version) => version.id === compareId.value) || null,
@@ -70,6 +83,8 @@ async function load(silent = false) {
   const current = ++requestId
   if (!silent) busy.value = true
   error.value = ''
+  confirmationIds.value = []
+  confirmationDone.value = false
   try {
     const [currentDetail, currentProject, history, selected] = await Promise.all([
       getDocument(projectId(), documentId()),
@@ -90,6 +105,31 @@ async function load(silent = false) {
       if (history.length > 1)
         compareId.value =
           history.find((item) => item.id !== (selected?.id || currentDetail.currentVersion?.id))?.id || ''
+      const version = selected || currentDetail.currentVersion
+      if (version && !archived.value) {
+        if (current === requestId) busy.value = false
+        try {
+          const todos = await listTodos('OPEN', 1, {
+            projectId: projectId(),
+            documentId: documentId(),
+            versionId: version.id,
+            kind: 'VERSION_CONFIRM',
+          })
+          if (current === requestId)
+            confirmationIds.value = todos.items
+              .filter(
+                (todo) =>
+                  todo.projectId === projectId() &&
+                  todo.documentId === documentId() &&
+                  todo.versionId === version.id &&
+                  todo.kind === 'VERSION_CONFIRM' &&
+                  todo.status === 'OPEN',
+              )
+              .map((todo) => todo.id)
+        } catch (cause) {
+          if (current === requestId) error.value = `读取阅读确认待办失败：${errorMessage(cause)}`
+        }
+      }
     }
   } catch (cause) {
     if (current === requestId) {
@@ -98,6 +138,27 @@ async function load(silent = false) {
     }
   } finally {
     if (current === requestId) busy.value = false
+  }
+}
+async function confirmReading() {
+  if (confirming.value || !confirmationIds.value.length) return
+  const resource = loadedResource
+  const versionId = shownVersion.value?.id
+  const ids = [...confirmationIds.value]
+  confirming.value = true
+  error.value = ''
+  try {
+    for (const id of ids) await completeTodo(id)
+    announceInboxChange()
+    if (resource === loadedResource && versionId === shownVersion.value?.id) {
+      confirmationIds.value = []
+      confirmationDone.value = true
+    }
+  } catch (cause) {
+    if (resource === loadedResource) error.value = errorMessage(cause)
+    announceInboxChange()
+  } finally {
+    confirming.value = false
   }
 }
 async function follow() {
@@ -142,7 +203,7 @@ watch(
   <section>
     <RouterLink
       :to="
-        safeWorkspaceReturn(route.query.from, projectId()) || {
+        returnPath || {
           path: `/projects/${projectId()}/documents`,
           query: scopeQuery(projectScope(route)),
         }
@@ -150,10 +211,7 @@ watch(
       class="back-link"
       >←
       {{
-        workspaceReturnLabel(
-          safeWorkspaceReturn(route.query.from, projectId()) || `/projects/${projectId()}/documents`,
-          '返回资料中心',
-        )
+        workspaceReturnLabel(returnPath || `/projects/${projectId()}/documents`, '返回资料中心')
       }}</RouterLink
     >
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
@@ -168,24 +226,24 @@ watch(
           <span class="eyebrow"
             >{{ documentTypeLabel(detail.document.type) }} · {{ project?.project.projectKey }}</span
           >
-          <h1>{{ fixedVersion ? fixedVersion.title : detail.document.title }}</h1>
+          <h1>{{ lead?.title }}</h1>
           <div
             class="muted markdown-preview rich-content document-lead"
-            v-html="
-              renderMarkdown((fixedVersion ? fixedVersion.summary : detail.document.summary) || '暂无摘要')
-            "
+            v-html="renderMarkdown(lead?.summary || '暂无摘要')"
           ></div>
         </div>
         <div class="heading-actions">
           <StatusBadge
             kind="document-status"
-            :value="shownVersion ? 'PUBLISHED' : 'DRAFT'"
+            :value="tab === 'draft' ? 'DRAFT' : shownVersion ? 'PUBLISHED' : 'DRAFT'"
             :label="
-              fixedVersion
-                ? `固定版本 ${fixedVersion.versionLabel}`
-                : shownVersion
-                  ? `当前正式版 ${shownVersion.versionLabel}`
-                  : '未发布草稿'
+              tab === 'draft'
+                ? '编辑草稿 · 未发布'
+                : fixedVersion
+                  ? `固定版本 ${fixedVersion.versionLabel}`
+                  : shownVersion
+                    ? `当前正式版 ${shownVersion.versionLabel}`
+                    : '未发布草稿'
             "
           /><ElButton v-if="shownVersion && !fixedVersionId()" :loading="acting" @click="follow">{{
             detail.following ? '取消关注' : '关注更新'
@@ -199,6 +257,29 @@ watch(
         </div>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+      <ElAlert
+        v-if="detail.document.draftDirty && tab !== 'draft' && detail.draft && !fixedVersionId()"
+        title="有未发布的草稿改动；当前展示正式版本。"
+        type="info"
+        :closable="false"
+        class="form-alert"
+      />
+      <div
+        v-if="tab === 'published' && (confirmationIds.length || confirmationDone)"
+        class="reading-confirmation section-panel"
+      >
+        <p>
+          {{
+            confirmationDone ? '已确认阅读此固定版本。' : '此固定版本需要你确认阅读。确认只完成对应资料待办。'
+          }}
+        </p>
+        <ElButton v-if="confirmationIds.length" type="primary" :loading="confirming" @click="confirmReading"
+          >确认已阅读此版本</ElButton
+        >
+        <RouterLink v-if="returnPath?.startsWith('/my-work')" :to="returnPath"
+          ><ElButton>返回我的资料待办</ElButton></RouterLink
+        >
+      </div>
       <div v-if="fixedVersion" class="version-note">
         <RouterLink
           :to="{

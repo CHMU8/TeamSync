@@ -80,6 +80,7 @@ npm run verify:api
 
 - [产品需求与目标架构](docs/product-requirements.md)
 - [产品业务与操作体验梳理](docs/product-experience-review.md)
+- [多角色体验问题修复](docs/多角色体验问题修复-2026-10-05.md)
 - [工程架构与模块边界](docs/architecture.md)
 - [Go 后端迁移与验证](docs/go-backend-migration.md)
 - [基础 API 契约](docs/api.md)

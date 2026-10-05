@@ -6,6 +6,12 @@ import DocumentDetailPage from './DocumentDetailPage.vue'
 import DocumentEditor from './DocumentEditor.vue'
 import { getDocument, getVersion, listVersions, saveDraft } from './api'
 import type { DocumentDetail } from './api'
+import { completeTodo, listTodos } from '../inbox/api'
+vi.mock('../inbox/api', async () => ({
+  ...(await vi.importActual('../inbox/api')),
+  listTodos: vi.fn(),
+  completeTodo: vi.fn(),
+}))
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
 vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'author' } }) }))
@@ -46,6 +52,9 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 beforeEach(() => {
+  vi.mocked(listTodos).mockResolvedValue({ items: [], total: 0, page: 1, size: 20 })
+  vi.mocked(completeTodo).mockResolvedValue(undefined)
+  vi.mocked(completeTodo).mockClear()
   vi.mocked(getDocument).mockResolvedValue(structuredClone(original))
   vi.mocked(listVersions).mockResolvedValue([])
 })
@@ -71,6 +80,85 @@ async function render() {
 const button = (wrapper: ReturnType<typeof mount>, text: string) =>
   wrapper.findAll('button').find((b) => b.text() === text)!
 describe('资料页面切换保护', () => {
+  async function publishedPage(path = '/projects/p/documents/d') {
+    const version = {
+      id: 'v1',
+      title: '正式标题',
+      summary: '正式摘要',
+      versionLabel: 'v1',
+      body: '正式正文',
+      attachments: [],
+    } as never
+    vi.mocked(getDocument).mockResolvedValue({
+      ...structuredClone(original),
+      document: { ...original.document, title: '草稿标题', summary: '草稿摘要' },
+      currentVersion: version,
+      draft: { ...original.draft!, title: '草稿标题', summary: '草稿摘要' },
+    })
+    vi.mocked(getVersion).mockResolvedValue(version)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/projects/:id/documents/:documentId', component: DocumentDetailPage },
+        { path: '/projects/:id/documents/:documentId/versions/:versionId', component: DocumentDetailPage },
+        { path: '/my-work', component: { template: '<p>我的资料待办</p>' } },
+      ],
+    })
+    await router.push(path)
+    const wrapper = mount(
+      { template: '<RouterView />' },
+      { global: { plugins: [router], stubs: { teleport: true, VersionReader: true, ActionMenu: true } } },
+    )
+    wrappers.push(wrapper)
+    await flushPromises()
+    return { wrapper, router }
+  }
+  it('正式视图与草稿视图的页头各自使用对应版本', async () => {
+    const { wrapper } = await publishedPage()
+    expect(wrapper.get('h1').text()).toBe('正式标题')
+    expect(wrapper.get('.document-lead').text()).toBe('正式摘要')
+    await button(wrapper, '编辑草稿 · 待发布').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('草稿标题')
+    expect(wrapper.get('.document-lead').text()).toBe('草稿摘要')
+    await button(wrapper, '正式内容').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('正式标题')
+  })
+  it('从第 3 页资料待办阅读后保留返回路径，只确认当前版本的阅读待办', async () => {
+    const todo = {
+      id: 'confirmation',
+      projectId: 'p',
+      documentId: 'd',
+      versionId: 'v1',
+      kind: 'VERSION_CONFIRM',
+      status: 'OPEN',
+    }
+    vi.mocked(listTodos).mockResolvedValue({
+      items: [
+        todo,
+        { ...todo, id: 'other-version', versionId: 'v2' },
+        { ...todo, id: 'mention', kind: 'MENTION' },
+      ],
+    } as never)
+    const { wrapper, router } = await publishedPage(
+      '/projects/p/documents/d/versions/v1?from=%2Fmy-work%3Ftab%3Dtodos%26page%3D3',
+    )
+    expect(wrapper.get('.back-link').attributes('href')).toBe('/my-work?tab=todos&page=3')
+    await button(wrapper, '确认已阅读此版本').trigger('click')
+    await flushPromises()
+    expect(completeTodo).toHaveBeenCalledExactlyOnceWith('confirmation')
+    expect(wrapper.text()).toContain('已确认阅读此固定版本')
+    await wrapper.get('.back-link').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/my-work?tab=todos&page=3')
+  })
+  it('读取确认待办失败时仍可阅读已加载的正式资料', async () => {
+    vi.mocked(listTodos).mockRejectedValue(new Error('待办暂不可用'))
+    const { wrapper } = await publishedPage()
+    expect(wrapper.get('h1').text()).toBe('正式标题')
+    expect(wrapper.text()).toContain('读取阅读确认待办失败')
+  })
   it.each(['旧版本摘要', ''])('固定版本使用发布时的摘要，包括空摘要：%s', async (summary) => {
     vi.mocked(getDocument).mockResolvedValue({
       ...structuredClone(original),

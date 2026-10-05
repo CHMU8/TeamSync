@@ -672,6 +672,25 @@ watch(
           </div>
         </div>
         <p class="workflow-next-step">{{ workNextStep(detail.item, nameOf(detail.item.reviewerId)) }}</p>
+        <ElAlert
+          v-if="detail.delegation"
+          :title="`指定责任人：${detail.delegation.principalName}；你可作为${detail.delegation.roleLabel}代办。操作历史将记录你的代办身份。`"
+          type="info"
+          :closable="false"
+          class="form-alert"
+        />
+        <div v-if="detail.item.blocked" class="heading-actions block-followup">
+          <ElButton v-if="detail.canCoordinate" type="warning" @click="openBlocked">解除阻塞</ElButton>
+          <a href="#work-discussion">联系发起人与协作者协调</a>
+          <span class="field-help"
+            >发起人：{{ nameOf(detail.item.reporterId)
+            }}{{
+              detail.collaboratorIds.length
+                ? ` · 协作者：${detail.collaboratorIds.map(nameOf).join('、')}`
+                : ''
+            }}</span
+          >
+        </div>
         <div
           v-if="detail.item.description"
           class="markdown-preview rich-content"
@@ -925,7 +944,7 @@ watch(
         </div>
       </article>
       <article class="detail-panel section-panel" id="work-discussion">
-        <h2>反馈讨论 · {{ commentTotal }}</h2>
+        <h2 id="work-discussion">反馈讨论 · {{ commentTotal }}</h2>
         <ElEmpty v-if="!comments.length" description="暂无反馈" />
         <div v-else class="comment-list">
           <div
@@ -1047,6 +1066,18 @@ watch(
         class="form-alert"
       />
       <p class="muted">状态流转会记录操作者和原因；回退、重开与取消须说明原因。</p>
+      <ElAlert
+        v-if="detail?.delegation"
+        :title="`本次以${detail.delegation.roleLabel}身份代${detail.delegation.principalName}处理，操作记录保留你的账号。`"
+        type="info"
+        :closable="false"
+      />
+      <ElAlert
+        v-if="detail?.item.blocked"
+        title="开始或推进工作仍保留阻塞标记；解决原因后请明确解除阻塞。"
+        type="warning"
+        :closable="false"
+      />
       <RichTextEditor
         v-model="transitionForm.note"
         label="流转说明"
@@ -1127,7 +1158,7 @@ watch(
         v-model="blockForm.reason"
         label="阻塞原因"
         compact
-        placeholder="阻塞原因"
+        placeholder="阻塞原因、需要协调的人及预计解除日期（未知可写待确认）"
         :disabled="saving"
         :image-upload="uploadInlineImage"
       /><template #footer

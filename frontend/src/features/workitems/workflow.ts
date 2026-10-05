@@ -14,6 +14,15 @@ export const creationTypes = (roles: string[]): WorkType[] =>
   roles.some((role) => ['PRODUCT', 'MANAGER'].includes(role))
     ? ['REQUIREMENT', 'TASK', 'BUG']
     : ['TASK', 'BUG']
+export function preferredCreationType(roles: string[], context = ''): WorkType {
+  if (creationTypes(roles).includes(context as WorkType)) return context as WorkType
+  if (roles.includes('PRODUCT') && !roles.some((role) => ['DEVELOPMENT', 'MANAGER'].includes(role)))
+    return 'REQUIREMENT'
+  if (roles.includes('TEST') && !roles.some((role) => ['DEVELOPMENT', 'MANAGER'].includes(role))) return 'BUG'
+  return 'TASK'
+}
+export const creationLabel = (type: WorkType) =>
+  ({ REQUIREMENT: '新建需求', TASK: '新建任务', BUG: '提交 BUG' })[type]
 
 export function canAssignMember(type: WorkType, purpose: 'owner' | 'reviewer', member: ProjectMember) {
   if (!member.enabled) return false

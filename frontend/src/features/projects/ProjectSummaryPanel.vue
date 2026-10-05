@@ -6,8 +6,29 @@ import { errorMessage } from '../../shared/http'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { getProjectSummary } from './api'
 import type { ProjectWorkSummary } from './api'
+import { useRoute, useRouter } from 'vue-router'
 const props = defineProps<{ projectId: string }>()
-const scope = ref<'self' | 'descendants'>('descendants')
+const route = useRoute(),
+  router = useRouter()
+const scope = ref<'self' | 'descendants'>(route.query.summaryScope === 'self' ? 'self' : 'descendants')
+const selectedRisk = ref(
+  ['bugs', 'blocked', 'overdue'].includes(String(route.query.summaryRisk))
+    ? String(route.query.summaryRisk)
+    : '',
+)
+const riskLabels: Record<string, string> = { bugs: '未关闭 BUG', blocked: '阻塞工作', overdue: '逾期工作' }
+const shownProjects = computed(
+  () =>
+    summary.value?.projects.filter(
+      (project) =>
+        !selectedRisk.value ||
+        (selectedRisk.value === 'bugs'
+          ? project.openBugs
+          : selectedRisk.value === 'blocked'
+            ? project.blockedItems
+            : project.overdueItems) > 0,
+    ) || [],
+)
 const summary = ref<ProjectWorkSummary | null>(null)
 const busy = ref(true),
   error = ref('')
@@ -32,10 +53,31 @@ async function load() {
   }
 }
 watch([() => props.projectId, scope], load, { immediate: true })
+watch(scope, (value) => {
+  selectedRisk.value = ''
+  if (route.path === `/projects/${props.projectId}`)
+    void router.replace({ query: { ...route.query, summaryScope: value } })
+})
+watch(
+  () => props.projectId,
+  () => {
+    scope.value = route.query.summaryScope === 'self' ? 'self' : 'descendants'
+    selectedRisk.value = ''
+  },
+)
+function openRisk(risk: string) {
+  if (summary.value?.projects.length === 1)
+    void router.push(riskPath(summary.value.projects[0]!.projectId, risk))
+  else selectedRisk.value = risk
+}
 function riskPath(projectId: string, risk: string) {
   return {
     path: `/projects/${projectId}/work-items`,
-    query: { state: 'active', ...(risk === 'bugs' ? { type: 'BUG' } : { risk }) },
+    query: {
+      state: 'active',
+      summaryFrom: `/projects/${props.projectId}?summaryScope=${scope.value}`,
+      ...(risk === 'bugs' ? { type: 'BUG' } : { risk }),
+    },
   }
 }
 </script>
@@ -69,24 +111,43 @@ function riskPath(projectId: string, risk: string) {
           <strong>{{ summary.completedLeafTasks }} / {{ summary.effectiveLeafTasks }}</strong
           ><span>已完成叶子任务</span>
         </div>
-        <div :class="{ 'metric-bugs': summary.openBugs > 0 }">
+        <button
+          type="button"
+          class="metric-button"
+          :class="{ 'metric-bugs': summary.openBugs > 0 }"
+          @click="openRisk('bugs')"
+        >
           <strong>{{ summary.openBugs }}</strong
           ><span>未关闭 BUG</span>
-        </div>
-        <div :class="{ 'metric-blocked': summary.blockedItems > 0 }">
+        </button>
+        <button
+          type="button"
+          class="metric-button"
+          :class="{ 'metric-blocked': summary.blockedItems > 0 }"
+          @click="openRisk('blocked')"
+        >
           <strong>{{ summary.blockedItems }}</strong
           ><span>阻塞工作</span>
-        </div>
-        <div :class="{ 'metric-overdue': summary.overdueItems > 0 }">
+        </button>
+        <button
+          type="button"
+          class="metric-button"
+          :class="{ 'metric-overdue': summary.overdueItems > 0 }"
+          @click="openRisk('overdue')"
+        >
           <strong>{{ summary.overdueItems }}</strong
           ><span>逾期工作</span>
-        </div>
+        </button>
       </div>
       <ElProgress v-if="summary.effectiveLeafTasks" :percentage="progress" :stroke-width="8" />
       <p v-else class="field-help">暂无可计算的叶子任务。</p>
-      <details class="summary-breakdown" :open="summary.projects.length === 1">
-        <summary>按项目查看 · {{ summary.projectCount }} 个可访问项目</summary>
-        <div v-for="project in summary.projects" :key="project.projectId" class="summary-project-row">
+      <details class="summary-breakdown" :open="!!selectedRisk || summary.projects.length === 1">
+        <summary>
+          {{ selectedRisk ? `${riskLabels[selectedRisk]} · ` : '' }}按项目查看 ·
+          {{ shownProjects.length }} 个可访问项目
+        </summary>
+        <p v-if="!shownProjects.length" class="field-help">当前范围没有此类风险工作。</p>
+        <div v-for="project in shownProjects" :key="project.projectId" class="summary-project-row">
           <RouterLink :to="`/projects/${project.projectId}`"
             ><strong>{{ project.projectName }}</strong
             ><span class="field-help">

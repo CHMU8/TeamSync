@@ -358,13 +358,12 @@ func (a *App) projectRoutes() {
 		r.manager(pid, false)
 		q := strings.ToLower(strings.TrimSpace(r.HTTP.URL.Query().Get("query")))
 		out := Rows{}
-		if length(q) < 2 || length(q) > 100 || strings.ContainsAny(q, "%_\\") {
+		if length(q) < 2 || length(q) > 100 {
 			return out
 		}
-		for _, u := range r.query("SELECT id,username,display_name FROM ts_user WHERE enabled=TRUE AND (LOWER(username) LIKE CONCAT('%',?,'%') OR LOWER(display_name) LIKE CONCAT('%',?,'%')) ORDER BY username ASC LIMIT 20", q, q) {
-			if r.count("SELECT COUNT(*) FROM ts_project_member WHERE project_id=? AND user_id=?", pid, u.String("id")) == 0 {
-				out = append(out, selected(u, "id", "username", "display_name"))
-			}
+		pattern := searchPattern(q)
+		for _, u := range r.query("SELECT u.id,u.username,u.display_name FROM ts_user u WHERE u.enabled=TRUE AND NOT EXISTS (SELECT 1 FROM ts_project_member pm WHERE pm.project_id=? AND pm.user_id=u.id) AND (LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(u.display_name) LIKE ? ESCAPE '!') ORDER BY u.username ASC LIMIT 20", pid, pattern, pattern) {
+			out = append(out, selected(u, "id", "username", "display_name"))
 		}
 		return out
 	})

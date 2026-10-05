@@ -266,7 +266,10 @@ watch(
           ><ElInput v-model="form.title" maxlength="200" :disabled="saving"
         /></ElFormItem>
         <ElFormItem label="归属范围"
-          ><ElSelect v-model="form.subsystemId" :disabled="saving || projectScope(route) !== undefined"
+          ><ElSelect
+            v-model="form.subsystemId"
+            placeholder="项目公共区"
+            :disabled="saving || projectScope(route) !== undefined"
             ><ElOption value="" label="项目公共区" /><ElOption
               v-for="scope in subsystems"
               :key="scope.id"

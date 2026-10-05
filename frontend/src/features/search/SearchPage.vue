@@ -119,7 +119,7 @@ function destination(hit: SearchHit) {
       <ElSelect v-model="form.kind" aria-label="搜索类型"
         ><ElOption value="ALL" label="全部类型" /><ElOption value="WORK" label="工作项" /><ElOption
           value="DOCUMENT"
-          label="资料" /><ElOption value="PROJECT" label="项目"
+          label="资料" /><ElOption value="PROJECT" label="项目" /><ElOption value="RELEASE" label="交付版本"
       /></ElSelect>
       <ElSelect v-model="form.projectId" filterable clearable aria-label="搜索项目" placeholder="全部项目"
         ><ElOption v-for="project in projects" :key="project.id" :value="project.id" :label="project.name"

@@ -778,6 +778,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	testInboxBatch(t, store, admin, clients, users, adminID)
 	testWorkBatch(t, store, admin, clients, users, adminID)
 	testTreeAndReports(t, c, store, admin, outsideAdmin, clients, users, adminID)
+	testUsabilityCorrections(t, admin, outsideAdmin, clients, users, adminID)
 	testAIConnections(t, c, store, admin)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {

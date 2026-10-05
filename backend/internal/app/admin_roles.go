@@ -14,7 +14,7 @@ var adminRoleOptions = []AdminRoleOption{
 	{"DESIGN", "UI 设计", "admin_ui"},
 	{"DEVELOPMENT", "研发", "admin_dev"},
 	{"TEST", "测试", "admin_test"},
-	{"MANAGER", "研发经理", "admin_manager"},
+	{"MANAGER", "项目经理", "admin_manager"},
 }
 
 func adminRoles(mode string) []string {

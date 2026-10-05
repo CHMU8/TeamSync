@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planTaskOwnerId, planTaskStatus, planTaskTitle } from './plan-source'
+import { planTaskOwnerId, planTaskStatus, planTaskTitle, planTargetDiffers } from './plan-source'
 import { graphPayload } from './project-gantt-api'
 import type { PlanTask } from './project-gantt-api'
 
@@ -27,6 +27,23 @@ const task: PlanTask = {
 }
 
 describe('关联计划的业务来源', () => {
+  it('计划改期只改变计划日期，交付目标与正式工时元数据不会写回', () => {
+    const linked = {
+      ...task,
+      sourceWorkTargetDate: '2026-10-02',
+      sourceScheduledHours: 6,
+      sourceScheduleFirstDate: '2026-10-01',
+      sourceScheduleLastDate: '2026-10-02',
+    }
+    expect(planTargetDiffers(linked)).toBe(true)
+    const revised = { ...linked, endDate: linked.sourceWorkTargetDate }
+    expect(planTargetDiffers(revised)).toBe(false)
+    const saved = graphPayload({ tasks: [revised], dependencies: [] }).tasks[0]!
+    expect(saved.endDate).toBe('2026-10-02')
+    expect(saved).not.toHaveProperty('sourceWorkTargetDate')
+    expect(saved).not.toHaveProperty('sourceScheduledHours')
+    expect(planTargetDiffers({ ...linked, sourceWorkTargetDate: null })).toBe(false)
+  })
   it('显示当前来源，保存计划时保留原存储且不把来源元数据写回', () => {
     expect(planTaskTitle(task)).toBe('最新业务名称')
     expect(planTaskOwnerId(task)).toBe('current-owner')

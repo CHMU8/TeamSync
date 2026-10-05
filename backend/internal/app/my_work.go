@@ -29,6 +29,8 @@ func (r *Request) myWorkQuery() (string, []any) {
 		predicate = review
 	case "created":
 		predicate = "w.reporter_id=pm.user_id"
+	case "delegated":
+		predicate = "w.reviewer_id IS NOT NULL AND w.reviewer_id<>pm.user_id AND " + r.myWorkReviewPredicate() + " AND ((w.type IN ('REQUIREMENT','TASK') AND w.status='IN_ACCEPTANCE') OR (w.type='BUG' AND w.status='VERIFYING'))"
 	default:
 		invalid("WORK_MODE_INVALID", "我的工作筛选方式不正确")
 	}
@@ -59,7 +61,11 @@ func (r *Request) workResponsibilities(w Object) []string {
 	if contains([]string{"IN_REVIEW", "IN_ACCEPTANCE", "VERIFYING"}, w.String("status")) {
 		for _, next := range allowedTransitions(r.actor(), w, r.roles(w.String("project_id"), r.actor())) {
 			if contains([]string{"DONE", "CONFIRMED", "READY_TO_DEPLOY"}, next) {
-				out = append(out, "等待我验收或回归")
+				label := map[string]string{"IN_REVIEW": "待我评审", "IN_ACCEPTANCE": "待我验收", "VERIFYING": "待我回归"}[w.String("status")]
+				if w.String("status") != "IN_REVIEW" && w.String("reviewer_id") != "" && w.String("reviewer_id") != r.actor() {
+					label = map[string]string{"IN_ACCEPTANCE": "可代办验收", "VERIFYING": "可代办回归"}[w.String("status")]
+				}
+				out = append(out, label)
 				break
 			}
 		}

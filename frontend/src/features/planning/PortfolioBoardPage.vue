@@ -82,6 +82,18 @@ async function saveEdit() {
   }
 }
 onMounted(load)
+function riskTarget(projectId: string, risk: string) {
+  return scope.value === 'descendants'
+    ? { path: `/projects/${projectId}`, query: { summaryScope: scope.value, summaryRisk: risk } }
+    : {
+        path: `/projects/${projectId}/work-items`,
+        query: {
+          state: 'active',
+          summaryFrom: `/projects/${projectId}?summaryScope=self`,
+          ...(risk === 'bugs' ? { type: 'BUG' } : { risk }),
+        },
+      }
+}
 watch(scope, () => {
   page.value = 1
   void load()
@@ -149,14 +161,18 @@ watch(scope, () => {
           <p v-else class="muted">暂无可计算的叶子任务</p>
         </div>
         <div class="portfolio-risks">
-          <span :class="{ 'metric-bugs': card.openBugs > 0 }"
-            >未关闭 BUG <strong>{{ card.openBugs }}</strong></span
+          <RouterLink :to="riskTarget(card.project.id, 'bugs')" :class="{ 'metric-bugs': card.openBugs > 0 }"
+            >未关闭 BUG <strong>{{ card.openBugs }}</strong></RouterLink
           >
-          <span :class="{ 'metric-blocked': card.blockedItems > 0 }"
-            >已阻塞 <strong>{{ card.blockedItems }}</strong></span
+          <RouterLink
+            :to="riskTarget(card.project.id, 'blocked')"
+            :class="{ 'metric-blocked': card.blockedItems > 0 }"
+            >已阻塞 <strong>{{ card.blockedItems }}</strong></RouterLink
           >
-          <span :class="{ 'metric-overdue': card.overdueItems > 0 }"
-            >已逾期 <strong>{{ card.overdueItems }}</strong></span
+          <RouterLink
+            :to="riskTarget(card.project.id, 'overdue')"
+            :class="{ 'metric-overdue': card.overdueItems > 0 }"
+            >已逾期 <strong>{{ card.overdueItems }}</strong></RouterLink
           >
         </div>
         <div class="portfolio-actions">

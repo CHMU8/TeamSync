@@ -5,6 +5,7 @@ import WorkItemsPage from './WorkItemsPage.vue'
 import { createWorkWithAttachments, getWork, listWork, listWorkTree } from './api'
 import type { WorkTreeNode } from './api'
 import WorkItemTree from './WorkItemTree.vue'
+import { getProject } from '../projects/api'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
 vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'user' } }) }))
@@ -78,12 +79,30 @@ async function render(path: string) {
   return { wrapper, router }
 }
 beforeEach(() => {
+  vi.mocked(getProject).mockResolvedValue({
+    project: { id: 'project', status: 'ACTIVE' },
+    roles: ['PRODUCT'],
+  } as never)
   vi.mocked(getWork).mockResolvedValue({ item: parent } as never)
   vi.mocked(listWork).mockResolvedValue({ items: [], total: 0 } as never)
   vi.mocked(listWorkTree).mockResolvedValue({ items: [], total: 0, matchedTotal: 0 } as never)
 })
 
 describe('树形视图入口', () => {
+  it.each([
+    ['PRODUCT', '新建需求', 'REQUIREMENT'],
+    ['TEST', '提交 BUG', 'BUG'],
+  ])('为 %s 提供直接创建入口', async (role, label, type) => {
+    vi.mocked(getProject).mockResolvedValue({
+      project: { id: 'project', status: 'ACTIVE' },
+      roles: [role],
+    } as never)
+    const { wrapper } = await render('/projects/project/work-items')
+    const action = wrapper.findAll('button').find((button) => button.text() === label)!
+    await action.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.creation-type').text()).toContain(type)
+  })
   const defaults = {
     projectId: 'project',
     subsystemId: null,

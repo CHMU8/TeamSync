@@ -50,6 +50,7 @@
   "GET /api/v1/projects/{projectId}/releases/{releaseId}",
   "GET /api/v1/projects/{projectId}/schedule",
   "GET /api/v1/projects/{projectId}/schedule/capacity",
+  "GET /api/v1/projects/{projectId}/schedule/publish-preview",
   "GET /api/v1/projects/{projectId}/subsystems",
   "GET /api/v1/projects/{projectId}/subsystems/manage",
   "GET /api/v1/projects/{projectId}/subsystems/{subsystemId}",

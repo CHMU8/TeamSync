@@ -78,8 +78,15 @@ export const listNotifications = (page = 1, filters: NotificationFilters = {}) =
   get<Page<Notification>>(`/inbox/notifications?${noticeQuery(page, filters)}`)
 export const markNotificationRead = (id: string) =>
   post<void>(`/inbox/notifications/${encodeURIComponent(id)}/read`)
-export const listTodos = (status: 'OPEN' | 'DONE' | 'CANCELLED' = 'OPEN', page = 1) =>
-  get<Page<Todo>>(`/inbox/todos?status=${status}&page=${page}&size=20`)
+export const listTodos = (
+  status: 'OPEN' | 'DONE' | 'CANCELLED' = 'OPEN',
+  page = 1,
+  filters: { projectId?: string; documentId?: string; versionId?: string; kind?: Todo['kind'] } = {},
+) => {
+  const query = new URLSearchParams({ status, page: String(page), size: '20' })
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value)
+  return get<Page<Todo>>(`/inbox/todos?${query}`)
+}
 export const completeTodo = (id: string) => post<void>(`/inbox/todos/${encodeURIComponent(id)}/complete`)
 export const listWorkNotifications = (page = 1, filters: NotificationFilters = {}) =>
   get<Page<WorkNotification>>(`/inbox/work-notifications?${noticeQuery(page, filters)}`)

@@ -267,7 +267,22 @@ func (a *App) releaseRoutes() {
 		total := r.count("SELECT COUNT(*)"+query, args...)
 		out := Rows{}
 		for _, row := range r.query(releaseSelect+strings.TrimPrefix(query, " FROM ts_release re")+" ORDER BY re.updated_at DESC,re.id ASC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...) {
-			out = append(out, r.releaseSummary(row))
+			summary := r.releaseSummary(row)
+			detail := r.releaseDetail(row)
+			checks := detail["checks"].(Rows)
+			passed, blocked := 0, 0
+			for _, check := range checks {
+				if check.Bool("passed") {
+					passed++
+				}
+			}
+			for _, w := range detail["workItems"].(Rows) {
+				if w.Bool("blocked") {
+					blocked++
+				}
+			}
+			summary["checkTotal"], summary["checkPassed"], summary["checkFailed"], summary["blockedItems"], summary["partialAccess"] = len(checks), passed, len(checks)-passed, blocked, detail["partialAccess"]
+			out = append(out, summary)
 		}
 		return paged(out, total, page, size)
 	})

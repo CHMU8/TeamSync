@@ -67,6 +67,7 @@ const tabs = computed(() => [
         <span class="eyebrow">MY WORKSPACE</span>
         <h1>我的工作</h1>
         <p class="muted">在这里跟进工作、确认资料和阅读消息。需要执行或验收的工作与通知分别处理。</p>
+        <p class="field-help">导航角标统计未读消息与资料待办；各标签分别显示自己的数量。</p>
       </div>
     </div>
     <SegmentedControl v-model="tab" label="个人工作视图" :options="tabs" class="section-tabs" />

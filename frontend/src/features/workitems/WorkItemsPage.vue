@@ -5,7 +5,7 @@ import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { flattenWorkTree } from './work-tree'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
-import { projectScope } from '../../shared/project-scope'
+import { projectScope, projectSummaryReturn } from '../../shared/project-scope'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import { ElDropdownItem } from 'element-plus'
@@ -42,7 +42,7 @@ import {
 } from './api'
 import type { WorkInput, WorkSummary, WorkTreeNode, WorkType } from './api'
 import type { PendingWorkFile } from './pending'
-import { creationTypes, workFromParent, workStatuses } from './workflow'
+import { creationLabel, creationTypes, preferredCreationType, workFromParent, workStatuses } from './workflow'
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 const WorkBatchEditor = defineAsyncComponent(() => import('./WorkBatchEditor.vue'))
 
@@ -119,6 +119,9 @@ const form = ref<WorkInput>(emptyWorkInput())
 const filters = reactive({ type: '', status: '', ownerId: '', risk: '', state: '', q: '', targetVersion: '' })
 const availableTypes = computed(() => creationTypes(project.value?.roles || []))
 const hasFilters = computed(() => Object.values(filters).some(Boolean))
+const primaryCreation = computed(() => preferredCreationType(project.value?.roles || [], filters.type))
+const filtersExpanded = ref(false)
+const filterCount = computed(() => Object.values(filters).filter(Boolean).length)
 let requestId = 0
 let scopeRequestId = 0
 let consumedCreationPath = ''
@@ -323,8 +326,12 @@ function changePage(value: number) {
 }
 </script>
 <template>
-  <section>
-    <RouterLink :to="`/projects/${projectId()}`" class="back-link">← 返回项目</RouterLink>
+  <section class="work-items-page">
+    <RouterLink
+      :to="projectSummaryReturn(route.query.summaryFrom) || `/projects/${projectId()}`"
+      class="back-link"
+      >← {{ projectSummaryReturn(route.query.summaryFrom) ? '返回风险汇总' : '返回项目' }}</RouterLink
+    >
     <div class="page-heading">
       <div>
         <span class="eyebrow">{{ project?.project.projectKey || 'WORK ITEMS' }}</span>
@@ -345,15 +352,16 @@ function changePage(value: number) {
           >{{ selectionMode ? '退出多选' : '批量处理' }}</ElButton
         >
         <div v-if="project.project.status !== 'ARCHIVED'" class="split-action">
-          <ElButton type="primary" @click="openCreate('TASK')"><AppIcon name="plus" />新建任务</ElButton>
+          <ElButton type="primary" @click="openCreate(primaryCreation)"
+            ><AppIcon name="plus" />{{ creationLabel(primaryCreation) }}</ElButton
+          >
           <ActionMenu
             label="更多工作项操作"
             icon="down"
             :actions="[
-              ...(project.roles.some((role) => ['PRODUCT', 'MANAGER'].includes(role))
-                ? [{ key: 'REQUIREMENT', label: '新建需求', icon: 'document' as const }]
-                : []),
-              { key: 'BUG', label: '提交 BUG', icon: 'tasks' },
+              ...availableTypes
+                .filter((type) => type !== primaryCreation)
+                .map((type) => ({ key: type, label: creationLabel(type), icon: 'tasks' as const })),
             ]"
             @select="openCreate($event as 'REQUIREMENT' | 'TASK' | 'BUG')"
           />
@@ -392,7 +400,19 @@ function changePage(value: number) {
         }}</span
       >
     </div>
-    <div class="filter-toolbar section-panel work-filters">
+    <ElButton
+      class="mobile-filter-toggle"
+      :aria-expanded="filtersExpanded"
+      aria-controls="work-item-filters"
+      @click="filtersExpanded = !filtersExpanded"
+      >{{ filtersExpanded ? '收起筛选' : '筛选'
+      }}{{ filterCount ? ` · ${filterCount} 项条件` : '' }}</ElButton
+    >
+    <div
+      id="work-item-filters"
+      class="filter-toolbar section-panel work-filters"
+      :class="{ 'filters-collapsed': !filtersExpanded }"
+    >
       <ElSelect v-model="filters.type" placeholder="全部类型" aria-label="工作项类型" @change="filterChanged"
         ><ElOption value="" label="全部类型" /><ElOption value="REQUIREMENT" label="需求" /><ElOption
           value="TASK"
@@ -530,7 +550,7 @@ function changePage(value: number) {
     />
     <ElDialog
       v-model="dialog"
-      title="新建工作项"
+      :title="creationLabel(form.type)"
       width="min(760px, 95vw)"
       :close-on-click-modal="false"
       :close-on-press-escape="!saving"

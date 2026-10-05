@@ -20,7 +20,7 @@ import {
   workUrl,
 } from '../workitems/api'
 import type { TransitionInput, WorkSummary } from '../workitems/api'
-import { transitionLabel } from '../workitems/workflow'
+import { creationLabel, preferredCreationType, transitionLabel } from '../workitems/workflow'
 import { getTaskBoard } from './board-api'
 import type { BoardCard, TaskBoard } from './board-api'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
@@ -46,6 +46,7 @@ const selectedCard = ref<BoardCard | null>(null)
 const draggedCard = ref<BoardCard | null>(null)
 const hoverColumn = ref('')
 const filters = reactive({ type: '', subsystemId: '', ownerId: '', targetVersion: '', q: '', risk: '' })
+const primaryCreation = computed(() => preferredCreationType(project.value?.roles || [], filters.type))
 const mobileFilters = ref(Boolean(route.query.q || route.query.ownerId || route.query.targetVersion))
 const transitionForm = reactive<TransitionInput>({
   toStatus: '',
@@ -299,9 +300,9 @@ function changeDisposition(value: string) {
         v-if="project && project.project.status !== 'ARCHIVED'"
         :to="{
           path: `/projects/${projectId()}/work-items`,
-          query: { create: 'TASK', subsystemId: route.query.subsystemId },
+          query: { create: primaryCreation, subsystemId: route.query.subsystemId },
         }"
-        ><ElButton type="primary">＋ 新建任务</ElButton></RouterLink
+        ><ElButton type="primary">＋ {{ creationLabel(primaryCreation) }}</ElButton></RouterLink
       >
     </div>
     <ProjectNavigation :project-id="projectId()" />

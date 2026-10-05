@@ -3,6 +3,11 @@ import type { Page } from '../projects/api'
 import type { WorkSummary } from '../workitems/api'
 export type ReleaseStatus = 'PLANNED' | 'READY' | 'RELEASED'
 export interface Release {
+  checkTotal?: number
+  checkPassed?: number
+  checkFailed?: number
+  blockedItems?: number
+  partialAccess?: boolean
   id: string
   projectId: string
   versionLabel: string

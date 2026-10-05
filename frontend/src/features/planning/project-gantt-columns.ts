@@ -3,7 +3,7 @@ export const ganttColumns = [
   { key: 'startDate', label: '开始时间', width: 110 },
   { key: 'endDate', label: '完成时间', width: 110 },
   { key: 'duration', label: '工期', width: 58 },
-  { key: 'progress', label: '进度', width: 60 },
+  { key: 'progress', label: '计划进度', width: 82 },
   { key: 'predecessors', label: '前置任务', width: 132 },
   { key: 'successors', label: '后置任务', width: 132 },
   { key: 'priority', label: '优先级', width: 76 },

@@ -23,7 +23,7 @@ func (r *Request) planEditor(project string) Object {
 func (r *Request) planManager(project string, writable bool) Object {
 	p := r.scope(project, "", writable)
 	if !contains(r.roles(project, r.actor()), "MANAGER") {
-		abort(403, "PLAN_MANAGER_REQUIRED", "只有项目经理可以编制排期和查看团队容量")
+		abort(403, "PLAN_MANAGER_REQUIRED", "只有项目经理可以发布正式排期和管理团队容量")
 	}
 	return p
 }
@@ -260,6 +260,9 @@ func (r *Request) publishPlan() any {
 		r.validateAllocation(project, r.workRow(project, entry.String("item_id"), false), entry.String("user_id"))
 	}
 	conflicts := r.planConflicts(project, draft, settings)
+	if preview := b.Text("previewToken"); preview != "" && preview != schedulePreviewToken(plan, draft, before, conflicts) {
+		conflict("STALE_SCHEDULE_PREVIEW", "草案、已发布版本或人员容量已变化，请重新预览后发布")
+	}
 	conflictReason := planningText(b.Text("conflictReason"))
 	if len(conflicts) > 0 && conflictReason == "" {
 		conflict("PLAN_CONFLICT_REASON_REQUIRED", "计划存在人员超载、目标日期或依赖冲突，请填写保留冲突的原因")
@@ -286,6 +289,7 @@ func (r *Request) publishPlan() any {
 }
 func (a *App) planningRoutes() {
 	base := "/api/v1/projects/{projectId}/schedule"
+	a.route("GET", base+"/publish-preview", false, func(r *Request) any { return r.schedulePreview(r.Params["projectId"]) })
 	a.route("GET", "/api/v1/planning/settings", false, func(r *Request) any {
 		return selected(r.scheduleSettings(false), "weekday_hours", "weekend_hours", "revision")
 	})

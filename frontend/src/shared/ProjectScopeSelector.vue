@@ -33,6 +33,12 @@ const selected = computed(() => {
   const scope = projectScope(route)
   return scope === undefined ? 'ALL' : scope || 'PUBLIC'
 })
+const missingScope = computed(
+  () =>
+    selected.value !== 'ALL' &&
+    selected.value !== 'PUBLIC' &&
+    !scopes.value.some((scope) => scope.id === selected.value),
+)
 function change(value: string) {
   const query = { ...route.query, page: undefined, subsystemId: value === 'ALL' ? undefined : value }
   const path =
@@ -51,6 +57,7 @@ function change(value: string) {
     >
       <ElOption value="ALL" label="整个项目" />
       <ElOption value="PUBLIC" label="项目公共区" />
+      <ElOption v-if="missingScope" :value="selected" label="当前范围不可访问" disabled />
       <ElOption v-for="scope in scopes" :key="scope.id" :value="scope.id" :label="scope.name" />
     </ElSelect>
     <span v-if="selected !== 'ALL'" class="field-help">切换视图时保留此范围</span>

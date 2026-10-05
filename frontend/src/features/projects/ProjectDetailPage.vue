@@ -30,6 +30,8 @@ import {
 import { useAuthStore } from '../auth/store'
 import { errorMessage } from '../../shared/http'
 import { renderMarkdown } from '../../shared/markdown'
+import { creationLabel, preferredCreationType } from '../workitems/workflow'
+import { projectRoleOptions } from '../../shared/project-roles'
 import {
   addMember,
   archiveProject,
@@ -154,13 +156,7 @@ onBeforeUnmount(() => {
   unregister()
   globalThis.removeEventListener('beforeunload', beforeUnload)
 })
-const roleOptions = [
-  { code: 'PRODUCT', label: '产品' },
-  { code: 'DESIGN', label: 'UI 设计' },
-  { code: 'DEVELOPMENT', label: '研发' },
-  { code: 'TEST', label: '测试' },
-  { code: 'MANAGER', label: '研发经理' },
-]
+const roleOptions = projectRoleOptions
 const roleLabel = (code: string) => roleOptions.find((role) => role.code === code)?.label || code
 const isManager = computed(() => detail.value?.roles.includes('MANAGER') ?? false)
 const archived = computed(() => detail.value?.project.status === 'ARCHIVED')
@@ -185,6 +181,7 @@ const projectId = () => String(route.params.id)
 const memberName = (id: string | null) =>
   members.value.find((member) => member.id === id)?.displayName || '未指定'
 let requestId = 0
+let invitationHandled = ''
 
 async function load() {
   const current = ++requestId
@@ -214,6 +211,24 @@ async function load() {
     }
   } finally {
     if (current === requestId) busy.value = false
+  }
+  const invite = typeof route.query.invite === 'string' ? route.query.invite : ''
+  const invitation = `${target}/${invite}`
+  if (
+    current === requestId &&
+    canManage.value &&
+    /^[a-z0-9]{3,64}$/.test(invite) &&
+    invitationHandled !== invitation
+  ) {
+    invitationHandled = invitation
+    editMember()
+    candidateQuery.value = invite
+    await findCandidates()
+    if (current !== requestId || target !== projectId()) return
+    const candidate = candidates.value.find((user) => user.username === invite)
+    if (candidate) memberForm.userId = candidate.id
+    else if (!saveError.value) saveError.value = '该账号不可加入或已是项目成员，请核对账号状态和项目成员列表'
+    memberBaseline.value = JSON.stringify(memberForm)
   }
 }
 function editProject() {
@@ -321,6 +336,7 @@ async function saveMember() {
     else await addMember(target, memberForm.userId, memberForm.roles)
     memberDialog.value = false
     ElMessage.success('项目成员已更新')
+    if (route.query.invite) await router.replace({ query: { ...route.query, invite: undefined } })
     await load()
   } catch (cause) {
     saveError.value = errorMessage(cause)
@@ -443,8 +459,13 @@ watch(() => route.params.id, load, { immediate: true })
           </div>
         </div>
         <div class="heading-actions">
-          <RouterLink v-if="!archived" :to="`/projects/${projectId()}/work-items?create=TASK`">
-            <ElButton type="primary"><AppIcon name="plus" />新建工作项</ElButton>
+          <RouterLink
+            v-if="!archived"
+            :to="`/projects/${projectId()}/work-items?create=${preferredCreationType(detail.roles)}`"
+          >
+            <ElButton type="primary"
+              ><AppIcon name="plus" />{{ creationLabel(preferredCreationType(detail.roles)) }}</ElButton
+            >
           </RouterLink>
           <ActionMenu
             v-if="canManage || isManager || detail.project.canDelete"
@@ -768,6 +789,13 @@ watch(() => route.params.id, load, { immediate: true })
           ></ElFormItem
         ></ElForm
       >
+      <p class="field-help">角色仅在本项目生效；受限子系统仍需单独授权。平台管理员也须先加入项目。</p>
+      <dl class="role-capability-list">
+        <div v-for="role in roleOptions" :key="role.code">
+          <dt>{{ role.label }}</dt>
+          <dd>{{ role.description }}</dd>
+        </div>
+      </dl>
       <template #footer
         ><ElButton :disabled="saving" @click="closeEditor(() => (memberDialog = false))">取消</ElButton
         ><ElButton type="primary" :loading="saving" @click="saveMember">保存</ElButton></template

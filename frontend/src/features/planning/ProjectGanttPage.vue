@@ -40,7 +40,7 @@ import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workite
 import type { WorkSummary } from '../workitems/api'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
 import type { PlanGraph, PlanStatus, PlanTask, ProjectGanttPlan } from './project-gantt-api'
-import { planTaskTitle, planTaskOwnerId, planTaskStatus } from './plan-source'
+import { planTaskTitle, planTaskOwnerId, planTaskStatus, planTargetDiffers } from './plan-source'
 import {
   ganttColumns,
   ganttColumnStorageKey,
@@ -85,6 +85,11 @@ const scopedWorks = computed(() =>
 const project = ref<ProjectDetail | null>(null)
 const plan = ref<ProjectGanttPlan | null>(null)
 const graph = ref<PlanGraph>({ tasks: [], dependencies: [] })
+const targetDifferences = computed(() =>
+  graph.value.tasks.filter(
+    (task) => inScope(task.subsystemId, currentScope.value) && planTargetDiffers(task),
+  ),
+)
 const members = ref<ProjectMember[]>([]),
   subsystems = ref<Subsystem[]>([]),
   works = ref<WorkSummary[]>([])
@@ -1000,6 +1005,17 @@ onBeforeUnmount(() => {
       >
     </div>
     <template v-else-if="plan">
+      <details v-if="targetDifferences.length" class="plan-target-differences section-panel">
+        <summary>{{ targetDifferences.length }} 项计划结束日期与交付目标不同，点击核对</summary>
+        <ul>
+          <li v-for="task in targetDifferences" :key="task.id">
+            <RouterLink :to="{ path: workUrl(pid(), task.sourceWorkId!), query: { from: route.fullPath } }"
+              >{{ task.sourceWorkKey }} · {{ planTaskTitle(task) }}</RouterLink
+            >
+            · 计划结束 {{ task.endDate }} / 交付目标 {{ task.sourceWorkTargetDate }}
+          </li>
+        </ul>
+      </details>
       <div v-if="saveState.error || editError" class="gantt-error">
         <ElAlert :title="editError || saveState.error" type="error" :closable="false" show-icon />
         <ElButton v-if="saveState.blocked" @click="reload">重新加载计划</ElButton>
@@ -1221,8 +1237,8 @@ onBeforeUnmount(() => {
                         <span
                           v-if="row.task.sourceWorkId"
                           class="gantt-source-dot"
-                          :title="`关联 ${row.task.sourceWorkKey || '工作项'}`"
-                          >↗</span
+                          :title="`关联 ${row.task.sourceWorkKey || '工作项'} · 计划结束 ${row.endDate || '未设置'} / 交付目标 ${row.task.sourceWorkTargetDate || '未设置'}`"
+                          >{{ planTargetDiffers(row.task) ? '!' : '↗' }}</span
                         >
                       </div>
                     </div>
@@ -1545,6 +1561,27 @@ onBeforeUnmount(() => {
               ><button aria-label="收起任务属性" @click="properties = false">×</button>
             </div>
             <div v-if="selected && selectedTask" class="gantt-properties-body">
+              <div v-if="selectedTask.sourceWorkId" class="gantt-source-facts">
+                <p>来源业务状态：{{ planTaskStatus(selectedTask) }}</p>
+                <p>
+                  计划结束：{{ selected.endDate || '未设置' }} · 交付目标：{{
+                    selectedTask.sourceWorkTargetDate || '未设置'
+                  }}
+                </p>
+                <p>
+                  正式工时：{{ selectedTask.sourceScheduledHours || 0 }} 小时{{
+                    selectedTask.sourceScheduleFirstDate
+                      ? ` · ${selectedTask.sourceScheduleFirstDate} — ${selectedTask.sourceScheduleLastDate}`
+                      : ' · 尚未正式安排'
+                  }}
+                </p>
+                <ElAlert
+                  v-if="planTargetDiffers(selectedTask)"
+                  title="计划结束与业务目标日期不同，请与来源负责人核对交付安排。"
+                  type="warning"
+                  :closable="false"
+                />
+              </div>
               <ElFormItem label="名称"
                 ><ElInput
                   :model-value="planTaskTitle(selectedTask)"

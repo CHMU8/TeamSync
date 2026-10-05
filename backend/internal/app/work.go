@@ -33,6 +33,27 @@ func (r *Request) workMineQuery() string {
 	return strings.Replace(workMine, workMineReviewRoles, "("+predicate+")", 1)
 }
 
+func (r *Request) workDelegation(w Object, roles []string) Object {
+	principal := ""
+	switch w.String("status") {
+	case "IN_ACCEPTANCE", "VERIFYING":
+		principal = w.String("reviewer_id")
+	case "TODO", "CONFIRMED", "IN_PROGRESS", "NEW", "FIXING", "READY_TO_DEPLOY":
+		principal = w.String("owner_id")
+	}
+	if principal == "" || principal == r.actor() || len(allowedTransitions(r.actor(), w, roles)) == 0 {
+		return nil
+	}
+	role := "项目经理"
+	if w.String("status") == "VERIFYING" && contains(roles, "TEST") {
+		role = "测试"
+	}
+	if w.String("type") == "REQUIREMENT" && w.String("status") == "IN_ACCEPTANCE" && contains(roles, "PRODUCT") {
+		role = "产品"
+	}
+	name := r.one("SELECT display_name FROM ts_user WHERE id=?", principal).String("display_name")
+	return Object{"principalId": principal, "principalName": name, "roleLabel": role}
+}
 func workSummary(w Object) Object { return selected(w, workSummaryFields...) }
 func workDenied(message string)   { abort(403, "WORK_WRITE_DENIED", message) }
 func workConflict(message string) { conflict("WORK_CONFLICT", message) }
@@ -166,7 +187,7 @@ func (r *Request) workDetail(w Object) Object {
 	for _, f := range r.query("SELECT * FROM ts_work_attachment WHERE item_id=? ORDER BY created_at,id", item) {
 		attachments = append(attachments, attachmentView(f))
 	}
-	return Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles)}
+	return Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "delegation": r.workDelegation(w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles)}
 }
 func (r *Request) normalizeWork(project string, b Object, current Object) Object {
 	kind := b.Text("type")
@@ -486,6 +507,10 @@ func (r *Request) transitionWork() any {
 		}
 	}
 	r.exec("UPDATE ts_work_item SET status=?,fix_summary=?,fix_version=?,verification_note=?,disposition_type=?,disposition_reason=?,duplicate_of=?,revision=revision+1,updated_at=?,status_changed_at=? WHERE id=? AND revision=?", to, fixSummary, fixVersion, verification, disposition, reason, duplicate, now(), now(), w["id"], rev)
+	if delegation := r.workDelegation(w, r.roles(w.String("project_id"), r.actor())); delegation != nil {
+		name := func(value string) string { return strings.Join(strings.Fields(value), " ") }
+		note = "代办记录：" + name(r.User.String("display_name")) + "以" + delegation.String("roleLabel") + "身份代" + name(delegation.String("principalName")) + "处理。\n\n" + note
+	}
 	event := r.workEvent(w, "STATUS_CHANGED", w.String("status"), to, note)
 	r.notifyTransition(w, to, event)
 	return r.workDetail(r.workRow(w.String("project_id"), w.String("id"), false))

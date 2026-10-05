@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { inScope, projectScope, safeWorkspaceReturn, scopeQuery } from './project-scope'
+import { inScope, projectScope, safeWorkspaceReturn, scopeQuery, projectSummaryReturn } from './project-scope'
 import { personalPath, personalReturnPath } from './workspace-navigation'
 describe('workspace scope and return links', () => {
+  it('风险返回只允许站内项目汇总，并保留统计范围', () => {
+    expect(projectSummaryReturn('/projects/parent?summaryScope=self')).toBe(
+      '/projects/parent?summaryScope=self',
+    )
+    expect(projectSummaryReturn('//evil.example/projects/parent')).toBeNull()
+    expect(projectSummaryReturn('/users?summaryScope=self')).toBeNull()
+  })
   it('keeps whole-project, public and subsystem scopes distinct', () => {
     expect(projectScope({ params: {}, query: {} })).toBeUndefined()
     expect(projectScope({ params: {}, query: { subsystemId: 'PUBLIC' } })).toBeNull()

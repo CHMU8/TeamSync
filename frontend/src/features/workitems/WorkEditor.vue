@@ -393,6 +393,7 @@ function submit() {
         <ElFormItem label="子系统"
           ><ElSelect
             v-model="form.subsystemId"
+            placeholder="项目公共区"
             :disabled="busy || mode === 'edit' || fixedSubsystemId !== undefined"
             @change="changeScope"
             ><ElOption value="" label="项目公共区" /><ElOption

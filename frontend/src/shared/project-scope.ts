@@ -46,3 +46,13 @@ export function workspaceReturnLabel(path: string, fallback = '返回工作项�
   if (url.pathname.endsWith('/plan/workload')) return '返回人员负荷'
   return fallback
 }
+export function projectSummaryReturn(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith('/')) return null
+  const url = new URL(value, 'https://teamsync.invalid')
+  if (url.origin !== 'https://teamsync.invalid' || !/^\/projects\/[A-Za-z0-9-]{1,64}$/.test(url.pathname))
+    return null
+  const query = new URLSearchParams()
+  if (url.searchParams.get('summaryScope') === 'self') query.set('summaryScope', 'self')
+  else query.set('summaryScope', 'descendants')
+  return `${url.pathname}?${query}`
+}

@@ -83,6 +83,7 @@ export interface WorkAttachment {
   createdAt: string
 }
 export interface WorkDetail {
+  delegation?: { principalId: string; principalName: string; roleLabel: string } | null
   item: WorkItem
   parent: WorkSummary | null
   children: WorkSummary[]
