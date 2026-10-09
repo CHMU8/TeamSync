@@ -17,6 +17,7 @@ export const iconPaths = {
   next: ['m9 6 6 6-6 6'],
   edit: ['m15 4 5 5M4 20l1-6L16 3a2 2 0 0 1 3 3L8 19z'],
   document: ['M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6'],
+  download: ['M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5'],
   gantt: ['M4 3v18h17M8 7h6M11 12h8M9 17h5'],
   calendar: ['M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M8 13h2M14 13h2M8 17h2'],
   link: ['m9 15 6-6M8 17l-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M16 7l1-1a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0'],

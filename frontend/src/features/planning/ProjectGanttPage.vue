@@ -154,6 +154,7 @@ const dataGridColumns = computed(() =>
 const draggingColumn = ref<GanttColumnKey | null>(null)
 const importDialog = ref(false),
   importIds = ref<string[]>([])
+const exporting = ref(false)
 const undoHistory = ref<PlanGraph[]>([]),
   redoHistory = ref<PlanGraph[]>([])
 const today = localToday(),
@@ -1037,6 +1038,45 @@ function planAction(key: string) {
   if (key === 'fit') changeZoom('fit')
   if (key === 'focus') focusMode.value = !focusMode.value
 }
+async function downloadPlan(format: string) {
+  if (exporting.value || !project.value || !plan.value || !['xlsx', 'xml'].includes(format)) return
+  exporting.value = true
+  try {
+    if (!(await flushSave())) {
+      ElMessage.warning('计划尚未保存成功，请先处理保存提示，再下载。')
+      return
+    }
+    const context = {
+      projectName: project.value.project.name,
+      projectId: pid(),
+      targetDate: project.value.project.targetDate,
+      revision: plan.value.revision,
+      graph: copyGraph(graph.value),
+      members: members.value,
+      subsystems: subsystems.value,
+    }
+    const { exportGanttExcel, exportGanttProjectXml, ganttExportFilename } =
+      await import('./project-gantt-export')
+    const data =
+      format === 'xlsx' ? new Uint8Array(exportGanttExcel(context)).buffer : exportGanttProjectXml(context)
+    const blob = new Blob([data], {
+      type:
+        format === 'xlsx'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'application/xml;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = ganttExportFilename(context.projectName, format as 'xlsx' | 'xml')
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (cause) {
+    ElMessage.error(`下载失败：${errorMessage(cause)}`)
+  } finally {
+    exporting.value = false
+  }
+}
 watch(() => route.params.id, load, { immediate: true })
 watch(currentScope, () => {
   selectedId.value = ''
@@ -1189,6 +1229,21 @@ onBeforeUnmount(() => {
               @update:model-value="changeZoom"
             />
             <ElButton text @click="showToday">今天</ElButton>
+            <ActionMenu
+              label="下载任务计划"
+              icon="download"
+              text
+              :disabled="exporting || saveState.blocked || !graph.tasks.length"
+              :actions="[
+                { key: 'xlsx', label: 'Excel（.xlsx）', icon: 'document' },
+                { key: 'xml', label: '亿图 / Project（.xml）', icon: 'gantt' },
+              ]"
+              @select="downloadPlan"
+            >
+              <template #extra>
+                <p class="gantt-download-scope">包含全部可访问任务及隐藏列。<br />XML 可在亿图中导入。</p>
+              </template>
+            </ActionMenu>
             <ElPopover placement="bottom-start" trigger="click" :width="270">
               <template #reference
                 ><ElButton class="gantt-columns-trigger"
