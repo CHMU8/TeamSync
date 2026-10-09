@@ -16,4 +16,17 @@ describe('任务表与日期图的空间分配', () => {
     expect(ganttSplitLayout(1097, -5).table).toBeGreaterThanOrEqual(260)
     expect(ganttSplitLayout(0, defaultSplitRatio).table).toBe(0)
   })
+  it('全屏放大表格区域时不在最后一列之后留下空白，多余宽度交还时间轴', () => {
+    const layout = ganttSplitLayout(1900, 0.82, 1320)
+    expect(layout.table).toBe(1320)
+    expect(layout.available - layout.table).toBe(570)
+    expect(ganttSplitLayout(1900, 0.82, 228).table).toBe(228)
+  })
+  it('拉宽备注列或打开属性面板后仍为时间轴保留可视空间', () => {
+    const wideNotes = ganttSplitLayout(1900, 0.9, 2200)
+    expect(wideNotes.available - wideNotes.table).toBe(280)
+    const withProperties = ganttSplitLayout(1100, 0.9, 1320)
+    expect(withProperties.table).toBe(810)
+    expect(withProperties.available - withProperties.table).toBe(280)
+  })
 })

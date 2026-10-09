@@ -44,8 +44,12 @@ import { planTaskTitle, planTaskOwnerId, planTaskStatus, planTargetDiffers } fro
 import {
   ganttColumns,
   ganttColumnStorageKey,
+  defaultGanttNotesWidth,
+  minGanttNotesWidth,
+  maxGanttNotesWidth,
   moveGanttColumn,
   normalizeGanttColumns,
+  resizeGanttNotes,
   toggleGanttColumn,
 } from './project-gantt-columns'
 import type { GanttColumnKey, GanttColumnPreferences } from './project-gantt-columns'
@@ -106,9 +110,16 @@ const viewport = ref<HTMLDivElement | null>(null)
 const tableViewport = ref<HTMLDivElement | null>(null)
 const splitViewport = ref<HTMLDivElement | null>(null)
 const splitWidth = ref(1000)
+const tableScrollbarWidth = ref(0)
 const splitRatio = ref(defaultSplitRatio)
-const splitLayout = computed(() => ganttSplitLayout(splitWidth.value, splitRatio.value))
 const splitDragging = ref<{ pointerId: number; startX: number; startWidth: number } | null>(null)
+const notesResizing = ref<{
+  pointerId: number
+  startX: number
+  startWidth: number
+  startTableWidth: number
+  expandPane: boolean
+} | null>(null)
 const zoom = ref<'day' | 'week' | 'month' | 'fit'>('day')
 const zoomOptions = [
   { value: 'day', label: '日' },
@@ -125,11 +136,18 @@ const columnPicker = computed(() => columnPreferences.value.order.map((key) => c
 const visibleDataColumns = computed(() =>
   columnPreferences.value.order
     .filter((key) => key !== 'task' && columnPreferences.value.visible.includes(key))
-    .map((key) => columnByKey[key]),
+    .map((key) => ({
+      ...columnByKey[key],
+      width: key === 'notes' ? columnPreferences.value.notesWidth : columnByKey[key].width,
+    })),
 )
 const taskWidth = 28 + columnByKey.task.width
 const dataWidth = computed(() => visibleDataColumns.value.reduce((sum, column) => sum + column.width, 0))
 const tableWidth = computed(() => taskWidth + dataWidth.value)
+const tablePaneContentWidth = computed(() => tableWidth.value + tableScrollbarWidth.value)
+const splitLayout = computed(() =>
+  ganttSplitLayout(splitWidth.value, splitRatio.value, tablePaneContentWidth.value),
+)
 const dataGridColumns = computed(() =>
   visibleDataColumns.value.map((column) => `${column.width}px`).join(' '),
 )
@@ -313,6 +331,40 @@ function moveColumnTo(target: GanttColumnKey) {
     void applyColumns(moveGanttColumn(columnPreferences.value, draggingColumn.value, target))
   draggingColumn.value = null
 }
+function startNotesResize(event: PointerEvent) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const handle = event.currentTarget as HTMLElement
+  handle.focus()
+  notesResizing.value = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startWidth: columnPreferences.value.notesWidth,
+    startTableWidth: splitLayout.value.table,
+    expandPane: tablePaneContentWidth.value <= splitLayout.value.table + 1,
+  }
+  handle.setPointerCapture?.(event.pointerId)
+}
+function notesResizeKeydown(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const width =
+    event.key === 'Home'
+      ? minGanttNotesWidth
+      : event.key === 'End'
+        ? maxGanttNotesWidth
+        : columnPreferences.value.notesWidth + (event.key === 'ArrowRight' ? 24 : -24)
+  const previousWidth = columnPreferences.value.notesWidth
+  const table = splitLayout.value.table
+  const expandPane = tablePaneContentWidth.value <= table + 1
+  const next = resizeGanttNotes(columnPreferences.value, width)
+  void applyColumns(next)
+  if (expandPane) {
+    setSplitWidth(table + next.notesWidth - previousWidth)
+    storeSplit()
+  }
+}
 function moveColumnBy(key: GanttColumnKey, direction: -1 | 1) {
   const index = columnPreferences.value.order.indexOf(key),
     target = columnPreferences.value.order[index + direction]
@@ -488,12 +540,18 @@ function attachSizeObserver() {
   const measure = () => {
     splitWidth.value = splitViewport.value?.clientWidth || 1000
     viewportWidth.value = viewport.value?.clientWidth || 500
+    if (tableViewport.value)
+      tableScrollbarWidth.value = Math.max(
+        0,
+        tableViewport.value.offsetWidth - tableViewport.value.clientWidth,
+      )
   }
   measure()
   if (viewport.value) {
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(measure)
       observer.observe(viewport.value)
+      if (tableViewport.value) observer.observe(tableViewport.value)
       if (splitViewport.value) observer.observe(splitViewport.value)
     }
   }
@@ -564,8 +622,16 @@ function changeDuration(id: string, days: number) {
   })
 }
 function select(id: string, open = false) {
+  const changed = selectedId.value !== id
   selectedId.value = id
-  if (open) properties.value = true
+  if (open) {
+    properties.value = true
+    if (changed)
+      void nextTick(() => {
+        const body = document.querySelector<HTMLElement>('.gantt-properties-body')
+        if (body) body.scrollTop = 0
+      })
+  }
 }
 async function openProperty(id: string, field: 'owner' | 'notes' | 'predecessors' | 'successors') {
   select(id, true)
@@ -802,6 +868,16 @@ function startDrag(event: PointerEvent, row: PlanRow, kind: Drag['kind']) {
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
 function pointerMove(event: PointerEvent) {
+  const notes = notesResizing.value
+  if (notes && notes.pointerId === event.pointerId) {
+    columnPreferences.value = resizeGanttNotes(
+      columnPreferences.value,
+      notes.startWidth + event.clientX - notes.startX,
+    )
+    if (notes.expandPane)
+      setSplitWidth(notes.startTableWidth + columnPreferences.value.notesWidth - notes.startWidth)
+    return
+  }
   const split = splitDragging.value
   if (split && split.pointerId === event.pointerId) {
     setSplitWidth(split.startWidth + event.clientX - split.startX)
@@ -815,6 +891,12 @@ function pointerMove(event: PointerEvent) {
   if (drag.days !== days) dragging.value = { ...drag, days }
 }
 function pointerUp(event: PointerEvent) {
+  if (notesResizing.value?.pointerId === event.pointerId) {
+    notesResizing.value = null
+    void applyColumns(columnPreferences.value)
+    storeSplit()
+    return
+  }
   if (splitDragging.value?.pointerId === event.pointerId) {
     splitDragging.value = null
     storeSplit()
@@ -834,6 +916,11 @@ function pointerUp(event: PointerEvent) {
   } else properties.value = true
 }
 function pointerCancel() {
+  if (notesResizing.value) {
+    void applyColumns(columnPreferences.value)
+    storeSplit()
+  }
+  notesResizing.value = null
   dragging.value = null
   splitDragging.value = null
 }
@@ -1176,7 +1263,7 @@ onBeforeUnmount(() => {
           <div
             ref="splitViewport"
             class="gantt-split"
-            :class="{ 'is-resizing': !!splitDragging }"
+            :class="{ 'is-resizing': !!splitDragging, 'is-column-resizing': !!notesResizing }"
             :style="{
               '--day-width': `${dayWidth}px`,
               '--task-width': `${taskWidth}px`,
@@ -1199,7 +1286,27 @@ onBeforeUnmount(() => {
                 <div class="gantt-grid-head">
                   <div class="gantt-task-head gantt-sticky-left"><span>#</span><span>任务</span></div>
                   <div class="gantt-data-head" :style="{ width: `${dataWidth}px` }">
-                    <span v-for="column in visibleDataColumns" :key="column.key">{{ column.label }}</span>
+                    <span v-for="column in visibleDataColumns" :key="column.key">
+                      {{ column.label }}
+                      <span
+                        v-if="column.key === 'notes'"
+                        class="gantt-column-resizer"
+                        role="separator"
+                        aria-label="调整备注列宽"
+                        aria-orientation="vertical"
+                        aria-controls="gantt-task-pane"
+                        :aria-valuenow="column.width"
+                        :aria-valuemin="minGanttNotesWidth"
+                        :aria-valuemax="maxGanttNotesWidth"
+                        tabindex="0"
+                        title="拖动调整备注列宽，双击恢复默认"
+                        @pointerdown.stop="startNotesResize"
+                        @keydown="notesResizeKeydown"
+                        @dblclick.stop="
+                          applyColumns(resizeGanttNotes(columnPreferences, defaultGanttNotesWidth))
+                        "
+                      ></span>
+                    </span>
                   </div>
                 </div>
                 <div class="gantt-rows" :style="{ minHeight: '360px' }">
@@ -1209,7 +1316,7 @@ onBeforeUnmount(() => {
                     class="gantt-grid-row"
                     :class="{ selected: selectedId === row.task.id, summary: row.summary }"
                     :data-task-id="row.task.id"
-                    @click="select(row.task.id)"
+                    @click="select(row.task.id, true)"
                   >
                     <div class="gantt-task-cell gantt-sticky-left">
                       <span class="gantt-row-index">{{ index + 1 }}</span>
@@ -1591,6 +1698,16 @@ onBeforeUnmount(() => {
                   aria-label="属性任务名称"
                   @update:model-value="updateTask(selectedId, { title: $event }, `title-${selectedId}`)"
               /></ElFormItem>
+              <ElFormItem label="备注" class="gantt-note-field"
+                ><ElInput
+                  :model-value="selectedTask.notes"
+                  type="textarea"
+                  :autosize="{ minRows: 7, maxRows: 15 }"
+                  maxlength="2000"
+                  :readonly="!canEdit"
+                  aria-label="计划任务备注"
+                  @update:model-value="updateTask(selectedId, { notes: $event }, `notes-${selectedId}`)"
+              /></ElFormItem>
               <ElFormItem label="任务类型"
                 ><ElSelect
                   :model-value="selectedTask.milestone ? 'milestone' : 'task'"
@@ -1868,16 +1985,6 @@ onBeforeUnmount(() => {
                   天</label
                 >
               </div>
-              <ElFormItem label="备注"
-                ><ElInput
-                  :model-value="selectedTask.notes"
-                  type="textarea"
-                  :rows="3"
-                  maxlength="2000"
-                  :disabled="!canEdit"
-                  aria-label="计划任务备注"
-                  @update:model-value="updateTask(selectedId, { notes: $event }, `notes-${selectedId}`)"
-              /></ElFormItem>
             </div>
             <div v-else class="gantt-properties-empty">选择一个任务，编辑它的日期、负责人和依赖关系。</div>
           </aside>

@@ -246,6 +246,10 @@
 .gantt-split.is-resizing .gantt-viewport {
   pointer-events: none;
 }
+.gantt-split.is-column-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
 .gantt-viewport {
   position: relative;
   min-width: 0;
@@ -307,10 +311,34 @@
 }
 .gantt-task-head > span,
 .gantt-data-head > span {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   border-right: 1px solid #dde5ee;
+}
+.gantt-column-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 8px;
+  z-index: 11;
+  cursor: col-resize;
+  touch-action: none;
+}
+.gantt-column-resizer::after {
+  content: '';
+  position: absolute;
+  inset: 13px 3px;
+  background: #aabbd0;
+  border-radius: 2px;
+}
+.gantt-column-resizer:hover,
+.gantt-column-resizer:focus-visible {
+  background: #dbeafe;
+  outline: 2px solid #5b9ee6;
+  outline-offset: -2px;
 }
 .gantt-task-head > span:nth-child(2) {
   justify-content: flex-start;
@@ -750,7 +778,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: 280px;
+  width: min(400px, calc(100% - 30px));
   border-left: 1px solid #d9e3ee;
   background: #fff;
   box-shadow: -8px 0 24px #2843610c;
@@ -807,6 +835,10 @@
 .gantt-properties .el-textarea__inner {
   font-size: 12px;
   border-radius: 5px;
+}
+.gantt-note-field .el-textarea__inner {
+  line-height: 1.6;
+  resize: none;
 }
 .gantt-property-input {
   width: 100%;
@@ -989,7 +1021,7 @@
 @media (min-width: 1050px) {
   .gantt-properties {
     position: static;
-    width: 280px;
+    width: 400px;
     flex-shrink: 0;
     box-shadow: none;
     max-height: 710px;

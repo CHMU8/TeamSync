@@ -8,7 +8,7 @@ export const ganttColumns = [
   { key: 'successors', label: '后置任务', width: 132 },
   { key: 'priority', label: '优先级', width: 76 },
   { key: 'owner', label: '责任人', width: 110 },
-  { key: 'notes', label: '备注', width: 160 },
+  { key: 'notes', label: '备注', width: 320 },
   { key: 'actualStartDate', label: '实际开始时间', width: 120 },
   { key: 'actualEndDate', label: '实际结束时间', width: 120 },
   { key: 'status', label: '状态', width: 92 },
@@ -23,6 +23,17 @@ export type GanttColumn = (typeof ganttColumns)[number]
 export interface GanttColumnPreferences {
   order: GanttColumnKey[]
   visible: GanttColumnKey[]
+  notesWidth: number
+}
+
+export const minGanttNotesWidth = 160
+export const maxGanttNotesWidth = 1200
+export const defaultGanttNotesWidth = ganttColumns.find((column) => column.key === 'notes')!.width
+
+export function normalizeGanttNotesWidth(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(minGanttNotesWidth, Math.min(maxGanttNotesWidth, Math.round(value)))
+    : defaultGanttNotesWidth
 }
 
 export const defaultGanttColumns: GanttColumnKey[] = ganttColumns.slice(0, 10).map((item) => item.key)
@@ -43,7 +54,15 @@ export function normalizeGanttColumns(value: unknown): GanttColumnPreferences {
   const order: GanttColumnKey[] = ['task', ...savedOrder.filter((key) => key !== 'task')]
   for (const key of allKeys) if (!order.includes(key)) order.push(key)
   const savedVisible = Array.isArray(input.visible) ? unique(input.visible) : defaultGanttColumns
-  return { order, visible: ['task', ...savedVisible.filter((key) => key !== 'task')] }
+  return {
+    order,
+    visible: ['task', ...savedVisible.filter((key) => key !== 'task')],
+    notesWidth: normalizeGanttNotesWidth(input.notesWidth),
+  }
+}
+
+export function resizeGanttNotes(value: GanttColumnPreferences, width: number): GanttColumnPreferences {
+  return { ...value, notesWidth: normalizeGanttNotesWidth(width) }
 }
 
 export function toggleGanttColumn(

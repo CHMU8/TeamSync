@@ -4,10 +4,11 @@ export function normalizeSplitRatio(value: unknown): number {
     ? Math.max(0.1, Math.min(0.9, value))
     : defaultSplitRatio
 }
-export function ganttSplitLayout(width: number, ratio: number) {
+export function ganttSplitLayout(width: number, ratio: number, tableContentWidth = Infinity) {
   const available = Math.max(0, width - 10)
-  const min = Math.min(260, available * 0.4)
-  const max = Math.max(min, available - Math.min(280, available * 0.5))
+  const contentWidth = Number.isFinite(tableContentWidth) ? Math.max(0, tableContentWidth) : Infinity
+  const min = Math.min(260, available * 0.4, contentWidth)
+  const max = Math.max(min, Math.min(contentWidth, available - Math.min(280, available * 0.5)))
   return { available, min, max, table: Math.max(min, Math.min(max, available * normalizeSplitRatio(ratio))) }
 }
 export const ganttLayoutStorageKey = (projectId: string, userId: string) =>
