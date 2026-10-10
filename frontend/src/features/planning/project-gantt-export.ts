@@ -21,7 +21,7 @@ const statusLabels: Record<PlanStatus, string> = {
   PAUSED: '已暂停',
   DONE: '已完成',
 }
-const xml = (value: unknown) =>
+export const escapePlanXml = (value: unknown) =>
   String(value ?? '')
     .replace(/\p{Cc}/gu, (character) => ('\t\n\r'.includes(character) ? character : ''))
     .replace(
@@ -29,6 +29,7 @@ const xml = (value: unknown) =>
       (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!,
     )
     .replace(/\r/g, '&#13;')
+const xml = escapePlanXml
 const tag = (name: string, value: unknown) => `<${name}>${xml(value)}</${name}>`
 const declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const owner = (context: GanttExportContext, task: PlanGraph['tasks'][number]) => {
@@ -40,7 +41,7 @@ const owner = (context: GanttExportContext, task: PlanGraph['tasks'][number]) =>
     : '未分配'
 }
 
-function exportRows(context: GanttExportContext) {
+export function exportRows(context: GanttExportContext) {
   const rows = planRows(context.graph.tasks)
   const counters: number[] = []
   return rows.map((row, index) => {
@@ -50,7 +51,11 @@ function exportRows(context: GanttExportContext) {
   })
 }
 
-export function ganttExportFilename(projectName: string, extension: 'xlsx' | 'xml', date = localToday()) {
+export function ganttExportFilename(
+  projectName: string,
+  extension: 'xlsx' | 'xml' | 'edpx',
+  date = localToday(),
+) {
   const name =
     Array.from(
       projectName

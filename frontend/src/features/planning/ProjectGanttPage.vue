@@ -30,6 +30,7 @@ import {
   defaultSplitRatio,
   ganttLayoutStorageKey,
   ganttSplitLayout,
+  ganttTimelineRailWidth,
   normalizeSplitRatio,
 } from './project-gantt-layout'
 
@@ -112,6 +113,7 @@ const splitViewport = ref<HTMLDivElement | null>(null)
 const splitWidth = ref(1000)
 const tableScrollbarWidth = ref(0)
 const splitRatio = ref(defaultSplitRatio)
+const timelineCollapsed = ref(false)
 const splitDragging = ref<{ pointerId: number; startX: number; startWidth: number } | null>(null)
 const notesResizing = ref<{
   pointerId: number
@@ -133,7 +135,7 @@ const columnByKey = Object.fromEntries(ganttColumns.map((column) => [column.key,
   (typeof ganttColumns)[number]
 >
 const columnPicker = computed(() => columnPreferences.value.order.map((key) => columnByKey[key]))
-const visibleDataColumns = computed(() =>
+const baseDataColumns = computed(() =>
   columnPreferences.value.order
     .filter((key) => key !== 'task' && columnPreferences.value.visible.includes(key))
     .map((key) => ({
@@ -141,12 +143,36 @@ const visibleDataColumns = computed(() =>
       width: key === 'notes' ? columnPreferences.value.notesWidth : columnByKey[key].width,
     })),
 )
-const taskWidth = 28 + columnByKey.task.width
+const baseTaskWidth = 28 + columnByKey.task.width
+const collapsedTableExtra = computed(() =>
+  timelineCollapsed.value
+    ? Math.max(
+        0,
+        splitWidth.value -
+          ganttTimelineRailWidth -
+          tableScrollbarWidth.value -
+          baseTaskWidth -
+          baseDataColumns.value.reduce((sum, column) => sum + column.width, 0),
+      )
+    : 0,
+)
+const visibleDataColumns = computed(() => {
+  const fillKey = baseDataColumns.value.some((column) => column.key === 'notes')
+    ? 'notes'
+    : baseDataColumns.value.at(-1)?.key
+  return baseDataColumns.value.map((column) => ({
+    ...column,
+    width: column.width + (column.key === fillKey ? collapsedTableExtra.value : 0),
+  }))
+})
+const taskWidth = computed(
+  () => baseTaskWidth + (baseDataColumns.value.length ? 0 : collapsedTableExtra.value),
+)
 const dataWidth = computed(() => visibleDataColumns.value.reduce((sum, column) => sum + column.width, 0))
-const tableWidth = computed(() => taskWidth + dataWidth.value)
+const tableWidth = computed(() => taskWidth.value + dataWidth.value)
 const tablePaneContentWidth = computed(() => tableWidth.value + tableScrollbarWidth.value)
 const splitLayout = computed(() =>
-  ganttSplitLayout(splitWidth.value, splitRatio.value, tablePaneContentWidth.value),
+  ganttSplitLayout(splitWidth.value, splitRatio.value, tablePaneContentWidth.value, timelineCollapsed.value),
 )
 const dataGridColumns = computed(() =>
   visibleDataColumns.value.map((column) => `${column.width}px`).join(' '),
@@ -294,6 +320,7 @@ function storeSplit() {
   }
 }
 function setSplitWidth(width: number) {
+  if (timelineCollapsed.value) return
   const layout = splitLayout.value
   splitRatio.value = layout.available
     ? Math.max(layout.min, Math.min(layout.max, width)) / layout.available
@@ -313,6 +340,13 @@ function startSplit(event: PointerEvent) {
 function resetSplit() {
   splitRatio.value = defaultSplitRatio
   storeSplit()
+}
+async function toggleTimeline() {
+  splitDragging.value = null
+  timelineCollapsed.value = !timelineCollapsed.value
+  await nextTick()
+  attachSizeObserver()
+  if (!timelineCollapsed.value) syncVertical('table')
 }
 function splitKeydown(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -340,7 +374,9 @@ function startNotesResize(event: PointerEvent) {
   notesResizing.value = {
     pointerId: event.pointerId,
     startX: event.clientX,
-    startWidth: columnPreferences.value.notesWidth,
+    startWidth:
+      visibleDataColumns.value.find((column) => column.key === 'notes')?.width ||
+      columnPreferences.value.notesWidth,
     startTableWidth: splitLayout.value.table,
     expandPane: tablePaneContentWidth.value <= splitLayout.value.table + 1,
   }
@@ -1039,7 +1075,7 @@ function planAction(key: string) {
   if (key === 'focus') focusMode.value = !focusMode.value
 }
 async function downloadPlan(format: string) {
-  if (exporting.value || !project.value || !plan.value || !['xlsx', 'xml'].includes(format)) return
+  if (exporting.value || !project.value || !plan.value || !['xlsx', 'xml', 'edpx'].includes(format)) return
   exporting.value = true
   try {
     if (!(await flushSave())) {
@@ -1057,18 +1093,24 @@ async function downloadPlan(format: string) {
     }
     const { exportGanttExcel, exportGanttProjectXml, ganttExportFilename } =
       await import('./project-gantt-export')
-    const data =
-      format === 'xlsx' ? new Uint8Array(exportGanttExcel(context)).buffer : exportGanttProjectXml(context)
+    const edpx = format === 'edpx' ? (await import('./project-gantt-edpx')).exportGanttEdpx(context) : null
+    const data = edpx
+      ? new Uint8Array(edpx).buffer
+      : format === 'xlsx'
+        ? new Uint8Array(exportGanttExcel(context)).buffer
+        : exportGanttProjectXml(context)
     const blob = new Blob([data], {
       type:
         format === 'xlsx'
           ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-          : 'application/xml;charset=utf-8',
+          : format === 'edpx'
+            ? 'application/octet-stream'
+            : 'application/xml;charset=utf-8',
     })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = ganttExportFilename(context.projectName, format as 'xlsx' | 'xml')
+    link.download = ganttExportFilename(context.projectName, format as 'xlsx' | 'xml' | 'edpx')
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (cause) {
@@ -1115,11 +1157,6 @@ onBeforeUnmount(() => {
         <RouterLink :to="`/projects/${pid()}`" class="back-link">← 返回项目</RouterLink>
         <h1>{{ project?.project.name || '项目' }} <span>任务时间线</span></h1>
         <p>安排任务日期、依赖和计划进度。</p>
-      </div>
-      <div class="gantt-heading-actions">
-        <ElButton class="canvas-focus-button" @click="focusMode = !focusMode"
-          ><AppIcon name="expand" />{{ focusMode ? '退出专注' : '展开画布' }}</ElButton
-        >
       </div>
     </div>
     <ProjectNavigation v-if="!focusMode" :project-id="pid()" />
@@ -1229,21 +1266,6 @@ onBeforeUnmount(() => {
               @update:model-value="changeZoom"
             />
             <ElButton text @click="showToday">今天</ElButton>
-            <ActionMenu
-              label="下载任务计划"
-              icon="download"
-              text
-              :disabled="exporting || saveState.blocked || !graph.tasks.length"
-              :actions="[
-                { key: 'xlsx', label: 'Excel（.xlsx）', icon: 'document' },
-                { key: 'xml', label: '亿图 / Project（.xml）', icon: 'gantt' },
-              ]"
-              @select="downloadPlan"
-            >
-              <template #extra>
-                <p class="gantt-download-scope">包含全部可访问任务及隐藏列。<br />XML 可在亿图中导入。</p>
-              </template>
-            </ActionMenu>
             <ElPopover placement="bottom-start" trigger="click" :width="270">
               <template #reference
                 ><ElButton class="gantt-columns-trigger"
@@ -1296,12 +1318,32 @@ onBeforeUnmount(() => {
               </div>
             </ElPopover>
             <ActionMenu
+              label="下载任务计划"
+              icon="download"
+              :disabled="exporting || saveState.blocked || !graph.tasks.length"
+              :actions="[
+                { key: 'edpx', label: '亿图原生（.edpx）', icon: 'gantt' },
+                { key: 'xlsx', label: 'Excel（.xlsx）', icon: 'document' },
+                { key: 'xml', label: '亿图 / Project（.xml）', icon: 'gantt' },
+              ]"
+              @select="downloadPlan"
+            >
+              <template #extra>
+                <p class="gantt-download-scope">包含全部可访问任务及隐藏列。</p>
+              </template>
+            </ActionMenu>
+            <ElButton
+              class="canvas-focus-button"
+              :aria-label="focusMode ? '退出专注' : '展开画布'"
+              @click="focusMode = !focusMode"
+              ><AppIcon name="expand" />{{ focusMode ? '退出专注' : '展开画布' }}</ElButton
+            >
+            <ActionMenu
               label="计划与视图设置"
               icon="more"
               :actions="[
                 { key: 'timeline', label: '定位时间轴', icon: 'gantt' },
                 { key: 'fit', label: '适合画布', icon: 'expand' },
-                { key: 'focus', label: focusMode ? '退出专注' : '展开画布', icon: 'expand' },
                 {
                   key: 'schedule',
                   label: '按依赖自动排期',
@@ -1318,7 +1360,11 @@ onBeforeUnmount(() => {
           <div
             ref="splitViewport"
             class="gantt-split"
-            :class="{ 'is-resizing': !!splitDragging, 'is-column-resizing': !!notesResizing }"
+            :class="{
+              'is-resizing': !!splitDragging,
+              'is-column-resizing': !!notesResizing,
+              'is-timeline-collapsed': timelineCollapsed,
+            }"
             :style="{
               '--day-width': `${dayWidth}px`,
               '--task-width': `${taskWidth}px`,
@@ -1556,6 +1602,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div
+              v-show="!timelineCollapsed"
               class="gantt-splitter"
               role="separator"
               tabindex="0"
@@ -1573,6 +1620,7 @@ onBeforeUnmount(() => {
               <span></span>
             </div>
             <div
+              v-show="!timelineCollapsed"
               ref="viewport"
               id="gantt-date-pane"
               class="gantt-viewport gantt-timeline-viewport"
@@ -1715,6 +1763,19 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
+            </div>
+            <div class="gantt-timeline-rail">
+              <button
+                type="button"
+                class="gantt-timeline-toggle"
+                :aria-label="timelineCollapsed ? '展开进度时间轴' : '收起进度时间轴'"
+                :title="timelineCollapsed ? '展开进度时间轴' : '收起进度时间轴'"
+                :aria-expanded="!timelineCollapsed"
+                aria-controls="gantt-date-pane"
+                @click="toggleTimeline"
+              >
+                <AppIcon :name="timelineCollapsed ? 'previous' : 'next'" />
+              </button>
             </div>
           </div>
           <aside v-if="properties" class="gantt-properties" aria-label="任务属性面板">
