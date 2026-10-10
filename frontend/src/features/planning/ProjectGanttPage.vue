@@ -1152,7 +1152,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="project-gantt-page" :class="{ 'gantt-focus': focusMode }" @keydown="keyboard">
-    <div class="gantt-page-heading">
+    <div v-if="!focusMode" class="gantt-page-heading">
       <div>
         <RouterLink :to="`/projects/${pid()}`" class="back-link">← 返回项目</RouterLink>
         <h1>{{ project?.project.name || '项目' }} <span>任务时间线</span></h1>
@@ -1189,171 +1189,173 @@ onBeforeUnmount(() => {
         <ElButton v-if="editError" text @click="editError = ''">关闭提示</ElButton>
       </div>
       <div class="gantt-editor" :class="{ 'has-properties': properties, 'is-readonly': !canEdit }">
-        <div class="gantt-toolbar" role="toolbar" aria-label="计划编辑工具">
-          <div class="gantt-tool-group">
-            <div class="split-action">
-              <ElButton type="primary" :disabled="!canEdit" @click="addTask()"
-                ><AppIcon name="plus" />添加任务</ElButton
+        <div class="gantt-controls">
+          <div class="gantt-toolbar" role="toolbar" aria-label="计划编辑工具">
+            <div class="gantt-tool-group">
+              <div class="split-action">
+                <ElButton type="primary" :disabled="!canEdit" @click="addTask()"
+                  ><AppIcon name="plus" />添加任务</ElButton
+                >
+                <ActionMenu
+                  label="更多新增方式"
+                  :disabled="!canEdit"
+                  icon="down"
+                  :actions="[
+                    {
+                      key: 'child',
+                      label: '添加子任务',
+                      icon: 'plus',
+                      disabled: !selected || selected.task.milestone,
+                    },
+                    { key: 'link', label: '关联现有工作项', icon: 'link' },
+                  ]"
+                  @select="$event === 'child' ? addTask(true) : (importDialog = true)"
+                />
+              </div>
+              <ActionMenu
+                label="任务操作"
+                text
+                :disabled="!selected"
+                :actions="taskActions"
+                @select="taskAction"
+              />
+              <div class="gantt-history-tools">
+                <ElButton
+                  class="icon-button"
+                  :disabled="!canEdit || !undoHistory.length"
+                  aria-label="撤销"
+                  title="撤销 · Ctrl/Cmd + Z"
+                  @click="undo()"
+                  ><AppIcon name="undo"
+                /></ElButton>
+                <ElButton
+                  class="icon-button"
+                  :disabled="!canEdit || !redoHistory.length"
+                  aria-label="重做"
+                  title="重做 · Ctrl/Cmd + Shift + Z"
+                  @click="undo(true)"
+                  ><AppIcon name="redo"
+                /></ElButton>
+              </div>
+            </div>
+            <div
+              class="gantt-save-status"
+              :class="{ 'save-error': saveState.error, 'save-working': saveState.dirty }"
+              role="status"
+              aria-live="polite"
+            >
+              <span class="save-dot"></span>{{ canEdit ? saveLabel : '只读计划' }}
+              <span v-if="canEdit && !saveState.dirty" class="save-revision">修订 {{ plan.revision }}</span>
+              <ElButton v-if="canEdit && saveState.dirty" text :loading="saveState.saving" @click="flushSave"
+                >立即保存</ElButton
+              >
+            </div>
+          </div>
+          <div class="gantt-viewbar" role="toolbar" aria-label="计划视图工具">
+            <ElInput
+              v-model="query"
+              placeholder="查找任务"
+              clearable
+              aria-label="查找计划任务"
+              class="gantt-search"
+            />
+            <div class="gantt-view-controls">
+              <SegmentedControl
+                :model-value="zoom"
+                :options="zoomOptions"
+                label="时间刻度"
+                @update:model-value="changeZoom"
+              />
+              <ElButton text @click="showToday">今天</ElButton>
+              <ElPopover placement="bottom-start" trigger="click" :width="270">
+                <template #reference
+                  ><ElButton class="gantt-columns-trigger"
+                    ><AppIcon name="settings" />显示列
+                    <span class="control-count">{{ columnPreferences.visible.length }}</span></ElButton
+                  ></template
+                >
+                <div class="gantt-column-picker" aria-label="甘特列选择">
+                  <p>选择显示的列；拖动 ⋮⋮ 或用箭头调整顺序。</p>
+                  <div
+                    v-for="(column, index) in columnPicker"
+                    :key="column.key"
+                    class="gantt-column-option"
+                    @dragover.prevent
+                    @drop.prevent="moveColumnTo(column.key)"
+                  >
+                    <span
+                      class="gantt-column-grip"
+                      :draggable="column.key !== 'task'"
+                      :title="column.key === 'task' ? '任务列固定在首位' : '拖动调整顺序'"
+                      @dragstart="draggingColumn = column.key"
+                      @dragend="draggingColumn = null"
+                      >⋮⋮</span
+                    >
+                    <label>
+                      <input
+                        type="checkbox"
+                        :checked="columnPreferences.visible.includes(column.key)"
+                        :disabled="column.key === 'task'"
+                        @change="applyColumns(toggleGanttColumn(columnPreferences, column.key))"
+                      />{{ column.label }}
+                    </label>
+                    <button
+                      type="button"
+                      :disabled="index < 2"
+                      :aria-label="`上移${column.label}`"
+                      @click="moveColumnBy(column.key, -1)"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="index < 1 || index === columnPicker.length - 1"
+                      :aria-label="`下移${column.label}`"
+                      @click="moveColumnBy(column.key, 1)"
+                    >
+                      ↓
+                    </button>
+                  </div>
+                </div>
+              </ElPopover>
+              <ActionMenu
+                label="下载任务计划"
+                icon="download"
+                :disabled="exporting || saveState.blocked || !graph.tasks.length"
+                :actions="[
+                  { key: 'edpx', label: '亿图原生（.edpx）', icon: 'gantt' },
+                  { key: 'xlsx', label: 'Excel（.xlsx）', icon: 'document' },
+                  { key: 'xml', label: '亿图 / Project（.xml）', icon: 'gantt' },
+                ]"
+                @select="downloadPlan"
+              >
+                <template #extra>
+                  <p class="gantt-download-scope">包含全部可访问任务及隐藏列。</p>
+                </template>
+              </ActionMenu>
+              <ElButton
+                class="canvas-focus-button"
+                :aria-label="focusMode ? '退出专注' : '展开画布'"
+                @click="focusMode = !focusMode"
+                ><AppIcon name="expand" />{{ focusMode ? '退出专注' : '展开画布' }}</ElButton
               >
               <ActionMenu
-                label="更多新增方式"
-                :disabled="!canEdit"
-                icon="down"
+                label="计划与视图设置"
+                icon="more"
                 :actions="[
+                  { key: 'timeline', label: '定位时间轴', icon: 'gantt' },
+                  { key: 'fit', label: '适合画布', icon: 'expand' },
                   {
-                    key: 'child',
-                    label: '添加子任务',
-                    icon: 'plus',
-                    disabled: !selected || selected.task.milestone,
+                    key: 'schedule',
+                    label: '按依赖自动排期',
+                    icon: 'calendar',
+                    divided: true,
+                    disabled: !canEdit || !graph.dependencies.length,
                   },
-                  { key: 'link', label: '关联现有工作项', icon: 'link' },
                 ]"
-                @select="$event === 'child' ? addTask(true) : (importDialog = true)"
+                @select="planAction"
               />
             </div>
-            <ActionMenu
-              label="任务操作"
-              text
-              :disabled="!selected"
-              :actions="taskActions"
-              @select="taskAction"
-            />
-            <div class="gantt-history-tools">
-              <ElButton
-                class="icon-button"
-                :disabled="!canEdit || !undoHistory.length"
-                aria-label="撤销"
-                title="撤销 · Ctrl/Cmd + Z"
-                @click="undo()"
-                ><AppIcon name="undo"
-              /></ElButton>
-              <ElButton
-                class="icon-button"
-                :disabled="!canEdit || !redoHistory.length"
-                aria-label="重做"
-                title="重做 · Ctrl/Cmd + Shift + Z"
-                @click="undo(true)"
-                ><AppIcon name="redo"
-              /></ElButton>
-            </div>
-          </div>
-          <div
-            class="gantt-save-status"
-            :class="{ 'save-error': saveState.error, 'save-working': saveState.dirty }"
-            role="status"
-            aria-live="polite"
-          >
-            <span class="save-dot"></span>{{ canEdit ? saveLabel : '只读计划' }}
-            <span v-if="canEdit && !saveState.dirty" class="save-revision">修订 {{ plan.revision }}</span>
-            <ElButton v-if="canEdit && saveState.dirty" text :loading="saveState.saving" @click="flushSave"
-              >立即保存</ElButton
-            >
-          </div>
-        </div>
-        <div class="gantt-viewbar" role="toolbar" aria-label="计划视图工具">
-          <ElInput
-            v-model="query"
-            placeholder="查找任务"
-            clearable
-            aria-label="查找计划任务"
-            class="gantt-search"
-          />
-          <div class="gantt-view-controls">
-            <SegmentedControl
-              :model-value="zoom"
-              :options="zoomOptions"
-              label="时间刻度"
-              @update:model-value="changeZoom"
-            />
-            <ElButton text @click="showToday">今天</ElButton>
-            <ElPopover placement="bottom-start" trigger="click" :width="270">
-              <template #reference
-                ><ElButton class="gantt-columns-trigger"
-                  ><AppIcon name="settings" />显示列
-                  <span class="control-count">{{ columnPreferences.visible.length }}</span></ElButton
-                ></template
-              >
-              <div class="gantt-column-picker" aria-label="甘特列选择">
-                <p>选择显示的列；拖动 ⋮⋮ 或用箭头调整顺序。</p>
-                <div
-                  v-for="(column, index) in columnPicker"
-                  :key="column.key"
-                  class="gantt-column-option"
-                  @dragover.prevent
-                  @drop.prevent="moveColumnTo(column.key)"
-                >
-                  <span
-                    class="gantt-column-grip"
-                    :draggable="column.key !== 'task'"
-                    :title="column.key === 'task' ? '任务列固定在首位' : '拖动调整顺序'"
-                    @dragstart="draggingColumn = column.key"
-                    @dragend="draggingColumn = null"
-                    >⋮⋮</span
-                  >
-                  <label>
-                    <input
-                      type="checkbox"
-                      :checked="columnPreferences.visible.includes(column.key)"
-                      :disabled="column.key === 'task'"
-                      @change="applyColumns(toggleGanttColumn(columnPreferences, column.key))"
-                    />{{ column.label }}
-                  </label>
-                  <button
-                    type="button"
-                    :disabled="index < 2"
-                    :aria-label="`上移${column.label}`"
-                    @click="moveColumnBy(column.key, -1)"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="index < 1 || index === columnPicker.length - 1"
-                    :aria-label="`下移${column.label}`"
-                    @click="moveColumnBy(column.key, 1)"
-                  >
-                    ↓
-                  </button>
-                </div>
-              </div>
-            </ElPopover>
-            <ActionMenu
-              label="下载任务计划"
-              icon="download"
-              :disabled="exporting || saveState.blocked || !graph.tasks.length"
-              :actions="[
-                { key: 'edpx', label: '亿图原生（.edpx）', icon: 'gantt' },
-                { key: 'xlsx', label: 'Excel（.xlsx）', icon: 'document' },
-                { key: 'xml', label: '亿图 / Project（.xml）', icon: 'gantt' },
-              ]"
-              @select="downloadPlan"
-            >
-              <template #extra>
-                <p class="gantt-download-scope">包含全部可访问任务及隐藏列。</p>
-              </template>
-            </ActionMenu>
-            <ElButton
-              class="canvas-focus-button"
-              :aria-label="focusMode ? '退出专注' : '展开画布'"
-              @click="focusMode = !focusMode"
-              ><AppIcon name="expand" />{{ focusMode ? '退出专注' : '展开画布' }}</ElButton
-            >
-            <ActionMenu
-              label="计划与视图设置"
-              icon="more"
-              :actions="[
-                { key: 'timeline', label: '定位时间轴', icon: 'gantt' },
-                { key: 'fit', label: '适合画布', icon: 'expand' },
-                {
-                  key: 'schedule',
-                  label: '按依赖自动排期',
-                  icon: 'calendar',
-                  divided: true,
-                  disabled: !canEdit || !graph.dependencies.length,
-                },
-              ]"
-              @select="planAction"
-            />
           </div>
         </div>
         <div class="gantt-workspace">
