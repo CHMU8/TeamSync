@@ -2,8 +2,9 @@
 import { useRoute } from 'vue-router'
 import { projectScope, scopeQuery } from './project-scope'
 import AppIcon from './AppIcon.vue'
+import ProjectScopeSelector from './ProjectScopeSelector.vue'
 import { projectPlanPath } from './workspace-navigation'
-defineProps<{ projectId: string }>()
+defineProps<{ projectId: string; scopeDisabled?: boolean }>()
 const route = useRoute()
 </script>
 
@@ -23,6 +24,9 @@ const route = useRoute()
         ><AppIcon name="users" />人员负荷</RouterLink
       >
     </nav>
-    <p>时间线安排任务日期；人员负荷安排每日计划工时。</p>
+    <ProjectScopeSelector :project-id="projectId" :disabled="scopeDisabled" />
+    <p title="时间线安排任务日期；人员负荷安排每日计划工时。">
+      时间线安排任务日期；人员负荷安排每日计划工时。
+    </p>
   </div>
 </template>

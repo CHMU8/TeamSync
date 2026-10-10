@@ -770,10 +770,35 @@ button:focus-visible {
 .plan-view-navigation {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
   gap: 12px;
-  margin: -8px 0 22px;
+  margin: -8px 0 16px;
+}
+.plan-view-navigation .workspace-view-switch {
+  flex-shrink: 0;
+  width: auto;
+}
+.plan-view-navigation .project-scope-selector {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0;
+}
+.plan-view-navigation .project-scope-selector > label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.plan-view-navigation .project-scope-selector .el-select {
+  flex: 0 1 220px;
+  width: 220px;
+  min-width: 140px;
+}
+.plan-view-navigation .project-scope-selector .field-help {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .plan-view-navigation p,
 .workspace-view-help {
@@ -783,7 +808,13 @@ button:focus-visible {
   line-height: 1.7;
 }
 .plan-view-navigation p {
+  flex: 1 1 0;
+  min-width: 0;
   margin: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .workspace-view-switch {
   display: inline-flex;
@@ -811,6 +842,7 @@ button:focus-visible {
 @media (max-width: 760px) {
   .plan-view-navigation {
     margin-top: -4px;
+    flex-wrap: wrap;
     gap: 10px;
   }
   .workspace-view-switch {
@@ -822,7 +854,7 @@ button:focus-visible {
     font-size: 12px;
   }
   .plan-view-navigation p {
-    font-size: 11px;
+    display: none;
   }
 }
 

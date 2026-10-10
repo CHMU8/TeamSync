@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import StatusBadge from '../../shared/StatusBadge.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
-import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope, inScope } from '../../shared/project-scope'
 import PlanNavigation from '../../shared/PlanNavigation.vue'
 import AppIcon from '../../shared/AppIcon.vue'
@@ -454,8 +453,7 @@ async function saveSettings() {
       </div>
     </div>
     <ProjectNavigation :project-id="projectId()" />
-    <PlanNavigation :project-id="projectId()" />
-    <ProjectScopeSelector :project-id="projectId()" :disabled="saving" />
+    <PlanNavigation :project-id="projectId()" :scope-disabled="saving" />
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElSkeleton v-if="busy" :rows="7" animated class="state-card" />
     <template v-else-if="schedule && project">

@@ -4,7 +4,6 @@ import { statusPresentation } from '../../shared/status-presentation'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
-import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { projectScope, inScope } from '../../shared/project-scope'
 import PlanNavigation from '../../shared/PlanNavigation.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
@@ -1160,8 +1159,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <ProjectNavigation v-if="!focusMode" :project-id="pid()" />
-    <PlanNavigation v-if="!focusMode" :project-id="pid()" />
-    <ProjectScopeSelector v-if="!focusMode" :project-id="pid()" :disabled="saveState.saving" />
+    <PlanNavigation v-if="!focusMode" :project-id="pid()" :scope-disabled="saveState.saving" />
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="loadError" class="state-card">
       <ElAlert :title="loadError" type="error" :closable="false" show-icon /><ElButton @click="load"
