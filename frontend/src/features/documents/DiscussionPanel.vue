@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { randomUuid } from '../../shared/uuid'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElOption, ElPagination, ElSelect, ElSkeleton, ElTag } from 'element-plus'
@@ -31,7 +32,7 @@ const form = reactive({
   body: '',
   mentionUserIds: [] as string[],
   anchorLine: null as number | null,
-  requestKey: globalThis.crypto.randomUUID(),
+  requestKey: randomUuid(),
 })
 let requestId = 0
 async function load() {
@@ -59,11 +60,11 @@ function reply(comment: Comment) {
     ? comments.value.find((item) => item.id === comment.parentId) || comment
     : comment
   form.anchorLine = null
-  form.requestKey = globalThis.crypto.randomUUID()
+  form.requestKey = randomUuid()
 }
 function cancelReply() {
   replyTo.value = null
-  form.requestKey = globalThis.crypto.randomUUID()
+  form.requestKey = randomUuid()
 }
 watch(
   () => props.selectedLine,
@@ -85,7 +86,7 @@ watch(
 watch(
   () => [form.body, form.mentionUserIds.join(','), form.anchorLine],
   () => {
-    form.requestKey = globalThis.crypto.randomUUID()
+    form.requestKey = randomUuid()
   },
 )
 async function submit() {
@@ -113,7 +114,7 @@ async function submit() {
       body: '',
       mentionUserIds: [],
       anchorLine: null,
-      requestKey: globalThis.crypto.randomUUID(),
+      requestKey: randomUuid(),
     })
     replyTo.value = null
     await load()

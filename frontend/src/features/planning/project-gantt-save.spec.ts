@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../shared/http'
 import { newPlanTask } from './project-gantt'
 import { PlanSaveQueue } from './project-gantt-save'
@@ -19,8 +19,25 @@ const response = (input: SaveProjectGantt): ProjectGanttPlan => ({
   updatedAt: null,
   updatedBy: null,
 })
+afterEach(() => vi.unstubAllGlobals())
 
 describe('项目甘特保存队列', () => {
+  it('HTTP 环境下可生成保存请求编号，网络失败重试仍沿用同一编号', async () => {
+    const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto)
+    vi.stubGlobal('crypto', { getRandomValues })
+    const save = vi
+      .fn<(input: SaveProjectGantt) => Promise<ProjectGanttPlan>>()
+      .mockRejectedValueOnce(new Error('连接中断'))
+      .mockImplementation(async (input) => response(input))
+    const queue = new PlanSaveQueue(initial(), save, vi.fn(), vi.fn())
+    queue.update({ tasks: [newPlanTask('a', '2026-10-12')], dependencies: [] })
+    expect(await queue.flush()).toBe(false)
+    expect(await queue.flush()).toBe(true)
+    const first = save.mock.calls[0]![0].requestKey
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(save.mock.calls[1]![0].requestKey).toBe(first)
+    expect(queue.state.dirty).toBe(false)
+  })
   it('保存期间的后续编辑按新的修订号继续提交，旧响应不会覆盖新内容', async () => {
     let resolve!: (plan: ProjectGanttPlan) => void
     const save = vi

@@ -75,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount())
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 async function render() {
   const router = createRouter({
@@ -110,6 +111,26 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await flushPromises()
 }
 describe('工作项反馈与流转上下文', () => {
+  it('HTTP 环境缺少 randomUUID 时仍可打开详情、切换任务并提交反馈', async () => {
+    const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto)
+    vi.stubGlobal('crypto', { getRandomValues })
+    const { wrapper, router } = await render()
+    expect(wrapper.text()).toContain('任务 a')
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('任务 a 的反馈')
+    await click(wrapper, '发表反馈')
+    const first = vi.mocked(createWorkComment).mock.calls[0]![2].requestKey
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    await router.push('/projects/p/work-items/b')
+    await flushPromises()
+    expect(wrapper.text()).toContain('任务 b')
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('任务 b 的反馈')
+    await click(wrapper, '发表反馈')
+    expect(createWorkComment).toHaveBeenLastCalledWith(
+      'p',
+      'b',
+      expect.objectContaining({ body: '任务 b 的反馈', requestKey: expect.not.stringMatching(`^${first}$`) }),
+    )
+  })
   it('继续填写时阻止路由和角色切换，原反馈只提交到原工作项', async () => {
     vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
     const { wrapper, router } = await render()

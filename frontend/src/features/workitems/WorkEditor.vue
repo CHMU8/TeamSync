@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { randomUuid } from '../../shared/uuid'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
@@ -156,14 +157,14 @@ function canQueue(file: File): boolean {
 async function queueImage(file: File): Promise<string> {
   if (!canQueue(file)) throw new Error(error.value)
   const url = URL.createObjectURL(file)
-  pendingFiles.value.push({ id: globalThis.crypto.randomUUID(), file, inline: true, previewUrl: url })
+  pendingFiles.value.push({ id: randomUuid(), file, inline: true, previewUrl: url })
   return url
 }
 function queueAttachments(event: Event) {
   const input = event.target as HTMLInputElement
   for (const file of input.files || []) {
     if (!canQueue(file)) break
-    pendingFiles.value.push({ id: globalThis.crypto.randomUUID(), file, inline: false, previewUrl: null })
+    pendingFiles.value.push({ id: randomUuid(), file, inline: false, previewUrl: null })
   }
   input.value = ''
 }

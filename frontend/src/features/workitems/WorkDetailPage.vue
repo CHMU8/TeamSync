@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { randomUuid } from '../../shared/uuid'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import type { MenuAction } from '../../shared/icons'
@@ -110,7 +111,7 @@ const replyTo = ref<WorkComment | null>(null)
 const commentForm = reactive({
   body: '',
   mentionUserIds: [] as string[],
-  requestKey: globalThis.crypto.randomUUID(),
+  requestKey: randomUuid(),
 })
 const transitionForm = reactive<TransitionInput>({
   toStatus: '',
@@ -188,7 +189,7 @@ function resetContext() {
   dependencyOptions.value = []
   duplicateOptions.value = []
   replyTo.value = null
-  Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: globalThis.crypto.randomUUID() })
+  Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: randomUuid() })
   dialogError.value = ''
 }
 onBeforeRouteLeave(canLeave)
@@ -549,7 +550,7 @@ function reply(comment: WorkComment) {
   replyTo.value = comment.parentId
     ? comments.value.find((item) => item.id === comment.parentId) || comment
     : comment
-  commentForm.requestKey = globalThis.crypto.randomUUID()
+  commentForm.requestKey = randomUuid()
 }
 async function postComment() {
   const target = currentTarget()
@@ -567,7 +568,7 @@ async function postComment() {
       requestKey: commentForm.requestKey,
       mentionUserIds: commentForm.mentionUserIds,
     })
-    Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: globalThis.crypto.randomUUID() })
+    Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: randomUuid() })
     replyTo.value = null
     await loadComments()
   } catch (cause) {
@@ -613,7 +614,7 @@ watch(
 watch(
   () => [commentForm.body, commentForm.mentionUserIds.join(',')],
   () => {
-    commentForm.requestKey = globalThis.crypto.randomUUID()
+    commentForm.requestKey = randomUuid()
   },
 )
 </script>

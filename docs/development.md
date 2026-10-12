@@ -18,6 +18,8 @@ npm run dev
 
 独立启动命令 `npm run dev:api` 构建并运行 Go 服务，`npm run dev:web` 启动 Vite。独立启动不会自动迁移或初始化开发账号。初始化真实管理员时，填写 `TEAMSYNC_BOOTSTRAP_*` 后显式执行 `npm run account:bootstrap`；非空账号库保持原样。
 
+浏览器兼容性验收需覆盖内网 HTTP，不能只验证 localhost。任务与请求编号统一使用 `shared/uuid.ts`：优先调用原生 `crypto.randomUUID()`，不可用时用 `crypto.getRandomValues()` 生成 UUID v4。不要在页面初始化、反馈或计划保存中直接调用仅安全上下文提供的 `randomUUID()`，也不要使用弱随机数替代。回归检查包括 HTTP 环境下打开详情、切换任务后反馈编号更新，以及计划保存失败时沿用原编号重试。
+
 保留 `SPRING_PROFILES_ACTIVE=postgresql/mysql` 和 JDBC 形式 URL 是为了兼容既有 `.env`。Go 会转换为对应驱动 DSN，运行时不依赖 Spring。`TEAMSYNC_WEB_DIR` 非空时，同一个 Go 进程提供构建后的 Vue 页面和 API。
 
 ## 日常验证

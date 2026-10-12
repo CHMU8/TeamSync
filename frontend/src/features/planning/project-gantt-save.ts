@@ -1,3 +1,4 @@
+import { randomUuid } from '../../shared/uuid'
 import { ApiError, errorMessage } from '../../shared/http'
 import { copyGraph, validatePlan } from './project-gantt'
 import { graphPayload } from './project-gantt-api'
@@ -23,7 +24,7 @@ export class PlanSaveQueue {
     private save: (input: SaveProjectGantt) => Promise<ProjectGanttPlan>,
     private applied: (plan: ProjectGanttPlan) => void,
     private changed: (state: PlanSaveState) => void,
-    private makeKey = () => crypto.randomUUID(),
+    private makeKey = () => randomUuid(),
   ) {
     this.revision = plan.revision
     this.graph = copyGraph(plan)

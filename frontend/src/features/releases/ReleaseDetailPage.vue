@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { randomUuid } from '../../shared/uuid'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
@@ -333,7 +334,7 @@ function openPublish() {
   Object.assign(publication, {
     releaseNotes: detail.value.release.releaseNotes,
     exceptionReason: '',
-    requestKey: crypto.randomUUID(),
+    requestKey: randomUuid(),
   })
   publicationBaseline.value = JSON.stringify([publication.releaseNotes, publication.exceptionReason])
   actionError.value = ''

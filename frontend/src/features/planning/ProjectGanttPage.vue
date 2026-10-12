@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { randomUuid } from '../../shared/uuid'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import { statusPresentation } from '../../shared/status-presentation'
 import ActionMenu from '../../shared/ActionMenu.vue'
@@ -705,7 +706,7 @@ async function addTask(child = false) {
     ElMessage.warning('请选择没有依赖关系的普通任务作为上级')
     return
   }
-  const id = crypto.randomUUID()
+  const id = randomUuid()
   commit((next) =>
     next.tasks.push(
       newPlanTask(id, today, parent?.id || null, parent ? parent.subsystemId : currentScope.value || null),
@@ -853,7 +854,7 @@ function importWork() {
   const imported: string[] = []
   commit((next) => {
     for (const work of scopedWorks.value.filter((item) => importIds.value.includes(item.id))) {
-      const id = crypto.randomUUID()
+      const id = randomUuid()
       imported.push(id)
       const task = newPlanTask(id, work.targetDate || today, null, work.subsystemId)
       task.title = work.title
