@@ -39,6 +39,7 @@ import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
+import { workPlanTaskUrl } from '../workitems/work-plan'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
 import type { PlanGraph, PlanStatus, PlanTask, ProjectGanttPlan } from './project-gantt-api'
 import { planTaskTitle, planTaskOwnerId, planTaskStatus, planTargetDiffers } from './plan-source'
@@ -563,6 +564,7 @@ async function load() {
     attachSizeObserver()
     if (tableViewport.value) tableViewport.value.scrollLeft = 0
     await showTimeline()
+    await focusTaskFromRoute()
   } catch (cause) {
     if (ticket === loadVersion) {
       loadError.value = errorMessage(cause)
@@ -668,6 +670,37 @@ function select(id: string, open = false) {
         const body = document.querySelector<HTMLElement>('.gantt-properties-body')
         if (body) body.scrollTop = 0
       })
+  }
+}
+async function focusTaskFromRoute() {
+  const id = route.query.taskId
+  if (typeof id !== 'string' || !id || busy.value) return
+  const task = graph.value.tasks.find(
+    (item) => item.id === id && inScope(item.subsystemId, currentScope.value),
+  )
+  if (!task) {
+    editError.value = '关联计划任务已移除或当前不可访问，请重新查看工作项的关联计划。'
+    return
+  }
+  query.value = ''
+  const expanded = new Set(collapsed.value)
+  let parent = task.parentId
+  while (parent) {
+    expanded.delete(parent)
+    parent = graph.value.tasks.find((item) => item.id === parent)?.parentId || null
+  }
+  collapsed.value = expanded
+  select(id, true)
+  await nextTick()
+  const index = shownRows.value.findIndex((row) => row.task.id === id)
+  if (index >= 0) {
+    if (tableViewport.value) tableViewport.value.scrollTop = index * rowHeight
+    if (viewport.value) {
+      viewport.value.scrollTop = index * rowHeight
+      const row = shownRows.value[index]!
+      if (row.startDate)
+        viewport.value.scrollLeft = Math.max(0, barLeft(row) - viewport.value.clientWidth / 3)
+    }
   }
 }
 async function openProperty(id: string, field: 'owner' | 'notes' | 'predecessors' | 'successors') {
@@ -1126,6 +1159,12 @@ watch(currentScope, () => {
   importDialog.value = false
   properties.value = false
 })
+watch(
+  () => [route.query.taskId, currentScope.value],
+  () => {
+    void focusTaskFromRoute()
+  },
+)
 watch(focusMode, async () => {
   await nextTick()
   attachSizeObserver()
@@ -2025,7 +2064,10 @@ onBeforeUnmount(() => {
               ></ElFormItem>
               <RouterLink
                 v-if="selectedTask.sourceWorkId"
-                :to="workUrl(pid(), selectedTask.sourceWorkId)"
+                :to="{
+                  path: workUrl(pid(), selectedTask.sourceWorkId),
+                  query: { from: workPlanTaskUrl(pid(), selectedTask) },
+                }"
                 class="gantt-source-link"
                 >{{ selectedTask.sourceWorkKey || '查看工作项' }} ·
                 {{ workStatusLabel(selectedTask.sourceWorkStatus || '') }} ↗</RouterLink

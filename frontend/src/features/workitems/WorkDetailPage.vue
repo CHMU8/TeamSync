@@ -53,6 +53,7 @@ import type { PendingWorkFile } from './pending'
 import { transitionLabel, workHistoryLabel, workNextStep } from './workflow'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
+const WorkPlanPanel = defineAsyncComponent(() => import('./WorkPlanPanel.vue'))
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -134,7 +135,8 @@ const blockForm = reactive({ blocked: false, reason: '' })
 const transitionBaseline = ref('')
 const transitionSnapshot = () => JSON.stringify({ ...transitionForm, revision: 0 })
 const pendingUploads = ref(0)
-const busySaving = computed(() => saving.value || pendingUploads.value > 0)
+const planSaving = ref(false)
+const busySaving = computed(() => saving.value || pendingUploads.value > 0 || planSaving.value)
 const actionDirty = computed(
   () =>
     (transitionDialog.value && transitionSnapshot() !== transitionBaseline.value) ||
@@ -761,6 +763,12 @@ watch(
           </div>
         </dl>
       </article>
+      <WorkPlanPanel
+        v-if="detail.item.type === 'TASK'"
+        :key="detail.item.id"
+        :item="detail.item"
+        @busy="planSaving = $event"
+      />
       <article v-if="detail.children.length" class="detail-panel section-panel">
         <h2>拆分工作项</h2>
         <div class="attachment-list">
