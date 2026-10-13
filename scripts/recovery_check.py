@@ -288,18 +288,23 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
                            f"GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA teamsync TO {role}")
             for table in immutable:
                 database.query(f'REVOKE UPDATE,DELETE ON teamsync.{table} FROM {role}')
+            database.query(f'REVOKE INSERT,DELETE ON teamsync.ts_work_number_counter FROM {role}')
         else:
             database.query(f"CREATE USER '{runtime_user}'@'127.0.0.1' IDENTIFIED BY '{runtime_password}'")
             for schema, table in database.table_names():
                 if table.lower() == 'flyway_schema_history':
                     continue
                 rights = 'SELECT,INSERT' if table in immutable else 'SELECT,INSERT,UPDATE,DELETE'
+                if table == 'ts_work_number_counter':
+                    rights = 'SELECT,UPDATE'
                 database.query(f'GRANT {rights} ON {ops.identifier(schema, vendor)}.{ops.identifier(table, vendor)} '
                                f"TO '{runtime_user}'@'127.0.0.1'")
     runtime = dict(recovered, username=runtime_user, password=runtime_password)
     with ops.Database(runtime) as restricted:
         protected_statements = [('SELECT COUNT(*) FROM teamsync_meta.flyway_schema_history' if vendor == 'postgresql'
                                  else 'SELECT COUNT(*) FROM flyway_schema_history')]
+        protected_statements.extend([f'DELETE FROM {prefix}ts_work_number_counter WHERE 1=0',
+                                     f'INSERT INTO {prefix}ts_work_number_counter(id,last_number) SELECT 2,0 WHERE 1=0'])
         for table in sorted(immutable):
             column = 'project_id' if table in ('ts_schedule_version', 'ts_schedule_allocation') else 'release_id' if table == 'ts_release_publication' else 'id'
             protected_statements.extend([f'UPDATE {prefix}{table} SET {column}={column} WHERE 1=0',

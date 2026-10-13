@@ -20,7 +20,7 @@ import { listProjectTree } from '../projects/api'
 import type { Project } from '../projects/api'
 import { errorMessage } from '../../shared/http'
 import { fixedVersionUrl } from '../documents/api'
-import { workUrl } from '../workitems/api'
+import { workLocation, workLabel } from '../workitems/api'
 import {
   completeTodo,
   announceInboxChange,
@@ -539,23 +539,16 @@ onUnmounted(() => {
           </div>
           <div class="inbox-row-subject">
             <RouterLink
-              :to="{
-                path: workUrl(item.projectId, item.itemId),
-                query: { from: notificationReturn },
-              }"
+              :to="workLocation(item.projectId, item.itemId, item.workNumber, notificationReturn)"
               >{{ item.itemTitle }}</RouterLink
             >
-            <p>{{ item.itemKey }} · {{ workEventLabel(item.eventType, item.itemType) }}</p>
+            <p>{{ workLabel(item) }} · {{ workEventLabel(item.eventType, item.itemType) }}</p>
           </div>
           <time class="inbox-row-time" :datetime="item.createdAt">{{
             new Date(item.createdAt).toLocaleString('zh-CN')
           }}</time>
           <div class="inbox-actions">
-            <RouterLink
-              :to="{
-                path: workUrl(item.projectId, item.itemId),
-                query: { from: notificationReturn },
-              }"
+            <RouterLink :to="workLocation(item.projectId, item.itemId, item.workNumber, notificationReturn)"
               ><ElButton text size="small">查看工作项</ElButton></RouterLink
             ><ElButton
               v-if="!item.readAt"

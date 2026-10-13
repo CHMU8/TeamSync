@@ -119,6 +119,7 @@ def grants(config, backup_config):
             sql = f'GRANT USAGE ON SCHEMA teamsync TO {role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA teamsync TO {role}; '
             for table in immutable:
                 sql += f'REVOKE UPDATE,DELETE ON teamsync.{table} FROM {role}; '
+            sql += f'REVOKE INSERT,DELETE ON teamsync.ts_work_number_counter FROM {role}; '
             sql += f'REVOKE ALL ON SCHEMA teamsync_meta FROM {role}; REVOKE ALL ON ALL TABLES IN SCHEMA teamsync_meta FROM {role}'
             database.query(sql)
         else:

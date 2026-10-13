@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import { workIsOverdue } from '../../shared/status-presentation'
 import type { WorkSummary } from './api'
+import { workLabel } from './api'
 import { transitionLabel } from './workflow'
 const props = withDefaults(
   defineProps<{
@@ -96,7 +97,7 @@ const nextAction = (item: WorkSummary) =>
           <div>
             <strong>{{ item.title }}</strong
             ><span class="work-table-key"
-              >{{ item.itemKey }}<span v-if="item.blocked" class="inline-risk"> · 阻塞</span></span
+              >{{ workLabel(item) }}<span v-if="item.blocked" class="inline-risk"> · 阻塞</span></span
             >
           </div>
         </div>

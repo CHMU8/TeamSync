@@ -7,7 +7,7 @@ import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-
 import { personalReturnPath } from '../../shared/workspace-navigation'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { flushPendingInputs, registerContextLeaveCheck } from '../../shared/navigation-guards'
 import {
   ElAlert,
@@ -16,6 +16,7 @@ import {
   ElEmpty,
   ElInput,
   ElMessageBox,
+  ElMessage,
   ElOption,
   ElPagination,
   ElSelect,
@@ -23,6 +24,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import { copyText } from '../../shared/clipboard'
 import { renderMarkdown } from '../../shared/markdown'
 import { useAuthStore } from '../auth/store'
 import type { AccountOption } from '../accounts/api'
@@ -47,6 +49,7 @@ import {
   workPreviewUrl,
   workStatusLabel,
   workUrl,
+  workLabel,
 } from './api'
 import type { TransitionInput, WorkComment, WorkDetail, WorkInput, WorkSummary } from './api'
 import type { PendingWorkFile } from './pending'
@@ -55,13 +58,15 @@ const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextE
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 const WorkPlanPanel = defineAsyncComponent(() => import('./WorkPlanPanel.vue'))
 
+const props = defineProps<{ context?: { projectId: string; itemId: string }; initialDetail?: WorkDetail }>()
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
-const projectId = () => String(route.params.id)
-const itemId = () => String(route.params.itemId)
+const projectId = () => props.context?.projectId || String(route.params.id)
+const itemId = () => props.context?.itemId || String(route.params.itemId)
 const detail = ref<WorkDetail | null>(null)
 const returnPath = computed(() => {
-  const from = route.query.from
+  const from = route.query.from || (route.fullPath && router.options.history.state.workReturn)
   const workspace = personalReturnPath(from)
   if (workspace) return workspace
   const list = `/projects/${projectId()}/work-items`
@@ -196,7 +201,12 @@ function resetContext() {
 }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate(async (to, from) => {
-  if (to.params.id === from.params.id && to.params.itemId === from.params.itemId) return
+  if (
+    to.params.id === from.params.id &&
+    to.params.itemId === from.params.itemId &&
+    to.params.reference === from.params.reference
+  )
+    return
   if (!(await canLeave())) return false
   resetContext()
 })
@@ -229,14 +239,17 @@ const isCurrent = (target: WorkTarget) =>
 const nameOf = (id: string | null) => members.value.find((m) => m.id === id)?.displayName || '未指定'
 const archived = () => project.value?.project.status === 'ARCHIVED'
 let requestId = 0
+let initialConsumed = false
 async function load() {
   const current = ++requestId
   const target = { projectId: projectId(), itemId: itemId() }
   busy.value = true
   error.value = ''
+  const initial = !initialConsumed ? props.initialDetail : undefined
+  initialConsumed = true
   try {
     const [currentDetail, currentProject, currentMembers, scopes, discussion] = await Promise.all([
-      getWork(target.projectId, target.itemId),
+      initial ? Promise.resolve(initial) : getWork(target.projectId, target.itemId),
       getProject(target.projectId),
       listMembers(target.projectId),
       listSubsystems(target.projectId),
@@ -582,6 +595,20 @@ async function postComment() {
 const preferredTransition = computed(() =>
   detail.value?.allowedTransitions.find((status) => !['CANCELLED', 'WONT_FIX'].includes(status)),
 )
+async function copyWork(value: 'number' | 'link') {
+  if (!detail.value?.item.workNumber) return
+  try {
+    await copyText(
+      value === 'number'
+        ? String(detail.value.item.workNumber)
+        : new URL(workUrl(projectId(), itemId(), detail.value.item.workNumber), globalThis.location.origin)
+            .href,
+    )
+    ElMessage.success(value === 'number' ? '工单编号已复制' : '短链接已复制')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
 const canMarkBlocked = computed(
   () =>
     !!detail.value?.canEdit &&
@@ -606,7 +633,7 @@ const otherWorkActions = computed<MenuAction[]>(() => {
   return actions
 })
 watch(
-  () => [route.params.id, route.params.itemId],
+  () => [projectId(), itemId()],
   () => {
     commentPage.value = 1
     load()
@@ -633,12 +660,14 @@ watch(
       ><div class="page-heading">
         <div>
           <span class="eyebrow"
-            >{{ detail.item.itemKey }} · <StatusBadge kind="work-type" :value="detail.item.type"
+            >{{ workLabel(detail.item) }} · <StatusBadge kind="work-type" :value="detail.item.type"
           /></span>
           <h1>{{ detail.item.title }}</h1>
           <p class="muted">{{ project?.project.name }}</p>
         </div>
         <div class="heading-actions">
+          <ElButton v-if="detail.item.workNumber" @click="copyWork('number')">复制编号</ElButton>
+          <ElButton v-if="detail.item.workNumber" @click="copyWork('link')">复制短链接</ElButton>
           <StatusBadge kind="priority" :value="detail.item.priority" /><StatusBadge
             kind="work-status"
             :value="detail.item.status"
@@ -756,8 +785,8 @@ watch(
           <div v-if="detail.parent">
             <dt>所属需求或任务</dt>
             <dd>
-              <RouterLink :to="workUrl(projectId(), detail.parent.id)">{{
-                detail.parent.itemKey + ' · ' + detail.parent.title
+              <RouterLink :to="workUrl(projectId(), detail.parent.id, detail.parent.workNumber)">{{
+                workLabel(detail.parent) + ' · ' + detail.parent.title
               }}</RouterLink>
             </dd>
           </div>
@@ -775,9 +804,9 @@ watch(
           <RouterLink
             v-for="child in detail.children"
             :key="child.id"
-            :to="workUrl(projectId(), child.id)"
+            :to="workUrl(projectId(), child.id, child.workNumber)"
             class="attachment-link"
-            >{{ child.itemKey }} · {{ child.title }}
+            >{{ workLabel(child) }} · {{ child.title }}
             <StatusBadge
               kind="work-status"
               :value="child.status"

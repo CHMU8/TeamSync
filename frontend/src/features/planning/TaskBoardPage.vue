@@ -17,7 +17,8 @@ import {
   transitionWork,
   uploadWorkEvidence,
   workPreviewUrl,
-  workUrl,
+  workLocation,
+  workLabel,
 } from '../workitems/api'
 import type { TransitionInput, WorkSummary } from '../workitems/api'
 import { creationLabel, preferredCreationType, transitionLabel } from '../workitems/workflow'
@@ -434,14 +435,11 @@ function changeDisposition(value: string) {
             >
               <div class="task-board-card-top">
                 <StatusBadge kind="work-type" :value="card.type" size="small" /><span class="project-key">{{
-                  card.itemKey
+                  workLabel(card)
                 }}</span>
               </div>
               <RouterLink
-                :to="{
-                  path: workUrl(projectId(), card.id),
-                  query: { from: route.fullPath, subsystemId: route.query.subsystemId },
-                }"
+                :to="workLocation(projectId(), card.id, card.workNumber, route.fullPath)"
                 class="task-board-title"
                 >{{ card.title }}</RouterLink
               >

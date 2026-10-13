@@ -6,6 +6,7 @@ export interface SearchHit {
   id: string
   projectId: string
   subsystemId: string | null
+  workNumber?: number
   itemKey: string
   type: string
   title: string

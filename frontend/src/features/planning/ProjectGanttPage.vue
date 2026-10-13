@@ -37,7 +37,7 @@ import {
 import { useAuthStore } from '../auth/store'
 import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
-import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
+import { listAllWork, workStatusLabel, workTypeLabel, workLocation } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
 import { workPlanTaskUrl } from '../workitems/work-plan'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
@@ -1211,7 +1211,7 @@ onBeforeUnmount(() => {
         <summary>{{ targetDifferences.length }} 项计划结束日期与交付目标不同，点击核对</summary>
         <ul>
           <li v-for="task in targetDifferences" :key="task.id">
-            <RouterLink :to="{ path: workUrl(pid(), task.sourceWorkId!), query: { from: route.fullPath } }"
+            <RouterLink :to="workLocation(pid(), task.sourceWorkId!, task.sourceWorkNumber, route.fullPath)"
               >{{ task.sourceWorkKey }} · {{ planTaskTitle(task) }}</RouterLink
             >
             · 计划结束 {{ task.endDate }} / 交付目标 {{ task.sourceWorkTargetDate }}
@@ -2064,12 +2064,17 @@ onBeforeUnmount(() => {
               ></ElFormItem>
               <RouterLink
                 v-if="selectedTask.sourceWorkId"
-                :to="{
-                  path: workUrl(pid(), selectedTask.sourceWorkId),
-                  query: { from: workPlanTaskUrl(pid(), selectedTask) },
-                }"
+                :to="
+                  workLocation(
+                    pid(),
+                    selectedTask.sourceWorkId,
+                    selectedTask.sourceWorkNumber,
+                    workPlanTaskUrl(pid(), selectedTask),
+                  )
+                "
                 class="gantt-source-link"
-                >{{ selectedTask.sourceWorkKey || '查看工作项' }} ·
+                >{{ selectedTask.sourceWorkNumber ? `#${selectedTask.sourceWorkNumber} · ` : ''
+                }}{{ selectedTask.sourceWorkKey || '查看工作项' }} ·
                 {{ workStatusLabel(selectedTask.sourceWorkStatus || '') }} ↗</RouterLink
               >
               <ElFormItem label="前置任务（结束后开始）"

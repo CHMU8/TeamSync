@@ -780,6 +780,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	testTreeAndReports(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testUsabilityCorrections(t, admin, outsideAdmin, clients, users, adminID)
 	testAIConnections(t, c, store, admin)
+	testWorkNumbers(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	files, err := os.ReadDir(c.FileDir)
 	if err != nil {
 		t.Fatal(err)

@@ -52,6 +52,7 @@ async function render(path: string) {
     routes: [
       { path: '/projects/:id/work-items', component: WorkItemsPage },
       { path: '/projects/:id/work-items/:itemId', component: { template: '<p>详情</p>' } },
+      { path: '/tasks/:reference', component: { template: '<p>详情</p>' } },
       { path: '/projects/:id', component: { template: '<p>项目</p>' } },
       { path: '/elsewhere', component: { template: '<p>另一页</p>' } },
     ],
@@ -183,15 +184,16 @@ describe('树形视图入口', () => {
     await wrapper.get('.submit-creation').trigger('click')
     await router.push('/elsewhere')
     expect(router.currentRoute.value.path).toBe('/projects/project/work-items')
-    resolve({ item: { id: 'created-bug' } } as never)
+    resolve({ item: { id: 'created-bug', workNumber: 2977 } } as never)
     await flushPromises()
     expect(createWorkWithAttachments).toHaveBeenCalledWith(
       'project',
       expect.objectContaining({ type: 'BUG', parentId: 'requirement' }),
       [],
     )
-    expect(router.currentRoute.value.path).toBe('/projects/project/work-items/created-bug')
-    expect(router.currentRoute.value.query.from).toBe('/projects/project/work-items?view=tree&type=BUG')
+    expect(router.currentRoute.value.path).toBe('/tasks/2977')
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(router.options.history.state.workReturn).toBe('/projects/project/work-items?view=tree&type=BUG')
   })
 })
 describe('从需求拆分任务的页面入口', () => {

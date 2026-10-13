@@ -115,5 +115,6 @@
   "PUT /api/v1/projects/{projectId}/work-items/{itemId}/with-attachments",
   "PUT /api/v1/users/{id}/enabled",
   "PUT /api/v1/users/{id}/name",
-  "PUT /api/v1/users/{id}/platform-admin"
+  "PUT /api/v1/users/{id}/platform-admin",
+  "GET /api/v1/work-items/{reference}"
 ]

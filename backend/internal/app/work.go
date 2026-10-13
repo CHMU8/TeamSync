@@ -10,8 +10,8 @@ import (
 var workTypes = []string{"REQUIREMENT", "TASK", "BUG"}
 var bugStatuses = []string{"NEW", "FIXING", "VERIFYING", "READY_TO_DEPLOY", "CLOSED"}
 var terminal = []string{"DONE", "CLOSED", "CANCELLED", "WONT_FIX"}
-var workSummaryFields = []string{"id", "project_id", "subsystem_id", "item_key", "type", "title", "status", "priority", "severity", "owner_id", "reviewer_id", "parent_id", "blocked", "target_date", "target_version", "revision", "updated_at"}
-var workFields = []string{"id", "project_id", "subsystem_id", "item_key", "type", "title", "description", "acceptance_criteria", "status", "priority", "severity", "owner_id", "reviewer_id", "reporter_id", "parent_id", "duplicate_of", "target_date", "target_version", "estimated_hours", "blocked", "block_reason", "detected_version", "environment", "steps_to_reproduce", "expected_result", "actual_result", "frequency", "fix_summary", "fix_version", "verification_note", "disposition_type", "disposition_reason", "revision", "created_at", "updated_at", "status_changed_at"}
+var workSummaryFields = []string{"id", "project_id", "subsystem_id", "item_key", "work_number", "type", "title", "status", "priority", "severity", "owner_id", "reviewer_id", "parent_id", "blocked", "target_date", "target_version", "revision", "updated_at"}
+var workFields = []string{"id", "project_id", "subsystem_id", "item_key", "work_number", "type", "title", "description", "acceptance_criteria", "status", "priority", "severity", "owner_id", "reviewer_id", "reporter_id", "parent_id", "duplicate_of", "target_date", "target_version", "estimated_hours", "blocked", "block_reason", "detected_version", "environment", "steps_to_reproduce", "expected_result", "actual_result", "frequency", "fix_summary", "fix_version", "verification_note", "disposition_type", "disposition_reason", "revision", "created_at", "updated_at", "status_changed_at"}
 
 const workVisibility = ` FROM ts_work_item w JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=? WHERE w.project_id=? AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)`
 const workMineReviewRoles = `EXISTS (SELECT 1 FROM ts_project_role r WHERE r.project_id=w.project_id AND r.user_id=pm.user_id AND (r.role_code='MANAGER' OR (w.type='REQUIREMENT' AND r.role_code='PRODUCT') OR (w.type='BUG' AND r.role_code='TEST')))`
@@ -383,6 +383,7 @@ func (r *Request) createWork(project string, b Object) Object {
 		invalid("STATUS_INVALID", "需求和任务使用默认初始状态")
 	}
 	w["id"], w["project_id"], w["subsystem_id"], w["serial_no"], w["item_key"], w["type"], w["status"], w["reporter_id"] = id(), project, nullable(b.Text("subsystemId")), serial, p.String("project_key")+"-"+strconv.FormatInt(serial, 10), kind, status, r.actor()
+	w["work_number"] = r.nextWorkNumber()
 	w["blocked"], w["block_reason"], w["revision"], w["created_at"], w["updated_at"], w["status_changed_at"] = false, "", int64(0), now(), now(), now()
 	columns := append([]string{}, workFields...)
 	columns = append(columns, "serial_no")
@@ -561,6 +562,7 @@ func (a *App) workRoutes() {
 		}
 		return paged(out, total, page, size)
 	})
+	a.route("GET", "/api/v1/work-items/{reference}", false, func(r *Request) any { return r.workDetail(r.workByReference(r.Params["reference"])) })
 	a.route("GET", base+"/eligible-members", false, func(r *Request) any {
 		return r.scopeOptions(r.Params["projectId"], r.HTTP.URL.Query().Get("subsystemId"))
 	})

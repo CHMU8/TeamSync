@@ -17,7 +17,7 @@ import {
   ElSkeleton,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
-import { listMine, workUrl } from './api'
+import { listMine, workLocation } from './api'
 import type { WorkSummary } from './api'
 import { personalPath, workspacePage } from '../../shared/workspace-navigation'
 
@@ -166,10 +166,13 @@ function changePage(value: number) {
       :items="items"
       show-project
       :item-link="
-        (item) => ({
-          path: workUrl(item.projectId, item.id),
-          query: { from: personalPath('work', { ...filters, page: String(page) }) },
-        })
+        (item) =>
+          workLocation(
+            item.projectId,
+            item.id,
+            item.workNumber,
+            personalPath('work', { ...filters, page: String(page) }),
+          )
       "
     />
     <ElPagination

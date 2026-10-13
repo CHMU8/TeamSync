@@ -16,6 +16,7 @@ export interface PortfolioCard {
 }
 export interface BoardCard {
   id: string
+  workNumber?: number
   itemKey: string
   type: 'REQUIREMENT' | 'TASK' | 'BUG'
   title: string

@@ -7,6 +7,7 @@ import type { PendingWorkFile } from './pending'
 export type WorkType = 'REQUIREMENT' | 'TASK' | 'BUG'
 export interface WorkSummary {
   id: string
+  workNumber?: number
   projectId: string
   subsystemId: string | null
   itemKey: string
@@ -294,6 +295,8 @@ export const eligibleWorkMembers = (projectId: string, subsystemId: string | nul
     `${base(projectId)}/eligible-members${subsystemId ? `?subsystemId=${encodeURIComponent(subsystemId)}` : ''}`,
   )
 export const getWork = (projectId: string, itemId: string) => get<WorkDetail>(path(projectId, itemId))
+export const getWorkByReference = (reference: string) =>
+  get<WorkDetail>(`/work-items/${encodeURIComponent(reference)}`)
 export interface WorkBatchInput {
   items: { id: string; revision: number }[]
   changes: { ownerId?: string | null; targetDate?: string | null; targetVersion?: string | null }
@@ -379,5 +382,13 @@ export const workAttachmentUrl = (projectId: string, itemId: string, attachmentI
   `/api/v1${path(projectId, itemId)}/attachments/${encodeURIComponent(attachmentId)}/download`
 export const workPreviewUrl = (projectId: string, itemId: string, attachmentId: string) =>
   `/api/v1${path(projectId, itemId)}/attachments/${encodeURIComponent(attachmentId)}/preview`
-export const workUrl = (projectId: string, itemId: string) =>
-  `/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}`
+export const workUrl = (_projectId: string, itemId: string, workNumber?: number | null) =>
+  `/tasks/${workNumber || encodeURIComponent(itemId)}`
+export const workLocation = (
+  projectId: string,
+  itemId: string,
+  workNumber?: number | null,
+  from?: string,
+) => ({ path: workUrl(projectId, itemId, workNumber), state: from ? { workReturn: from } : {} })
+export const workLabel = (item: Pick<WorkSummary, 'workNumber' | 'itemKey'>) =>
+  item.workNumber ? `#${item.workNumber} · ${item.itemKey}` : item.itemKey

@@ -67,7 +67,7 @@ func (r *Request) ganttPlan(project string) Object {
 		result["revision"], result["updatedAt"], result["updatedBy"] = plan["revision"], plan["updated_at"], plan["updated_by"]
 	}
 	visible := map[string]bool{}
-	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.status AS source_work_status,
+	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.work_number AS source_work_number,w.status AS source_work_status,
 		w.title AS source_work_title,w.owner_id AS source_work_owner_id,w.target_date AS source_work_target_date,u.display_name AS source_work_owner_name FROM ts_gantt_task t
 		LEFT JOIN ts_subsystem s ON s.project_id=t.project_id AND s.id=t.subsystem_id
 		LEFT JOIN ts_subsystem_member m ON m.project_id=s.project_id AND m.subsystem_id=s.id AND m.user_id=?
@@ -87,7 +87,7 @@ func (r *Request) ganttPlan(project string) Object {
 		published[row.String("item_id")] = row
 	}
 	for _, task := range rows {
-		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_status", "source_work_title", "source_work_owner_id", "source_work_owner_name")
+		view := selected(task, "id", "parent_id", "subsystem_id", "source_work_id", "owner_id", "title", "notes", "start_date", "end_date", "progress", "priority", "actual_start_date", "actual_end_date", "status", "milestone", "sort_order", "source_work_key", "source_work_number", "source_work_status", "source_work_title", "source_work_owner_id", "source_work_owner_name")
 		if !visible[task.String("parent_id")] {
 			view["parentId"] = nil
 		}

@@ -42,8 +42,13 @@ func (r *Request) filterWork(query string, args []any) (string, []any) {
 		}
 	}
 	if text := strings.TrimSpace(values.Get("q")); text != "" {
-		query += " AND LOWER(CONCAT(w.item_key,' ',w.title,' ',w.description)) LIKE ? ESCAPE '!'"
-		args = append(args, searchPattern(text))
+		if number, ok := workNumberSearch(text); ok {
+			query += " AND w.work_number=?"
+			args = append(args, number)
+		} else {
+			query += " AND LOWER(CONCAT(w.work_number,' ',w.item_key,' ',w.title,' ',w.description)) LIKE ? ESCAPE '!'"
+			args = append(args, searchPattern(text))
+		}
 	}
 	switch values.Get("state") {
 	case "", "all":
@@ -128,9 +133,14 @@ func (a *App) searchRoutes() {
 				x = append(x, project)
 			}
 			q, x = r.filterScope(q, x, "w", project)
-			q += " AND LOWER(CONCAT(w.item_key,' ',w.title,' ',w.description,' ',COALESCE(w.steps_to_reproduce,''),' ',COALESCE(w.fix_summary,''))) LIKE ? ESCAPE '!'"
-			x = append(x, pattern)
-			queries = append(queries, "SELECT 'WORK' AS kind,w.id,w.project_id,w.subsystem_id,w.item_key AS item_key,w.type,w.title,w.description AS summary,w.status,w.updated_at"+q)
+			if number, ok := workNumberSearch(values.Get("q")); ok {
+				q += " AND w.work_number=?"
+				x = append(x, number)
+			} else {
+				q += " AND LOWER(CONCAT(w.work_number,' ',w.item_key,' ',w.title,' ',w.description,' ',COALESCE(w.steps_to_reproduce,''),' ',COALESCE(w.fix_summary,''))) LIKE ? ESCAPE '!'"
+				x = append(x, pattern)
+			}
+			queries = append(queries, "SELECT 'WORK' AS kind,w.id,w.project_id,w.subsystem_id,w.item_key AS item_key,w.work_number,w.type,w.title,w.description AS summary,w.status,w.updated_at"+q)
 			args = append(args, x...)
 		}
 		if kind == "ALL" || kind == "DOCUMENT" {
@@ -142,12 +152,12 @@ func (a *App) searchRoutes() {
 			}
 			q, x = r.filterScope(q, x, "d", project)
 			inner := "SELECT d.id,d.project_id,d.subsystem_id,d.type,d.updated_at,d.current_version_id," + fields + q
-			queries = append(queries, "SELECT 'DOCUMENT' AS kind,id,project_id,subsystem_id,'' AS item_key,type,title,summary,CASE WHEN current_version_id IS NULL THEN 'DRAFT' ELSE 'PUBLISHED' END AS status,updated_at FROM ("+inner+") ds WHERE LOWER(CONCAT(title,' ',COALESCE(summary,''),' ',COALESCE(body,''))) LIKE ? ESCAPE '!'")
+			queries = append(queries, "SELECT 'DOCUMENT' AS kind,id,project_id,subsystem_id,'' AS item_key,NULL AS work_number,type,title,summary,CASE WHEN current_version_id IS NULL THEN 'DRAFT' ELSE 'PUBLISHED' END AS status,updated_at FROM ("+inner+") ds WHERE LOWER(CONCAT(title,' ',COALESCE(summary,''),' ',COALESCE(body,''))) LIKE ? ESCAPE '!'")
 			args = append(args, x...)
 			args = append(args, pattern)
 		}
 		if (kind == "ALL" || kind == "PROJECT") && !values.Has("subsystemId") {
-			q := "SELECT 'PROJECT' AS kind,p.id,p.id AS project_id,NULL AS subsystem_id,p.project_key AS item_key,'PROJECT' AS type,p.name AS title,p.description AS summary,p.status,p.created_at AS updated_at FROM ts_project p JOIN ts_project_member pm ON pm.project_id=p.id AND pm.user_id=? WHERE LOWER(CONCAT(p.project_key,' ',p.name,' ',p.description)) LIKE ? ESCAPE '!'"
+			q := "SELECT 'PROJECT' AS kind,p.id,p.id AS project_id,NULL AS subsystem_id,p.project_key AS item_key,NULL AS work_number,'PROJECT' AS type,p.name AS title,p.description AS summary,p.status,p.created_at AS updated_at FROM ts_project p JOIN ts_project_member pm ON pm.project_id=p.id AND pm.user_id=? WHERE LOWER(CONCAT(p.project_key,' ',p.name,' ',p.description)) LIKE ? ESCAPE '!'"
 			x := []any{r.actor(), pattern}
 			if project != "" {
 				q += " AND p.id=?"
@@ -157,7 +167,7 @@ func (a *App) searchRoutes() {
 			args = append(args, x...)
 		}
 		if (kind == "ALL" || kind == "RELEASE") && !values.Has("subsystemId") {
-			q := "SELECT 'RELEASE' AS kind,re.id,re.project_id,NULL AS subsystem_id,re.version_label AS item_key,'RELEASE' AS type,re.title,re.description AS summary,re.status,re.updated_at FROM ts_release re JOIN ts_project_member pm ON pm.project_id=re.project_id AND pm.user_id=? LEFT JOIN ts_release_publication pub ON pub.release_id=re.id WHERE LOWER(CONCAT(re.version_label,' ',re.title,' ',re.description,' ',COALESCE(pub.release_notes,re.release_notes))) LIKE ? ESCAPE '!'"
+			q := "SELECT 'RELEASE' AS kind,re.id,re.project_id,NULL AS subsystem_id,re.version_label AS item_key,NULL AS work_number,'RELEASE' AS type,re.title,re.description AS summary,re.status,re.updated_at FROM ts_release re JOIN ts_project_member pm ON pm.project_id=re.project_id AND pm.user_id=? LEFT JOIN ts_release_publication pub ON pub.release_id=re.id WHERE LOWER(CONCAT(re.version_label,' ',re.title,' ',re.description,' ',COALESCE(pub.release_notes,re.release_notes))) LIKE ? ESCAPE '!'"
 			x := []any{r.actor(), pattern}
 			if project != "" {
 				q += " AND re.project_id=?"
@@ -174,7 +184,7 @@ func (a *App) searchRoutes() {
 		total := r.count("SELECT COUNT(*)"+q, args...)
 		out := Rows{}
 		for _, row := range r.query("SELECT *"+q+" ORDER BY updated_at DESC,kind ASC,id ASC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...) {
-			view := selected(row, "kind", "id", "project_id", "subsystem_id", "item_key", "type", "title", "summary", "status", "updated_at")
+			view := selected(row, "kind", "id", "project_id", "subsystem_id", "item_key", "work_number", "type", "title", "summary", "status", "updated_at")
 			text := []rune(row.String("summary"))
 			if len(text) > 140 {
 				text = append(text[:140], []rune("…")...)

@@ -19,6 +19,7 @@ import { scopeQuery } from '../../shared/project-scope'
 import { listProjectTree } from '../projects/api'
 import type { Project } from '../projects/api'
 import { search } from './api'
+import { workLocation, workLabel } from '../workitems/api'
 import type { SearchHit, SearchKind } from './api'
 const route = useRoute(),
   router = useRouter()
@@ -79,15 +80,14 @@ function submit(page = 1) {
   })
 }
 function destination(hit: SearchHit) {
+  if (hit.kind === 'WORK') return workLocation(hit.projectId, hit.id, hit.workNumber, route.fullPath)
   const base = `/projects/${hit.projectId}`
   const path =
-    hit.kind === 'WORK'
-      ? `${base}/work-items/${hit.id}`
-      : hit.kind === 'DOCUMENT'
-        ? `${base}/documents/${hit.id}`
-        : hit.kind === 'RELEASE'
-          ? `${base}/releases/${hit.id}`
-          : base
+    hit.kind === 'DOCUMENT'
+      ? `${base}/documents/${hit.id}`
+      : hit.kind === 'RELEASE'
+        ? `${base}/releases/${hit.id}`
+        : base
   return {
     path,
     query:
@@ -113,7 +113,7 @@ function destination(hit: SearchHit) {
         v-model="form.q"
         aria-label="搜索关键词"
         maxlength="120"
-        placeholder="标题、编号或正文关键词"
+        placeholder="工单编号（如 2977）、标题或正文关键词"
         clearable
       />
       <ElSelect v-model="form.kind" aria-label="搜索类型"
@@ -160,7 +160,7 @@ function destination(hit: SearchHit) {
               "
               :value="hit.status"
             />
-            <span class="project-key">{{ hit.itemKey }}</span>
+            <span class="project-key">{{ hit.kind === 'WORK' ? workLabel(hit) : hit.itemKey }}</span>
           </div>
           <h2>{{ hit.title }}</h2>
           <p class="search-summary">{{ hit.summary }}</p>

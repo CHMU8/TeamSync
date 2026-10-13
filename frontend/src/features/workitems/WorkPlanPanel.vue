@@ -168,7 +168,12 @@ async function submit() {
 const unregister = registerContextLeaveCheck(confirmDiscard)
 onBeforeRouteLeave(confirmDiscard)
 onBeforeRouteUpdate(async (to, from) => {
-  if (to.params.id === from.params.id && to.params.itemId === from.params.itemId) return
+  if (
+    to.params.id === from.params.id &&
+    to.params.itemId === from.params.itemId &&
+    to.params.reference === from.params.reference
+  )
+    return
   return confirmDiscard()
 })
 function beforeUnload(event: BeforeUnloadEvent) {

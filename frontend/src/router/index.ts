@@ -94,8 +94,14 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
           {
             path: 'projects/:id/work-items/:itemId',
             name: 'work-item-detail',
-            component: () => import('../features/workitems/WorkDetailPage.vue'),
+            component: () => import('../features/workitems/WorkLinkPage.vue'),
             meta: { title: '工作项详情' },
+          },
+          {
+            path: 'tasks/:reference',
+            name: 'work-item-short',
+            component: () => import('../features/workitems/WorkLinkPage.vue'),
+            meta: { title: '工单详情' },
           },
           {
             path: 'projects/:id/plan/timeline',

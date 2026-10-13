@@ -6,6 +6,7 @@ import StatusBadge from '../../shared/StatusBadge.vue'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import { workIsOverdue } from '../../shared/status-presentation'
 import type { WorkTreeNode } from './api'
+import { workLabel } from './api'
 import { flattenWorkTree } from './work-tree'
 const props = withDefaults(
   defineProps<{
@@ -123,7 +124,7 @@ function select(id: string, checked: boolean) {
                 row.item.title
               }}</RouterLink
             ><small
-              >{{ row.item.itemKey }}<span v-if="!row.item.matchesFilter"> · 层级上下文</span
+              >{{ workLabel(row.item) }}<span v-if="!row.item.matchesFilter"> · 层级上下文</span
               ><span v-if="row.item.blocked"> · 阻塞</span></small
             >
           </div>

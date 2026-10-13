@@ -56,6 +56,7 @@ export interface WorkNotification {
   projectId: string
   projectKey: string
   itemId: string
+  workNumber?: number
   itemKey: string
   itemTitle: string
   itemType: string

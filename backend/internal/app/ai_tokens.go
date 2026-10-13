@@ -162,6 +162,7 @@ var aiReadRoutes = map[string]bool{
 	"/api/v1/projects/{projectId}/schedule/capacity":                                          true,
 	"/api/v1/search":                       true,
 	"/api/v1/work-items/mine":              true,
+	"/api/v1/work-items/{reference}":       true,
 	"/api/v1/inbox/counts":                 true,
 	"/api/v1/inbox/todos":                  true,
 	"/api/v1/inbox/notifications":          true,

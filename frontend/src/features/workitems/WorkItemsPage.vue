@@ -38,7 +38,7 @@ import {
   listWork,
   listWorkTree,
   workStatusLabel,
-  workUrl,
+  workLocation,
 } from './api'
 import type { WorkInput, WorkSummary, WorkTreeNode, WorkType } from './api'
 import type { PendingWorkFile } from './pending'
@@ -243,7 +243,7 @@ async function create(input: WorkInput, files: PendingWorkFile[]) {
     editor.value?.markSaved()
     dialog.value = false
     saving.value = false
-    await router.push({ path: workUrl(projectId(), created.item.id), query: { from: route.fullPath } })
+    await router.push(workLocation(projectId(), created.item.id, created.item.workNumber, route.fullPath))
   } catch (cause) {
     saveError.value = errorMessage(cause)
   } finally {
@@ -516,7 +516,7 @@ function changePage(value: number) {
         v-model:selected-ids="selectedIds"
         :selection-disabled="batchBusy"
         :can-create-children="!!project && project.project.status !== 'ARCHIVED'"
-        :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+        :item-link="(item) => workLocation(projectId(), item.id, item.workNumber, route.fullPath)"
         @create="(type, parentId) => openCreate(type, parentId)"
       />
       <WorkItemList
@@ -526,7 +526,7 @@ function changePage(value: number) {
         :selectable="selectionMode"
         v-model:selected-ids="selectedIds"
         :selection-disabled="batchBusy"
-        :item-link="(item) => ({ path: workUrl(projectId(), item.id), query: { from: route.fullPath } })"
+        :item-link="(item) => workLocation(projectId(), item.id, item.workNumber, route.fullPath)"
       />
     </template>
     <WorkBatchEditor

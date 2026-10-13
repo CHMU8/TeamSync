@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterLink } from 'vue-router'
 import InboxPage from './InboxPage.vue'
 import { completeTodo, listWorkNotifications, markNotificationsRead, markWorkNotificationRead } from './api'
 
@@ -83,10 +83,10 @@ describe('合并工作台中的消息与待办', () => {
   it('批量只提交选中的当前分类通知，并保留筛选返回地址', async () => {
     const wrapper = await render('updates', '&projectId=project&readState=unread')
     expect(listWorkNotifications).toHaveBeenCalledWith(1, { projectId: 'project', readState: 'unread' })
-    const from = new URL(
-      wrapper.get('a[href*=work-items]').attributes('href')!,
-      'https://teamsync.test',
-    ).searchParams.get('from')!
+    const link = wrapper
+      .findAllComponents(RouterLink)
+      .find((node) => node.attributes('href')?.startsWith('/tasks/'))!
+    const from = (link.props('to') as { state: { workReturn: string } }).state.workReturn
     expect(from).toContain('projectId=project')
     expect(from).toContain('readState=unread')
     await wrapper.get('.notice-selection').setValue(true)

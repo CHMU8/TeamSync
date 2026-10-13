@@ -80,7 +80,7 @@ func (a *App) boardRoutes() {
 			if version := values.Get("targetVersion"); version != "" && version != w.String("target_version") {
 				continue
 			}
-			card := selected(w, "id", "item_key", "type", "title", "status", "priority", "severity", "subsystem_id", "owner_id", "target_version", "target_date", "blocked", "revision")
+			card := selected(w, "id", "item_key", "work_number", "type", "title", "status", "priority", "severity", "subsystem_id", "owner_id", "target_version", "target_date", "blocked", "revision")
 			column := boardColumn(w.String("status"))
 			card["column"] = column
 			transitions := []string{}

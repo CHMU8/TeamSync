@@ -18,6 +18,7 @@ export interface PlanTask {
   status: PlanStatus
   milestone: boolean
   sortOrder: number
+  sourceWorkNumber?: number | null
   sourceWorkKey?: string | null
   sourceWorkStatus?: string | null
   sourceWorkTitle?: string | null

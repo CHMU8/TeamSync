@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView, RouterLink } from 'vue-router'
 import ProjectGanttPage from './ProjectGanttPage.vue'
 import { getProjectGantt, saveProjectGantt } from './project-gantt-api'
 import { newPlanTask } from './project-gantt'
@@ -89,8 +89,13 @@ describe('关联计划跳转定位', () => {
     ])
     expect(wrapper.get('.gantt-properties-body input').element).toHaveProperty('value', '当前业务名称')
     expect(wrapper.text()).toContain('交付阶段')
-    const link = new URL(wrapper.get('.gantt-source-link').attributes('href')!, 'http://localhost')
-    expect(link.searchParams.get('from')).toBe('/projects/p/plan/timeline?taskId=target&subsystemId=s')
+    expect(wrapper.get('.gantt-source-link').attributes('href')).toBe('/tasks/work')
+    const link = wrapper
+      .findAllComponents(RouterLink)
+      .find((node) => node.classes().includes('gantt-source-link'))!
+    expect(link.props('to')).toMatchObject({
+      state: { workReturn: '/projects/p/plan/timeline?taskId=target&subsystemId=s' },
+    })
     expect(saveProjectGantt).not.toHaveBeenCalled()
   })
   it('同项目切换任务定位参数也会切换选中行和属性', async () => {

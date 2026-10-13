@@ -48,6 +48,12 @@ MySQL 使用区分大小写的 utf8mb4_bin 排序规则；应用对用户名与�
 
 V13 在 PostgreSQL 和 MySQL 中新增个人令牌、写入回执和 AI 调用审计。`ts_ai_token` 需要 SELECT/INSERT/UPDATE；`ts_ai_mutation` 与 `ts_ai_audit_event` 只需 SELECT/INSERT，不应允许运行账号直接修改或删除。工作项和待办删除时，数据库外键负责级联清理相关回执。既有只追加表的权限约束继续保留。
 
+## V15 工单编号权限
+
+V15 在工作项中新增唯一、不可修改的 `work_number`，并用 `ts_work_number_counter` 保存全系统最后分配的编号。已有数据保留 UUID 和原项目编号，按创建时间、UUID 顺序回填；新建使用事务锁分配，删除业务数据不回收编号。
+
+运行账号对 `ts_work_number_counter` 仅授予 SELECT、UPDATE。PostgreSQL 示例：`GRANT SELECT,UPDATE ON teamsync.ts_work_number_counter TO teamsync_app; REVOKE INSERT,DELETE ON teamsync.ts_work_number_counter FROM teamsync_app;`。MySQL 使用部署时实际的账号及 host 授权。备份、恢复和升级须包含计数器；迁移验证在独立副本进行，正式库升级需与应用版本切换一同执行。
+
 升级前先备份并在副本验证迁移。运行账号权限核对后再启动新版应用；具体接入行为见 [AI 连接与 MCP](ai-mcp.md)。
 
 ## 显式执行迁移

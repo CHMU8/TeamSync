@@ -32,7 +32,7 @@ import { getProject, listMembers } from '../projects/api'
 import type { ProjectDetail, ProjectMember } from '../projects/api'
 import { fixedVersionUrl, listAllDocuments, listVersions } from '../documents/api'
 import type { DocumentSummary, Version } from '../documents/api'
-import { listAllWork, workStatusLabel, workTypeLabel, workUrl } from '../workitems/api'
+import { listAllWork, workStatusLabel, workTypeLabel, workLocation } from '../workitems/api'
 import type { WorkSummary } from '../workitems/api'
 import {
   getRelease,
@@ -360,10 +360,8 @@ function publish() {
     },
   )
 }
-const workDestination = (item: ReleaseWork) => ({
-  path: workUrl(item.projectId, item.id),
-  query: { ...scopeQuery(item.subsystemId), from: route.fullPath },
-})
+const workDestination = (item: ReleaseWork) =>
+  workLocation(item.projectId, item.id, item.workNumber, route.fullPath)
 const documentDestination = (doc: ReleaseDocument) => ({
   path: fixedVersionUrl(projectId(), doc.documentId, doc.versionId),
   query: { ...scopeQuery(doc.subsystemId), from: route.fullPath },
