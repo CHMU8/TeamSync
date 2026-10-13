@@ -10,6 +10,8 @@ import (
 
 func (a *App) executeMCPTool(ctx context.Context, name string, input Object) (Object, error) {
 	switch name {
+	case "list_skills", "get_skill", "get_project_skills", "validate_work_items", "preview_work_items", "apply_work_items":
+		return a.executeSkillMCP(ctx, name, input)
 	case "get_work_tree":
 		path := "/projects/" + aiID(input, "projectId") + "/work-items"
 		query := aiQuery(input, "type", "status", "state", "ownerId", "subsystemId", "q", "risk", "targetVersion", "page", "size")
@@ -137,6 +139,11 @@ func (a *App) aiProjectContext(ctx context.Context, input Object) (Object, error
 		members = filtered
 	}
 	out := Object{"project": project, "subsystems": subsystems, "members": members, "sourceUrl": a.aiOrigin(ctx) + path}
+	skills, err := a.aiGet(ctx, "/api/v1"+path+"/skills")
+	if err != nil {
+		return nil, err
+	}
+	out["skills"] = skills
 	if _, scoped := input["subsystemId"]; !scoped {
 		summary, err := a.aiGet(ctx, "/api/v1"+path+"/summary?scope=descendants")
 		if err != nil {
@@ -241,6 +248,9 @@ func (a *App) aiWrite(ctx context.Context, name string, input Object) (Object, e
 				body[key] = item[key]
 			}
 			body["collaboratorIds"] = view["collaboratorIds"]
+			if input["skillVersionId"] != nil {
+				body["skillVersionId"] = input["skillVersionId"]
+			}
 			for key, value := range asObject(input["changes"]) {
 				body[key] = value
 			}
@@ -321,11 +331,27 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 	if u.Path == "/search" {
 		return a.executeMCPTool(ctx, "search", input)
 	}
+	if u.Path == "/skills" {
+		if vid := u.Query().Get("versionId"); vid != "" {
+			return a.executeSkillMCP(ctx, "get_skill", Object{"versionId": vid})
+		}
+		return a.executeSkillMCP(ctx, "list_skills", input)
+	}
+	if len(parts) == 2 && parts[0] == "tasks" {
+		current, err := a.aiGet(ctx, "/api/v1/work-items/"+url.PathEscape(parts[1]))
+		if err != nil {
+			return nil, err
+		}
+		item := asObject(asObject(current)["item"])
+		return a.aiWorkItem(ctx, Object{"projectId": item["projectId"], "itemId": item["id"]})
+	}
 	if len(parts) >= 2 && parts[0] == "projects" {
 		input["projectId"] = parts[1]
 		pid := aiID(input, "projectId")
 		base := "/projects/" + pid
 		switch {
+		case len(parts) == 3 && parts[2] == "skills":
+			return a.executeSkillMCP(ctx, "get_project_skills", input)
 		case len(parts) == 2:
 			return a.aiProjectContext(ctx, input)
 		case len(parts) == 3 && parts[2] == "work-items":

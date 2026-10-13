@@ -88,6 +88,7 @@ try {
     'verification.md',
     'go-backend-migration.md',
     'ai-mcp.md',
+    'skills.md',
     'database.md',
   ]) {
     if (existsSync(path.join(root, 'docs', name)))

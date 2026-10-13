@@ -162,3 +162,7 @@ python3 scripts/verify-local-databases.py --database all --recovery
 隔离测试覆盖官方 SDK 的真实 HTTP 连接、旧协议握手、工具发现、角色及项目隔离、固定版本与草稿、待办汇总、重复／并发写入、陈旧修订号、撤销／过期／改密失效。未设置测试库时，数据库业务套件会跳过，不能视为通过。真实 Codex／Claude Code 客户端连接与目标服务器部署结果另行记录。
 
 参考：[MCP Go SDK](https://go.sdk.modelcontextprotocol.io/)、[Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)、[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp)。
+
+## Skill 库与候选工作项
+
+新增 5 个读取工具和 1 个批量写入工具。只读连接当前共 18 个工具，读写连接共 25 个。`get_project_context` 包含项目固定 Skill 配置；`get_skill` 按真实版本 ID 返回步骤、模板及 Schema。`preview_work_items` 只读校验，用户确认后用 `apply_work_items` 原子提交，沿用当前角色、成员权限及幂等保护。既有单条创建和修改同时执行项目必需规范，不能通过其他写入路径绕过。首期文件格式、使用边界、CLI 和 V14 迁移见 [Skill 库](skills.md)。

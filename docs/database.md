@@ -73,3 +73,7 @@ V15 在工作项中新增唯一、不可修改的 `work_number`，并用 `ts_wor
 第五阶段的 `--recovery` 验证另外创建受限运行账号，禁止修改正式版本/排期历史、禁止访问迁移元数据，并以该账号启动恢复后的应用执行真实读写。恢复工具会核对业务数据内容和附件哈希、清除旧会话；流程见 [备份恢复文档](./backup-restore.md)。这仍不替代实际开发服务器的账号与授权核验。
 
 MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游标注的最高验证版本 9.4。保留该提示，在 CI 中以 MySQL 8.4 再验证；不把本次通过解释为对全部 MySQL 版本的保证。
+
+## V14 Skill 库
+
+新增 Skill、不可变发布版本、个人固定引用、项目规范和版本使用回执五张表；内置三个公开教学模板，不初始化业务记录。运行账号对 `ts_skill_version` 仅授 SELECT/INSERT 与列级 UPDATE(withdrawn)，禁止改写已发布文件；`ts_skill_work_receipt` 仅 SELECT/INSERT。网页、MCP、CLI 共用写入校验与事务回执。迁移和格式说明见 [Skill 库](skills.md)。

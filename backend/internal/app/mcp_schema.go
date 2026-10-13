@@ -94,10 +94,12 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	}
 	create["type"], create["parentId"] = aiEnum("新建的工作项类型", "TASK", "REQUIREMENT", "BUG"), aiOptionalUUID("任务的父需求或父任务 ID，须属于同项目同子系统")
 	create["priority"].(Object)["default"] = 2
+	create["skillVersionId"] = aiUUID("可选固定 Skill 版本；项目必需规范同时强制校验")
 	update := aiWorkSchema()
 	changes := aiSchema(aiEditableFields())
 	changes["minProperties"] = 1
 	update["changes"], update["revision"] = changes, aiNumber("最近读取到的 revision；冲突时不得自动覆盖", 0, 2147483647)
+	update["skillVersionId"] = aiUUID("可选固定 Skill 版本；不能绕过项目必需规范")
 	transition := aiWorkSchema()
 	transition["revision"], transition["toStatus"] = aiNumber("最近读取的 revision", 0, 2147483647), aiString("必须来自详情的 allowedTransitions", 30)
 	for _, field := range []string{"note", "fixSummary", "verificationNote", "dispositionReason"} {
@@ -112,7 +114,7 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	tree := aiWorkFilters(aiProjectSchema())
 	tree["size"] = aiNumber("每页顶层分组数，默认 20；子项不拆到其他页", 1, 100)
 	weekly := Object{"scope": aiEnum("默认 mine 为个人工作周报；project 为指定项目全部可见工作，须提供 projectId", "mine", "project"), "projectId": aiUUID("可选项目；个人周报可限定项目，项目周报必须指定"), "weekStart": aiString("周一日期 YYYY-MM-DD；省略为 Asia/Shanghai 当前周。历史进展与当前待跟进分别列出", 10), "limit": aiNumber("每个分类展示上限，默认 50；截断会明确标记", 1, 100)}
-	return []mcpToolDefinition{
+	definitions := []mcpToolDefinition{
 		{Name: "get_work_tree", Description: "按现有父子关系读取需求、任务、BUG 树；筛选保留可见祖先作上下文。分页按顶层分组，不拆子项；上下文不等于匹配项。", Schema: aiSchema(tree, "projectId")},
 		{Name: "draft_weekly_report", Description: "只读生成带真实编号和来源链接的周报草稿及结构化依据；使用已登记活动，取消不算完成。历史进展与生成时待跟进分开；缺少真实测试、实际工时和下一步承诺时标为待确认，截断时不能宣称覆盖全部。不会写入或发布。", Schema: aiSchema(weekly)},
 		{Name: "draft_release_notes", Description: "只读生成交付说明草稿，带工作编号、状态、登记修复/回归记录和固定资料链接。已发布版本使用发布时清单并按当前权限过滤；未发布或部分可见时明确标记。部署、回滚和缺少的验证结果待负责人确认，不发布。", Schema: aiSchema(Object{"projectId": aiUUID("项目 ID"), "releaseId": aiUUID("交付版本 ID；可由 read_url 读取交付列表取得")}, "projectId", "releaseId")},
@@ -133,4 +135,5 @@ func mcpToolDefinitions() []mcpToolDefinition {
 		{Name: "set_work_blocked", Description: "标记或解除工作项阻塞；需当前 revision，阻塞时提供具体原因。", Schema: aiSchema(aiWriteSchema(blocked), "projectId", "itemId", "revision", "blocked", "requestKey"), Write: true, Destructive: true},
 		{Name: "complete_todo", Description: "仅在用户明确表示已处理或已确认资料时，完成本人的资料待办；不会改变工作项状态。", Schema: aiSchema(aiWriteSchema(Object{"todoId": aiUUID("get_my_work 返回的资料待办 ID")}), "todoId", "requestKey"), Write: true},
 	}
+	return append(definitions, skillMCPDefinitions()...)
 }

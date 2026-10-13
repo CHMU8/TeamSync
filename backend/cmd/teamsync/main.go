@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CHMU8/TeamSync/backend/internal/app"
+	"github.com/CHMU8/TeamSync/backend/internal/clientcli"
 	"github.com/CHMU8/TeamSync/backend/internal/config"
 )
 
@@ -28,6 +29,9 @@ func run() error {
 	command := "serve"
 	if len(os.Args) > 1 {
 		command = os.Args[1]
+	}
+	if command == "skill" || command == "work" {
+		return clientcli.Run(os.Args[1:], os.Stdout)
 	}
 	if command == "version" {
 		fmt.Println("TeamSync Go " + version)

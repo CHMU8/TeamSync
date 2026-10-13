@@ -296,6 +296,7 @@ func (r *Request) normalizeWork(project string, b Object, current Object) Object
 	}
 	r.validateTargetRelease(project, normalized.String("target_version"), current)
 	normalized["owner_id"], normalized["reviewer_id"], normalized["parent_id"], normalized["collaborators"] = nullable(owner), nullable(reviewer), nullable(parent), collaborators
+	normalized["_skill_versions"] = r.enforceWorkSkill(project, b)
 	return normalized
 }
 
@@ -394,6 +395,7 @@ func (r *Request) createWork(project string, b Object) Object {
 	if status == "VERIFYING" {
 		r.notifyTransition(w, status, event)
 	}
+	r.recordWorkSkillVersions(w, w["_skill_versions"].(Rows))
 	return r.workRow(project, w.String("id"), false)
 }
 func (r *Request) prepareWorkUpdate(project, item string, b Object) (Object, Object) {
@@ -449,6 +451,9 @@ func (r *Request) writeWorkUpdate(w, n Object) Object {
 	}
 	if n.String("reviewer_id") != w.String("reviewer_id") && contains([]string{"IN_REVIEW", "IN_ACCEPTANCE", "VERIFYING"}, w.String("status")) {
 		r.notifyTransition(updated, w.String("status"), event)
+	}
+	if versions, ok := n["_skill_versions"].(Rows); ok {
+		r.recordWorkSkillVersions(updated, versions)
 	}
 	return updated
 }

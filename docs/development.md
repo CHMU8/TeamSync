@@ -71,3 +71,7 @@ npm run build:api
 后端 CLI 提供 `serve`、`migrate`、`bootstrap`、`dev-accounts`、`health`、`version`。迁移命令要求显式设置 `TEAMSYNC_ALLOW_MIGRATIONS=yes`；普通服务启动默认不迁移、不创建账号。历史迁移校验和不一致时会停止，不自动覆盖或修复记录。
 
 构建发布包使用 `npm run release:package`，默认生成 Linux amd64 原生程序。其他架构通过 `--target-os` 和 `--target-arch` 明确选择。容器构建、目标服务器部署与团队试用各自需要实际环境验证，不能由本机测试代替。
+
+## Skill 与用户 CLI
+
+`teamsync skill` / `teamsync work` 在加载数据库配置前路由至 HTTP 客户端，使用 `TEAMSYNC_URL` 和 `TEAMSYNC_AI_TOKEN`。调试与验证仅使用隔离实例和临时目录，不把共享 Skill、候选业务输入或测试令牌写入生产。V14 后端需要与对应前端一起部署；远端服务切换仍需批准。命令、结构及限制见 [Skill 库](skills.md)。

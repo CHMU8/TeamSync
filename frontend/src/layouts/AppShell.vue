@@ -90,6 +90,7 @@ function accountAction(key: string) {
           }}</strong></RouterLink
         >
         <small class="pending-count-help">角标：未读消息与资料待办</small>
+        <RouterLink to="/skills" class="nav-item"><AppIcon name="document" /> Skill 库</RouterLink>
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
           ><AppIcon name="users" /> 成员账号</RouterLink
         >

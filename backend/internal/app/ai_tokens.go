@@ -128,6 +128,11 @@ func (r *Request) loadAIToken() {
 // In particular tokens cannot mint tokens, switch roles, manage accounts or
 // delete projects. Business handlers remain responsible for object permissions.
 var aiReadRoutes = map[string]bool{
+	"/api/v1/skills":                                                                          true,
+	"/api/v1/skills/{skillId}":                                                                true,
+	"/api/v1/skill-versions/{versionId}":                                                      true,
+	"/api/v1/skill-versions/{versionId}/download":                                             true,
+	"/api/v1/projects/{projectId}/skills":                                                     true,
 	"/api/v1/projects/{projectId}/work-items/tree":                                            true,
 	"/api/v1/reports/weekly":                                                                  true,
 	"/api/v1/projects/{projectId}/releases/{releaseId}/draft-notes":                           true,
@@ -171,12 +176,35 @@ var aiReadRoutes = map[string]bool{
 }
 
 var aiWriteRoutes = map[string]bool{
+	"POST /api/v1/skills":                                              true,
+	"PUT /api/v1/skills/{skillId}":                                     true,
+	"POST /api/v1/skills/{skillId}/versions":                           true,
+	"POST /api/v1/skill-versions/{versionId}/adopt":                    true,
+	"POST /api/v1/projects/{projectId}/work-items/apply":               true,
 	"POST /api/v1/projects/{projectId}/work-items":                     true,
 	"PUT /api/v1/projects/{projectId}/work-items/{itemId}":             true,
 	"POST /api/v1/projects/{projectId}/work-items/{itemId}/transition": true,
 	"POST /api/v1/projects/{projectId}/work-items/{itemId}/comments":   true,
 	"PUT /api/v1/projects/{projectId}/work-items/{itemId}/blocked":     true,
 	"POST /api/v1/inbox/todos/{id}/complete":                           true,
+}
+
+// These POST endpoints inspect supplied content without creating business data.
+var aiReadPostRoutes = map[string]bool{
+	"/api/v1/projects/{projectId}/work-items/validate": true,
+	"/api/v1/projects/{projectId}/work-items/preview":  true,
+}
+
+func (r *Request) aiReadPost() bool {
+	if r.HTTP.Method != "POST" {
+		return false
+	}
+	for pattern := range aiReadPostRoutes {
+		if _, ok := pathMatch(pattern, r.HTTP.URL.Path); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Request) checkAIEndpoint(route *Route) {
@@ -187,14 +215,14 @@ func (r *Request) checkAIEndpoint(route *Route) {
 		if aiReadRoutes[route.Pattern] {
 			return
 		}
-	} else if r.AIToken.Bool("can_write") && aiWriteRoutes[r.HTTP.Method+" "+route.Pattern] {
+	} else if (r.HTTP.Method == "POST" && aiReadPostRoutes[route.Pattern]) || (r.AIToken.Bool("can_write") && aiWriteRoutes[r.HTTP.Method+" "+route.Pattern]) {
 		return
 	}
 	abort(403, "AI_SCOPE_DENIED", "此 AI 连接没有执行该操作的权限")
 }
 
 func (r *Request) replayAIMutation() (any, bool) {
-	if r.AIToken == nil || r.HTTP.Method == "GET" || r.HTTP.Method == "HEAD" {
+	if r.AIToken == nil || r.HTTP.Method == "GET" || r.HTTP.Method == "HEAD" || r.aiReadPost() {
 		return nil, false
 	}
 	r.AIRequestKey = r.HTTP.Header.Get("Idempotency-Key")
@@ -226,6 +254,9 @@ func (r *Request) replayAIMutation() (any, bool) {
 	d := json.NewDecoder(strings.NewReader(receipt.String("response_json")))
 	d.UseNumber()
 	must(d.Decode(&data))
+	if view := asObject(data); view != nil {
+		r.checkSkillReplay(view)
+	}
 	r.Status = int(receipt.Int("response_status"))
 	r.Headers.Set("Idempotency-Replayed", "true")
 	return data, true

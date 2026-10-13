@@ -406,6 +406,7 @@ func New(c config.Config, s *Store) *App {
 	a.ganttRoutes()
 	a.inboxRoutes()
 	a.reportRoutes()
+	a.skillRoutes()
 	a.MCP = a.newMCPHandler()
 	return a
 }

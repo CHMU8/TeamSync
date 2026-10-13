@@ -112,7 +112,7 @@ def grants(config, backup_config):
     vendor = backup_config['vendor']
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
                  'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
-                 'ts_ai_mutation', 'ts_ai_audit_event'}
+                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt'}
     with ops.Database(backup_config) as database:
         if vendor == 'postgresql':
             role = ops.identifier(user, vendor)
@@ -120,6 +120,7 @@ def grants(config, backup_config):
             for table in immutable:
                 sql += f'REVOKE UPDATE,DELETE ON teamsync.{table} FROM {role}; '
             sql += f'REVOKE INSERT,DELETE ON teamsync.ts_work_number_counter FROM {role}; '
+            sql += f'REVOKE UPDATE,DELETE ON teamsync.ts_skill_version FROM {role}; GRANT UPDATE(withdrawn) ON teamsync.ts_skill_version TO {role}; '
             sql += f'REVOKE ALL ON SCHEMA teamsync_meta FROM {role}; REVOKE ALL ON ALL TABLES IN SCHEMA teamsync_meta FROM {role}'
             database.query(sql)
         else:

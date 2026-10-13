@@ -279,7 +279,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
     runtime_password = uuid.uuid4().hex
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
                  'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
-                 'ts_ai_mutation', 'ts_ai_audit_event'}
+                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt'}
     with ops.Database(recovered) as database:
         if vendor == 'postgresql':
             role = ops.identifier(runtime_user, vendor)
@@ -289,16 +289,18 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
             for table in immutable:
                 database.query(f'REVOKE UPDATE,DELETE ON teamsync.{table} FROM {role}')
             database.query(f'REVOKE INSERT,DELETE ON teamsync.ts_work_number_counter FROM {role}')
+            database.query(f'REVOKE UPDATE,DELETE ON teamsync.ts_skill_version FROM {role}; GRANT UPDATE(withdrawn) ON teamsync.ts_skill_version TO {role}')
         else:
             database.query(f"CREATE USER '{runtime_user}'@'127.0.0.1' IDENTIFIED BY '{runtime_password}'")
             for schema, table in database.table_names():
                 if table.lower() == 'flyway_schema_history':
                     continue
-                rights = 'SELECT,INSERT' if table in immutable else 'SELECT,INSERT,UPDATE,DELETE'
+                rights = 'SELECT,INSERT' if table in immutable or table == 'ts_skill_version' else 'SELECT,INSERT,UPDATE,DELETE'
                 if table == 'ts_work_number_counter':
                     rights = 'SELECT,UPDATE'
                 database.query(f'GRANT {rights} ON {ops.identifier(schema, vendor)}.{ops.identifier(table, vendor)} '
                                f"TO '{runtime_user}'@'127.0.0.1'")
+            database.query(f"GRANT UPDATE(withdrawn) ON {ops.identifier(recovered['database'],vendor)}.ts_skill_version TO '{runtime_user}'@'127.0.0.1'")
     runtime = dict(recovered, username=runtime_user, password=runtime_password)
     with ops.Database(runtime) as restricted:
         protected_statements = [('SELECT COUNT(*) FROM teamsync_meta.flyway_schema_history' if vendor == 'postgresql'
@@ -309,6 +311,8 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
             column = 'project_id' if table in ('ts_schedule_version', 'ts_schedule_allocation') else 'release_id' if table == 'ts_release_publication' else 'id'
             protected_statements.extend([f'UPDATE {prefix}{table} SET {column}={column} WHERE 1=0',
                                          f'DELETE FROM {prefix}{table} WHERE 1=0'])
+        protected_statements.extend([f'UPDATE {prefix}ts_skill_version SET files_json=files_json WHERE 1=0', f'DELETE FROM {prefix}ts_skill_version WHERE 1=0'])
+        restricted.query(f'UPDATE {prefix}ts_skill_version SET withdrawn=withdrawn WHERE 1=0')
         for sql in protected_statements:
             try:
                 restricted.query(sql)

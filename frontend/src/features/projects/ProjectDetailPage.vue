@@ -474,12 +474,19 @@ watch(() => route.params.id, load, { immediate: true })
             text
             :disabled="saving"
             :actions="[
+              ...(isManager ? [{ key: 'skills', label: 'Skill 配置', icon: 'document' as const }] : []),
               ...(canManage ? [{ key: 'edit', label: '编辑项目', icon: 'edit' as const }] : []),
               ...(isManager
                 ? [{ key: 'archive', label: archived ? '恢复项目' : '归档项目', icon: 'archive' as const }]
                 : []),
             ]"
-            @select="$event === 'edit' ? editProject() : changeArchive()"
+            @select="
+              $event === 'edit'
+                ? editProject()
+                : $event === 'skills'
+                  ? router.push(`/projects/${projectId()}/skills`)
+                  : changeArchive()
+            "
           >
             <template #extra>
               <EntityDeleteButton
