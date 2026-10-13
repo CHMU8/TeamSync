@@ -4,7 +4,7 @@ Skill 保存整理方法、输出模板和操作步骤。合拍保存、共享�
 
 ## 网页使用
 
-主导航进入「Skill 库」，可浏览共享 Skill、自己的草稿和固定引用，以及三个内置示例：需求整理、需求拆解成任务、BUG 整理。
+从右上角「账号设置 → Skill 库」进入，可浏览共享 Skill、自己的草稿和固定引用，以及三个内置示例：需求整理、需求拆解成任务、BUG 整理。Skill 库与「MCP连接」位于同一个账号设置菜单中。
 
 - 查看详情并选择固定版本。「引用此版本」保存个人引用；作者更新后提示新版本，原引用保持不变。
 - 「使用此版本」提供 MCP 调用说明、CLI 安装命令，以及候选工作项校验和提交入口。
@@ -81,7 +81,7 @@ MCP 提供 Skill 文本，由模型执行步骤。获取文本或在回执中关
 
 Go 二进制新增 `skill`、`work` 命令，只访问 HTTP API，无需数据库连接配置。开发环境先执行 `npm run build:api`，使用 `.runtime/go/teamsync`；正式二进制名为 `teamsync`。
 
-从已有「AI 连接」页面配置自己的个人令牌至 `TEAMSYNC_AI_TOKEN`，站点根地址至 `TEAMSYNC_URL`。令牌不写入命令参数、Skill、URL 或共享配置。HTTP 客户端拒绝重定向转发，超限遵守 `Retry-After`。
+从「MCP连接」页面配置自己的个人令牌至 `TEAMSYNC_AI_TOKEN`，站点根地址至 `TEAMSYNC_URL`。令牌不写入命令参数、Skill、URL 或共享配置。HTTP 客户端拒绝重定向转发，超限遵守 `Retry-After`。
 
 ```bash
 teamsync skill list --scope builtin

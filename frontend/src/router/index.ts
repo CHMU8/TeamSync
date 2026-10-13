@@ -175,7 +175,7 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
             path: 'settings/ai',
             name: 'ai-connections',
             component: () => import('../features/ai/AIConnectionsPage.vue'),
-            meta: { title: 'AI 连接' },
+            meta: { title: 'MCP连接' },
           },
           {
             path: 'settings/password',

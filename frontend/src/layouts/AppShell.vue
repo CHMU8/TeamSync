@@ -68,6 +68,7 @@ async function logout() {
 }
 function accountAction(key: string) {
   if (key === 'ai') void router.push('/settings/ai')
+  if (key === 'skills') void router.push('/skills')
   if (key === 'password') void router.push('/settings/password')
   if (key === 'logout') void logout()
 }
@@ -90,7 +91,6 @@ function accountAction(key: string) {
           }}</strong></RouterLink
         >
         <small class="pending-count-help">角标：未读消息与资料待办</small>
-        <RouterLink to="/skills" class="nav-item"><AppIcon name="document" /> Skill 库</RouterLink>
         <RouterLink v-if="auth.user?.platformAdmin" to="/users" class="nav-item"
           ><AppIcon name="users" /> 成员账号</RouterLink
         >
@@ -144,7 +144,8 @@ function accountAction(key: string) {
             icon="settings"
             :disabled="busy"
             :actions="[
-              { key: 'ai', label: 'AI 连接', icon: 'link' },
+              { key: 'ai', label: 'MCP连接', icon: 'link' },
+              { key: 'skills', label: 'Skill 库', icon: 'document' },
               { key: 'password', label: '修改密码', icon: 'lock' },
               { key: 'logout', label: '退出登录', icon: 'logout', divided: true },
             ]"

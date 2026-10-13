@@ -231,8 +231,8 @@ onUnmounted(() => {
   <section class="ai-connections">
     <div class="page-heading">
       <div>
-        <span class="eyebrow">AI CONNECTIONS</span>
-        <h1>AI 连接</h1>
+        <span class="eyebrow">MCP CONNECTIONS</span>
+        <h1>MCP连接</h1>
         <p class="muted">在 Codex、Claude Code 等工具中查询待办、读取资料，并按授权创建和推进工作。</p>
       </div>
       <ElButton
