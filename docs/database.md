@@ -81,3 +81,5 @@ MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游
 ## V16 GitLab 代码关联权限
 
 新增仓库、项目授权、映射、变更、范围快照、关联、历史、同步任务八张表。`ts_code_link_event` 为只追加表，运行账号仅授 SELECT/INSERT，禁止直接 UPDATE/DELETE；其余新表按部署工具设置业务所需权限。项目/系统/工作项删除由外键级联清理，解除代码关联保留原记录。仓库令牌使用实例外部密钥加密，恢复数据库时必须保留同一私有密钥。配置与 API 见 [GitLab 代码关联](git-code-links.md)。
+
+V17 支持 Git 远程地址直接登记：新增 `ts_code_repository.remote_url` 并从既有实例／路径回填，`gitlab_project_id` 改为可空，以区分仅保存地址和已经验证的 GitLab 连接。已有数字 ID、加密令牌及关联保持原值。

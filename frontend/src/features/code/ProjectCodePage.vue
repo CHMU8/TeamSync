@@ -75,8 +75,10 @@ const mapping = reactive({
 const repository = reactive({
   id: '',
   name: '',
+  remoteUrl: '',
   baseUrl: '',
-  gitlabProjectId: '',
+  identityLocked: false,
+  syncConfigured: false,
   accessToken: '',
   enabled: true,
   revision: 0,
@@ -165,6 +167,7 @@ async function load() {
     if (current !== serial) return
     projectName.value = project.project.name
     settings.value = config
+    if (!config.repositories.length && config.canManageRepositories) tab.value = 'mapping'
     subsystems.value = scopes
     await loadRecords()
     await loadJobs()
@@ -190,11 +193,19 @@ function editMapping(row?: CodeBinding) {
   bindingDialog.value = true
 }
 function editRepository(row?: CodeRepository) {
+  let customBase = row?.baseUrl || ''
+  if (row?.remoteUrl) {
+    const remote = new URL(row.remoteUrl)
+    const inferred = remote.protocol === 'ssh:' ? `https://${remote.hostname}` : remote.origin
+    if (customBase === inferred) customBase = ''
+  }
   Object.assign(repository, {
     id: row?.id || '',
     name: row?.name || '',
-    baseUrl: row?.baseUrl || '',
-    gitlabProjectId: row?.gitlabProjectId || '',
+    remoteUrl: row?.remoteUrl || '',
+    baseUrl: customBase,
+    identityLocked: row?.identityLocked || false,
+    syncConfigured: row?.syncConfigured || false,
     accessToken: '',
     enabled: row?.enabled ?? true,
     revision: row?.revision || 0,
@@ -239,7 +250,11 @@ async function saveRepo() {
       secret.value = result.webhookSecret
       secretURL.value = new URL(result.repository.webhookUrl || '/', location.origin).href
     }
-    ElMessage.success('仓库配置已保存')
+    ElMessage.success(
+      result.repository.syncConfigured
+        ? '仓库与 GitLab 同步配置已保存'
+        : '仓库地址已保存，可以继续设置分支和目录映射',
+    )
     try {
       settings.value = await getCodeSettings(pid())
     } catch (cause) {
@@ -370,13 +385,6 @@ onBeforeUnmount(() => {
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <ElSkeleton v-if="loading" :rows="6" animated />
     <template v-else-if="settings">
-      <ElAlert
-        v-if="!settings.connectionConfigured"
-        title="GitLab 连接尚未配置。管理员完成实例接入后即可核验与同步代码，普通评论可照常使用。"
-        type="info"
-        :closable="false"
-        show-icon
-      />
       <ElTabs v-model="tab">
         <ElTabPane label="代码记录" name="records">
           <div class="code-toolbar">
@@ -462,14 +470,11 @@ onBeforeUnmount(() => {
           </article>
           <div class="code-section-heading">
             <div>
-              <h2>GitLab 仓库</h2>
-              <p class="muted">仓库只需登记一次，可授权给多个合拍项目。</p>
+              <h2>Git 仓库</h2>
+              <p class="muted">直接填写 HTTPS 或 SSH 远程地址，再按项目设置分支和系统目录。</p>
             </div>
-            <ElButton
-              v-if="settings.canManageRepositories"
-              :disabled="busy || !settings.connectionConfigured"
-              @click="editRepository()"
-              >登记仓库</ElButton
+            <ElButton v-if="settings.canManageRepositories" :disabled="busy" @click="editRepository()"
+              >添加仓库</ElButton
             >
           </div>
           <article v-for="repo in settings.repositories" :key="repo.id" class="repository-card">
@@ -479,20 +484,32 @@ onBeforeUnmount(() => {
                 ><ElTag v-if="!repo.projectAccess" size="small" type="warning">未授权当前项目</ElTag>
               </h3>
               <a :href="repo.webUrl" target="_blank" rel="noopener noreferrer">{{ repo.projectPath }} ↗</a>
+              <p class="remote-address">{{ repo.remoteUrl }}</p>
+              <p class="code-help">
+                {{ repo.syncConfigured ? '已配置 GitLab 同步' : '地址已保存 · 尚未配置 GitLab 同步' }}
+              </p>
               <p v-if="repo.webhookUrl && settings.canManageRepositories" class="code-help">
                 Webhook：{{ webhookURL(repo) }}
                 <ElButton text size="small" @click="copy(webhookURL(repo))">复制</ElButton>
               </p>
             </div>
             <div v-if="settings.canManageRepositories" class="repository-actions">
-              <ElButton :disabled="busy" @click="editRepository(repo)">编辑连接</ElButton
+              <ElButton :disabled="busy" @click="editRepository(repo)">配置仓库</ElButton
               ><ElButton :disabled="busy" @click="access(repo)">{{
                 repo.projectAccess ? '关闭本项目授权' : '授权当前项目'
               }}</ElButton
-              ><ElButton text :disabled="busy" @click="rotate(repo)">重置 Webhook Secret</ElButton>
+              ><ElButton v-if="repo.syncConfigured" text :disabled="busy" @click="rotate(repo)"
+                >重置 Webhook Secret</ElButton
+              >
             </div>
           </article>
-          <p v-if="!settings.repositories.length" class="muted">暂无可用仓库，请联系平台管理员登记并授权。</p>
+          <p v-if="!settings.repositories.length" class="muted">
+            {{
+              settings.canManageRepositories
+                ? '暂无仓库，点击“添加仓库”填写远程地址。'
+                : '本项目尚未配置 Git 仓库。'
+            }}
+          </p>
         </ElTabPane>
         <ElTabPane v-if="settings.canManage" label="同步状态" name="sync"
           ><div class="code-section-heading">
@@ -580,43 +597,67 @@ onBeforeUnmount(() => {
     >
     <ElDialog
       v-model="repositoryDialog"
-      :title="repository.id ? '编辑仓库连接' : '登记 GitLab 仓库'"
+      :title="repository.id ? '配置 Git 仓库' : '添加 Git 仓库'"
       width="min(640px, 94vw)"
       :before-close="closeDialog"
       :close-on-click-modal="false"
       ><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" />
       <div class="code-form">
-        <label>名称<ElInput v-model="repository.name" :disabled="busy" /></label
-        ><label
-          >GitLab 实例地址<ElInput
-            v-model="repository.baseUrl"
-            :disabled="busy || !!repository.id"
-            placeholder="https://gitlab.example.com" /></label
-        ><label
-          >GitLab 项目数字 ID<ElInput
-            v-model="repository.gitlabProjectId"
-            :disabled="busy || !!repository.id"
-            placeholder="从 GitLab 项目概览复制 ID" /></label
-        ><label
-          >只读访问令牌<ElInput
+        <label
+          >Git 远程仓库地址<ElInput
+            v-model="repository.remoteUrl"
+            :disabled="busy || repository.identityLocked"
+            aria-label="Git 远程仓库地址"
+            placeholder="https://gitlab.example.com/group/repository.git 或 git@host:group/repository.git"
+            autocomplete="off"
+        /></label>
+        <label
+          >仓库名称（选填）<ElInput
+            v-model="repository.name"
+            :disabled="busy"
+            aria-label="仓库名称"
+            placeholder="留空使用仓库名"
+        /></label>
+        <p class="code-help">保存地址后即可配置分支和系统目录。地址中不要包含密码或令牌。</p>
+        <label
+          >GitLab 访问令牌（选填）<ElInput
             v-model="repository.accessToken"
             :disabled="busy"
             type="password"
             show-password
             autocomplete="new-password"
-            :placeholder="repository.id ? '留空保留现有令牌' : '具有此仓库 read_api 权限的令牌'" /></label
-        ><label v-if="repository.id"
-          >启用仓库<ElSwitch v-model="repository.enabled" :disabled="busy"
+            aria-label="GitLab 访问令牌"
+            :placeholder="
+              repository.syncConfigured
+                ? '留空保留现有令牌'
+                : '需要同步提交与 MR 时填写具有 read_api 权限的令牌'
+            "
         /></label>
-        <p class="code-help">
-          令牌加密保存在服务端；保存时会验证仓库。GitLab Webhook 选择 Push 与 Merge Request 事件。
-        </p>
+        <p class="code-help">填写令牌后会验证 GitLab 仓库并自动识别项目编号，令牌加密保存在服务端。</p>
+        <details class="repository-advanced">
+          <summary>高级连接设置</summary>
+          <label
+            >GitLab 实例地址<ElInput
+              v-model="repository.baseUrl"
+              :disabled="busy || repository.identityLocked"
+              aria-label="GitLab 实例地址"
+              placeholder="通常留空；自定义端口或路径时填写"
+          /></label>
+          <p class="code-help">默认从远程地址识别；SSH 地址默认使用同一主机的 HTTPS API。</p>
+        </details>
+        <label v-if="repository.id">启用仓库<ElSwitch v-model="repository.enabled" :disabled="busy" /></label>
       </div>
-      <template #footer
-        ><ElButton :disabled="busy" @click="closeDialog(() => (repositoryDialog = false))">取消</ElButton
-        ><ElButton type="primary" :loading="saving" @click="saveRepo">验证并保存</ElButton></template
-      ></ElDialog
-    >
+      <template #footer>
+        <ElButton :disabled="busy" @click="closeDialog(() => (repositoryDialog = false))">取消</ElButton>
+        <ElButton
+          type="primary"
+          :loading="saving"
+          :disabled="!repository.remoteUrl.trim()"
+          @click="saveRepo"
+          >{{ repository.accessToken.trim() ? '验证并保存' : '保存仓库' }}</ElButton
+        >
+      </template>
+    </ElDialog>
     <ElDialog
       :model-value="!!secret"
       title="配置 GitLab Webhook"
@@ -674,6 +715,14 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.remote-address {
+  overflow-wrap: anywhere;
+  color: var(--el-text-color-secondary);
+}
+.repository-advanced summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+}
 .project-code {
   display: grid;
   gap: 20px;

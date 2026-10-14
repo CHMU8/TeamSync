@@ -40,7 +40,7 @@ func (r *Request) authenticateCodeWebhook() {
 	}
 	repo := r.App.Store.One(r.HTTP.Context(), r.App.Store.DB, "SELECT * FROM ts_code_repository WHERE id=?", rid)
 	secret := r.HTTP.Header.Get("X-Gitlab-Token")
-	if repo == nil || len(secret) > 256 || subtle.ConstantTimeCompare([]byte(secretHash(secret)), []byte(repo.String("webhook_secret_hash"))) != 1 {
+	if repo == nil || !codeSyncConfigured(repo) || len(secret) > 256 || subtle.ConstantTimeCompare([]byte(secretHash(secret)), []byte(repo.String("webhook_secret_hash"))) != 1 {
 		abort(401, "GITLAB_WEBHOOK_UNAUTHORIZED", "Webhook 验证失败")
 	}
 	if !r.App.AIRate.allow("gitlab:" + rid) {
@@ -268,7 +268,11 @@ func (a *App) runCodeJob(ctx context.Context, job Object) (err error) {
 			r.exec("UPDATE ts_code_sync_job SET status='IGNORED',lease_id=NULL,lease_until=NULL,updated_at=? WHERE id=?", now(), job.String("id"))
 		})
 	}
-	token, err := gitlab.Decrypt(a.Config.GitLabTokenKey, repo.String("token_encrypted"), repo.String("id"))
+	key, err := a.codeTokenKey(false)
+	if err != nil {
+		return err
+	}
+	token, err := gitlab.Decrypt(key, repo.String("token_encrypted"), repo.String("id"))
 	if err != nil {
 		return err
 	}

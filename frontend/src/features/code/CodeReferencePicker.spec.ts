@@ -34,6 +34,7 @@ const config = (projectId = 'p'): CodeSettings => ({
     {
       id: 'repo',
       name: '统一仓库',
+      remoteUrl: 'https://git.example.com/company/repo.git',
       baseUrl: 'https://git.example.com',
       gitlabProjectId: '17',
       projectPath: 'company/repo',
@@ -41,6 +42,8 @@ const config = (projectId = 'p'): CodeSettings => ({
       enabled: true,
       revision: 0,
       projectAccess: true,
+      syncConfigured: true,
+      identityLocked: true,
     },
   ],
   canManage: false,
@@ -100,6 +103,16 @@ describe('评论可选代码选择', () => {
     expect(wrapper.text()).toContain('代码关联可以留空')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     expect(wrapper.emitted('busy')?.at(-1)).toEqual([false])
+  })
+  it('仅保存地址的仓库提示配置同步，不提供无法核验的映射', async () => {
+    const saved = config()
+    saved.repositories[0]!.syncConfigured = false
+    saved.connectionConfigured = false
+    vi.mocked(getCodeSettings).mockResolvedValue(saved)
+    const wrapper = await render(true)
+    expect(wrapper.text()).toContain('配置仓库与同步')
+    expect(wrapper.find('input[aria-label="提交或合并请求"]').exists()).toBe(false)
+    expect(resolveCode).not.toHaveBeenCalled()
   })
   it('核验成功采用真实记录 ID，切换上下文后的迟到响应不会加入新评论', async () => {
     let resolve!: (value: { reference: CodeScope }) => void

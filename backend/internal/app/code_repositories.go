@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/CHMU8/TeamSync/backend/internal/gitlab"
@@ -57,9 +58,11 @@ func (r *Request) codeRepository(rid string) Object {
 	return row
 }
 func (r *Request) codeRepositoryView(row Object) Object {
-	out := selected(row, "id", "name", "base_url", "gitlab_project_id", "project_path", "enabled", "revision", "created_at", "updated_at")
+	out := selected(row, "id", "name", "remote_url", "base_url", "gitlab_project_id", "project_path", "enabled", "revision", "created_at", "updated_at")
 	out["webUrl"] = row.String("base_url") + "/" + row.String("project_path")
-	if r.administrator() {
+	out["syncConfigured"] = codeSyncConfigured(row)
+	out["identityLocked"] = row.String("gitlab_project_id") != ""
+	if r.administrator() && codeSyncConfigured(row) {
 		out["webhookUrl"] = r.App.aiOrigin(r.HTTP.Context()) + "/api/v1/integrations/gitlab/" + row.String("id") + "/webhook"
 	}
 	return out
@@ -67,11 +70,26 @@ func (r *Request) codeRepositoryView(row Object) Object {
 func (r *Request) canUseCodeRepository(project, rid string) bool {
 	return r.count("SELECT COUNT(*) FROM ts_code_repository_access WHERE project_id=? AND repository_id=? AND enabled=TRUE", project, rid) > 0
 }
+func codeSyncConfigured(repo Object) bool {
+	return repo.String("gitlab_project_id") != "" && repo.String("token_encrypted") != ""
+}
+func (a *App) codeTokenKey(create bool) (string, error) {
+	if a.Config.GitLabTokenKey != "" {
+		_, err := gitlab.TokenKey(a.Config.GitLabTokenKey)
+		return a.Config.GitLabTokenKey, err
+	}
+	return gitlab.StoredTokenKey(a.Config.FileDir, create)
+}
 func (r *Request) codeClient(repo Object) *gitlab.Client {
 	if !repo.Bool("enabled") {
 		conflict("CODE_REPOSITORY_DISABLED", "此代码仓库已停用，不能新增关联")
 	}
-	token, err := gitlab.Decrypt(r.App.Config.GitLabTokenKey, repo.String("token_encrypted"), repo.String("id"))
+	if !codeSyncConfigured(repo) {
+		conflict("CODE_SYNC_NOT_CONFIGURED", "仓库地址已保存；请在仓库设置中填写 GitLab 访问令牌后启用代码同步")
+	}
+	key, err := r.App.codeTokenKey(false)
+	codeUpstream(err)
+	token, err := gitlab.Decrypt(key, repo.String("token_encrypted"), repo.String("id"))
 	codeUpstream(err)
 	client, err := gitlab.New(repo.String("base_url"), repo.String("gitlab_project_id"), token, r.App.Config.GitLabBaseURLs)
 	codeUpstream(err)
@@ -82,62 +100,108 @@ func (r *Request) saveCodeRepository(rid string) Object {
 	b := r.body()
 	project := b.Text("projectId")
 	r.manager(project, true)
-	name := required(b.Text("name"), 120, "请填写仓库名称")
-	base, err := gitlab.BaseURL(b.Text("baseUrl"))
-	codeUpstream(err)
-	remoteID := b.Text("gitlabProjectId")
-	if !gitlab.IsProjectID(remoteID) {
-		invalid("CODE_REPOSITORY_INVALID", "请填写 GitLab 项目数字 ID")
-	}
-	token := b.Text("accessToken")
 	var previous Object
+	enabled := true
 	if rid != "" {
 		previous = r.codeRepository(rid)
-		if previous.String("base_url") != base || previous.String("gitlab_project_id") != remoteID {
-			invalid("CODE_REPOSITORY_IMMUTABLE", "仓库地址和项目 ID 创建后不可替换，请登记其他仓库")
-		}
 		revision(previous, b.Integer("revision", 0, 1<<62), "CODE_REPOSITORY_CONFLICT", "仓库配置已变化，请刷新")
-		if token == "" && !b.Boolean("enabled") {
-			r.releaseCodeRead()
-			r.resumeCodeWrite()
-			r.codeAdmin()
-			r.manager(project, true)
-			current := r.codeRepository(rid)
-			revision(current, b.Integer("revision", 0, 1<<62), "CODE_REPOSITORY_CONFLICT", "仓库配置已变化，请刷新")
-			r.exec("UPDATE ts_code_repository SET name=?,enabled=FALSE,revision=revision+1,updated_at=? WHERE id=?", name, now(), rid)
-			r.audit(project, "CODE_REPOSITORY_DISABLED", rid)
-			return Object{"repository": r.codeRepositoryView(r.codeRepository(rid))}
-		}
-		if token == "" {
-			token, err = gitlab.Decrypt(r.App.Config.GitLabTokenKey, previous.String("token_encrypted"), rid)
-			codeUpstream(err)
-		}
+		enabled = b.Boolean("enabled")
 	}
-	_, err = gitlab.TokenKey(r.App.Config.GitLabTokenKey)
-	codeUpstream(err)
-	client, err := gitlab.New(base, remoteID, token, r.App.Config.GitLabBaseURLs)
-	codeUpstream(err)
-	r.releaseCodeRead()
-	remote, err := client.Project(r.HTTP.Context())
-	codeUpstream(err)
-	r.resumeCodeWrite()
+	remoteURL := b.Text("remoteUrl")
+	base := b.Text("baseUrl")
+	if remoteURL == "" && previous != nil {
+		remoteURL, base = previous.String("remote_url"), previous.String("base_url")
+	}
+	var remote gitlab.Remote
+	var err error
+	lookup := ""
+	if remoteURL != "" {
+		remote, err = gitlab.ParseRemote(remoteURL, base)
+		codeUpstream(err)
+		lookup = remote.Path
+	} else {
+		// Keep existing callers that already send a GitLab numeric project ID compatible.
+		base, err = gitlab.BaseURL(base)
+		codeUpstream(err)
+		lookup = b.Text("gitlabProjectId")
+		if !gitlab.IsProjectID(lookup) {
+			invalid("CODE_REPOSITORY_INVALID", "请填写 Git 远程仓库地址")
+		}
+		remote.Base = base
+	}
+	if previous != nil && previous.String("gitlab_project_id") != "" && (previous.String("base_url") != remote.Base || previous.String("project_path") != remote.Path) {
+		invalid("CODE_REPOSITORY_IMMUTABLE", "已有同步记录的仓库身份不能替换，请添加其他仓库")
+	}
+	token := strings.TrimSpace(b.Text("accessToken"))
+	verify := token != ""
+	if remote.Path == "" && !verify {
+		invalid("CODE_REPOSITORY_INVALID", "请填写远程仓库地址；通过数字 ID 登记时需要访问令牌")
+	}
+	remoteID, encrypted, hookHash := previous.String("gitlab_project_id"), previous.String("token_encrypted"), previous.String("webhook_secret_hash")
+	key := ""
+	if verify {
+		client, err := gitlab.New(remote.Base, lookup, token, r.App.Config.GitLabBaseURLs)
+		codeUpstream(err)
+		mayCreateKey := r.count("SELECT COUNT(*) FROM ts_code_repository WHERE token_encrypted<>''") == 0
+		r.releaseCodeRead()
+		verified, err := client.Project(r.HTTP.Context())
+		codeUpstream(err)
+		remoteID = strconv.FormatInt(verified.ID, 10)
+		if previous.String("gitlab_project_id") != "" && previous.String("gitlab_project_id") != remoteID {
+			conflict("CODE_REPOSITORY_IMMUTABLE", "此地址对应的 GitLab 仓库身份已变化，请添加其他仓库")
+		}
+		remote.Path = verified.Path
+		if remote.URL == "" {
+			remote.URL = remote.Base + "/" + remote.Path + ".git"
+		}
+		key, err = r.App.codeTokenKey(mayCreateKey)
+		codeUpstream(err)
+		r.resumeCodeWrite()
+	} else {
+		r.serializePermissions()
+	}
 	r.codeAdmin()
 	r.manager(project, true)
+	if previous != nil {
+		current := r.codeRepository(rid)
+		revision(current, b.Integer("revision", 0, 1<<62), "CODE_REPOSITORY_CONFLICT", "仓库配置已变化，请刷新")
+	}
+	duplicate := r.one("SELECT * FROM ts_code_repository WHERE base_url=? AND project_path=? AND id<>?", remote.Base, remote.Path, rid)
+	if duplicate != nil {
+		if rid != "" || verify {
+			conflict("CODE_REPOSITORY_EXISTS", "此仓库已登记，请使用现有仓库或编辑其连接")
+		}
+		// An administrator explicitly entering an already registered URL may reuse
+		// it for this project, without replacing another connection's credentials.
+		rid = duplicate.String("id")
+		r.grantCodeRepository(project, rid)
+		r.audit(project, "CODE_REPOSITORY_REUSED", rid)
+		return Object{"repository": r.codeRepositoryView(duplicate), "reused": true}
+	}
+	name := strings.TrimSpace(b.Text("name"))
+	if name == "" {
+		parts := strings.Split(remote.Path, "/")
+		name = parts[len(parts)-1]
+	}
+	name = required(name, 120, "请填写仓库名称")
 	secret := ""
 	if rid == "" {
 		rid = id()
-		secret = codeSecret()
-		encrypted, err := gitlab.Encrypt(r.App.Config.GitLabTokenKey, token, rid)
+	}
+	if verify {
+		encrypted, err = gitlab.Encrypt(key, token, rid)
 		codeUpstream(err)
-		r.exec("INSERT INTO ts_code_repository(id,name,base_url,gitlab_project_id,project_path,token_encrypted,webhook_secret_hash,enabled,revision,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,TRUE,0,?,?,?)", rid, name, base, remoteID, remote.Path, encrypted, secretHash(secret), r.actor(), now(), now())
-		r.exec("INSERT INTO ts_code_repository_access(repository_id,project_id,enabled) VALUES(?,?,TRUE)", rid, project)
+		if !codeSyncConfigured(previous) {
+			secret = codeSecret()
+			hookHash = secretHash(secret)
+		}
+	}
+	if previous == nil {
+		r.exec("INSERT INTO ts_code_repository(id,name,remote_url,base_url,gitlab_project_id,project_path,token_encrypted,webhook_secret_hash,enabled,revision,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?)", rid, name, remote.URL, remote.Base, nullable(remoteID), remote.Path, encrypted, hookHash, enabled, r.actor(), now(), now())
+		r.grantCodeRepository(project, rid)
 		r.Status = 201
 	} else {
-		current := r.codeRepository(rid)
-		revision(current, b.Integer("revision", 0, 1<<62), "CODE_REPOSITORY_CONFLICT", "仓库配置已变化，请刷新")
-		encrypted, err := gitlab.Encrypt(r.App.Config.GitLabTokenKey, token, rid)
-		codeUpstream(err)
-		r.exec("UPDATE ts_code_repository SET name=?,project_path=?,token_encrypted=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?", name, remote.Path, encrypted, b.Boolean("enabled"), now(), rid)
+		r.exec("UPDATE ts_code_repository SET name=?,remote_url=?,base_url=?,gitlab_project_id=?,project_path=?,token_encrypted=?,webhook_secret_hash=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?", name, remote.URL, remote.Base, nullable(remoteID), remote.Path, encrypted, hookHash, enabled, now(), rid)
 	}
 	r.audit(project, "CODE_REPOSITORY_CONFIGURED", rid)
 	out := Object{"repository": r.codeRepositoryView(r.codeRepository(rid))}
@@ -145,6 +209,14 @@ func (r *Request) saveCodeRepository(rid string) Object {
 		out["webhookSecret"] = secret
 	}
 	return out
+}
+
+func (r *Request) grantCodeRepository(project, rid string) {
+	if r.one("SELECT repository_id FROM ts_code_repository_access WHERE project_id=? AND repository_id=?", project, rid) == nil {
+		r.exec("INSERT INTO ts_code_repository_access(repository_id,project_id,enabled) VALUES(?,?,TRUE)", rid, project)
+	} else {
+		r.exec("UPDATE ts_code_repository_access SET enabled=TRUE WHERE project_id=? AND repository_id=?", project, rid)
+	}
 }
 
 func (r *Request) codeBindings(project string, writable bool) Rows {
@@ -184,8 +256,8 @@ func (r *Request) codeSettings(project string) Object {
 		repos = append(repos, v)
 	}
 	ready := false
-	if _, err := gitlab.TokenKey(r.App.Config.GitLabTokenKey); err == nil && strings.TrimSpace(r.App.Config.GitLabBaseURLs) != "" {
-		ready = true
+	for _, repo := range repos {
+		ready = ready || (repo.Bool("projectAccess") && repo.Bool("enabled") && repo.Bool("syncConfigured"))
 	}
 	return Object{"bindings": bindings, "repositories": repos, "canManage": manager, "canManageRepositories": manager && r.administrator(), "canResolve": p.String("status") != "ARCHIVED", "connectionConfigured": ready}
 }
@@ -239,6 +311,9 @@ func (a *App) codeRoutes() {
 	a.route("POST", "/api/v1/code/repositories/{repositoryId}/rotate-webhook", false, func(r *Request) any {
 		r.codeAdmin()
 		repo := r.codeRepository(r.Params["repositoryId"])
+		if !codeSyncConfigured(repo) {
+			conflict("CODE_SYNC_NOT_CONFIGURED", "请先填写访问令牌并启用 GitLab 同步")
+		}
 		secret := codeSecret()
 		r.exec("UPDATE ts_code_repository SET webhook_secret_hash=?,revision=revision+1,updated_at=? WHERE id=?", secretHash(secret), now(), repo.String("id"))
 		return Object{"webhookSecret": secret, "repository": r.codeRepositoryView(r.codeRepository(repo.String("id")))}

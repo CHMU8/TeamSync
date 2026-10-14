@@ -85,4 +85,6 @@ journalctl -u teamsync -n 100 --no-pager
 
 ## GitLab 可选运行配置
 
-V16 新增代码关联与持久化同步任务。先迁移并授予 `ts_code_link_event` SELECT/INSERT 只追加权限，再运行新版应用。Compose、原生部署配置支持 `TEAMSYNC_GITLAB_BASE_URLS` 和 `TEAMSYNC_GITLAB_TOKEN_KEY`；都为空时普通评论及其他业务正常使用。密钥为 32 个随机字节的标准 Base64，只放在私有运行配置并备份，不得提交。实际 GitLab 凭据通过平台管理员页面登记，个人 MCP 令牌不能管理这些凭据。部署包包含 [接入说明](git-code-links.md)。
+V16 新增代码关联与持久化同步任务，V17 支持直接填写 Git 远程地址和稍后启用同步。迁移后授予 `ts_code_link_event` SELECT/INSERT 只追加权限。管理员可直接在项目页面添加 HTTPS／SSH 仓库地址；填写访问令牌时自动识别 GitLab 数字 ID，并在 `TEAMSYNC_FILE_DIR/.keys/gitlab-token.key` 生成私有持久密钥。此目录必须可写、持久挂载，并纳入备份。
+
+`TEAMSYNC_GITLAB_BASE_URLS` 可选，用于进一步限制允许的实例；`TEAMSYNC_GITLAB_TOKEN_KEY` 可选，用于沿用已有的 32 字节 Base64 密钥。两项为空不再阻止页面配置。已有密钥不能随意替换；个人 MCP 令牌仍不能管理仓库凭据。部署包包含 [接入说明](git-code-links.md)。

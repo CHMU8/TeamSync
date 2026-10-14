@@ -2,6 +2,8 @@
 
 `scripts/ops.py` 将数据库、附件归档、数据库内容指纹、附件大小和 SHA-256 保存为同一份备份。备份只适用于同类数据库恢复；PostgreSQL 与 MySQL 之间的数据迁移不在此命令范围。
 
+GitLab 默认生成的凭据密钥位于持久文件目录 `.keys/gitlab-token.key`，会随完整目录归档并按 0600 权限恢复；不能只恢复数据库或只复制可见附件。若设置了 `TEAMSYNC_GITLAB_TOKEN_KEY`，还需恢复相同的私有环境配置，不能生成新值代替旧密钥。
+
 ## 准备
 
 需要 Python 3.10+ 和对应数据库客户端：PostgreSQL 的 `psql/pg_dump/pg_restore`，或 MySQL 的 `mysql/mysqldump`。PostgreSQL 客户端版本不能低于服务端主版本。工具使用临时 `0600` 认证文件，不把数据库口令放进进程参数或输出。

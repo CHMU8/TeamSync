@@ -27,7 +27,7 @@ const bindings = computed(
         b.enabled &&
         b.subsystemId === props.subsystemId &&
         settings.value?.repositories.some(
-          (repo) => repo.id === b.repositoryId && repo.enabled && repo.projectAccess,
+          (repo) => repo.id === b.repositoryId && repo.enabled && repo.projectAccess && repo.syncConfigured,
         ),
     ) || [],
 )
@@ -130,7 +130,9 @@ onBeforeUnmount(() => {
             :label="`${item.kind === 'MR' ? `!${item.externalId}` : item.sha.slice(0, 10)} · ${item.title}`" /></ElSelect
       ></label>
       <p v-if="settings && !bindings.length" class="muted">
-        此范围尚未设置代码映射。<RouterLink :to="`/projects/${projectId}/code`">查看代码配置</RouterLink>
+        此范围尚未配置可同步的仓库映射。<RouterLink :to="`/projects/${projectId}/code`"
+          >配置仓库与同步</RouterLink
+        >
       </p>
       <template v-else-if="settings?.connectionConfigured">
         <div

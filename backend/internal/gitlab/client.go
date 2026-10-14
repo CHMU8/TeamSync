@@ -80,16 +80,20 @@ func New(base, projectID, token, allowlist string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !Allowed(canonical, allowlist) {
+	if strings.TrimSpace(allowlist) != "" && !Allowed(canonical, allowlist) {
 		return nil, errors.New("此 GitLab 地址尚未由实例管理员允许接入")
 	}
-	if !IsProjectID(projectID) || token == "" || len(token) > 4096 || strings.ContainsAny(token, "\r\n") {
+	if !(IsProjectID(projectID) || (validProjectPath(projectID) && strings.Contains(projectID, "/"))) || token == "" || len(token) > 4096 || strings.ContainsAny(token, "\r\n") {
 		return nil, errors.New("GitLab 仓库编号或连接令牌不正确")
 	}
-	return &Client{Base: canonical, ProjectID: projectID, Token: token, HTTP: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if strings.TrimSpace(allowlist) == "" {
+		client.Transport = selfServiceTransport
+	}
+	return &Client{Base: canonical, ProjectID: projectID, Token: token, HTTP: client}, nil
 }
 func (c *Client) get(ctx context.Context, suffix string, query url.Values, out any) (http.Header, error) {
-	endpoint := c.Base + "/api/v4/projects/" + c.ProjectID + suffix
+	endpoint := c.Base + "/api/v4/projects/" + url.PathEscape(c.ProjectID) + suffix
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
@@ -120,7 +124,7 @@ func (c *Client) get(ctx context.Context, suffix string, query url.Values, out a
 func (c *Client) Project(ctx context.Context) (Project, error) {
 	var p Project
 	_, err := c.get(ctx, "", nil, &p)
-	if err == nil && (strconv.FormatInt(p.ID, 10) != c.ProjectID || !validProjectPath(p.Path)) {
+	if err == nil && (p.ID <= 0 || !validProjectPath(p.Path) || (IsProjectID(c.ProjectID) && strconv.FormatInt(p.ID, 10) != c.ProjectID) || (!IsProjectID(c.ProjectID) && p.Path != c.ProjectID)) {
 		err = errors.New("GitLab 仓库信息与配置不一致")
 	}
 	return p, err

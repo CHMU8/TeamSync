@@ -4,10 +4,13 @@ import type { Page } from '../projects/api'
 export interface CodeRepository {
   id: string
   name: string
+  remoteUrl: string
   baseUrl: string
-  gitlabProjectId: string
+  gitlabProjectId: string | null
   projectPath: string
   webUrl: string
+  syncConfigured: boolean
+  identityLocked: boolean
   webhookUrl?: string
   enabled: boolean
   revision: number
@@ -132,8 +135,8 @@ export const saveRepository = (
   body: {
     id?: string
     name: string
+    remoteUrl: string
     baseUrl: string
-    gitlabProjectId: string
     accessToken: string
     revision?: number
     enabled: boolean
@@ -144,7 +147,7 @@ export const saveRepository = (
         `/code/repositories/${encodeURIComponent(body.id)}`,
         { ...body, projectId: pid },
       )
-    : post<{ repository: CodeRepository; webhookSecret: string }>('/code/repositories', {
+    : post<{ repository: CodeRepository; webhookSecret?: string; reused?: boolean }>('/code/repositories', {
         ...body,
         projectId: pid,
       })
