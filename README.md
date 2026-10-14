@@ -102,3 +102,7 @@ npm run verify:api
 仓库不保存实际部署服务器地址、真实数据库密码、私钥或环境运维记录。开发账号的固定密码仅由显式开发初始化命令使用；一键运行要求 `.env` 中标记 `TEAMSYNC_ENVIRONMENT=development`，并通过本机地址或 SSH 隧道访问开发库。
 
 共享 Skill、固定版本引用、项目输出规范，以及 MCP / 业务 CLI 的校验、预览和批量提交，见 [Skill 库](docs/skills.md)。
+
+### GitLab 代码关联
+
+项目「代码」页支持同一仓库按项目、分支和系统目录复用。评论可选关联提交/MR，支持后补、评论深链、GitLab Webhook 后台同步、SHA 反查和 MCP/CLI。未配置 GitLab 或没有代码修改时，普通评论照常发表。接入与同步边界见 [GitLab 代码关联](docs/git-code-links.md)。

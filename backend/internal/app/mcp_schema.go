@@ -82,6 +82,7 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	search["q"], search["kind"], search["projectId"], search["subsystemId"] = aiString("搜索关键词，必填", 120), aiEnum("搜索对象类型", "ALL", "PROJECT", "WORK", "DOCUMENT", "RELEASE"), aiUUID("可选项目 ID"), aiOptionalUUID("可选子系统，使用时需 projectId")
 	work := aiWorkSchema()
 	work["commentPage"] = aiNumber("评论页码，默认 1", 1, 100000)
+	work["commentId"] = aiUUID("可选，读取包含此评论的一页")
 	documents := aiProjectSchema()
 	for key, value := range aiPageSchema() {
 		documents[key] = value
@@ -109,6 +110,7 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	comment := aiWorkSchema()
 	comment["body"], comment["parentId"] = aiString("评论正文，支持 Markdown，不能为空", 10000), aiOptionalUUID("回复的首层评论 ID")
 	comment["mentionUserIds"] = Object{"type": "array", "items": aiUUID("同范围内被提及的成员 ID"), "maxItems": 100, "uniqueItems": true}
+	comment["codeReferences"] = codeReferencesSchema()
 	blocked := aiWorkSchema()
 	blocked["revision"], blocked["blocked"], blocked["reason"] = aiNumber("最近读取的 revision", 0, 2147483647), Object{"type": "boolean", "description": "是否阻塞"}, aiString("阻塞原因；标记阻塞时必填", 1000)
 	tree := aiWorkFilters(aiProjectSchema())
@@ -135,5 +137,5 @@ func mcpToolDefinitions() []mcpToolDefinition {
 		{Name: "set_work_blocked", Description: "标记或解除工作项阻塞；需当前 revision，阻塞时提供具体原因。", Schema: aiSchema(aiWriteSchema(blocked), "projectId", "itemId", "revision", "blocked", "requestKey"), Write: true, Destructive: true},
 		{Name: "complete_todo", Description: "仅在用户明确表示已处理或已确认资料时，完成本人的资料待办；不会改变工作项状态。", Schema: aiSchema(aiWriteSchema(Object{"todoId": aiUUID("get_my_work 返回的资料待办 ID")}), "todoId", "requestKey"), Write: true},
 	}
-	return append(definitions, skillMCPDefinitions()...)
+	return append(append(definitions, skillMCPDefinitions()...), codeMCPDefinitions()...)
 }

@@ -390,6 +390,7 @@ type Request struct {
 	Cookies                     []*http.Cookie
 	AIToken                     Object
 	AIRequestKey, AIRequestHash string
+	CodeRepository              Object
 }
 
 func New(c config.Config, s *Store) *App {
@@ -407,6 +408,7 @@ func New(c config.Config, s *Store) *App {
 	a.inboxRoutes()
 	a.reportRoutes()
 	a.skillRoutes()
+	a.codeRoutes()
 	a.MCP = a.newMCPHandler()
 	return a
 }
@@ -568,7 +570,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 			}
 		}
 	}
-	if aiContext(h) != nil || len(h.Header.Values("Authorization")) > 0 {
+	codeHook := route != nil && route.Pattern == codeWebhookPath
+	if codeHook {
+		h.Body = http.MaxBytesReader(w, h.Body, 2<<20)
+		r.authenticateCodeWebhook()
+	} else if aiContext(h) != nil || len(h.Header.Values("Authorization")) > 0 {
 		r.loadAIToken()
 		r.checkAIEndpoint(route)
 		h.Body = http.MaxBytesReader(w, h.Body, 1<<20)
@@ -579,7 +585,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	} else {
 		r.loadSession()
 	}
-	if r.AIToken == nil && h.Method != "GET" && h.Method != "HEAD" && h.Method != "OPTIONS" {
+	if !codeHook && r.AIToken == nil && h.Method != "GET" && h.Method != "HEAD" && h.Method != "OPTIONS" {
 		r.checkCSRF()
 	}
 	if route == nil {
@@ -599,7 +605,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	tx, err := a.Store.DB.BeginTx(h.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	must(err)
 	r.Tx = tx
-	if h.Method != "GET" && h.Method != "HEAD" && !contains([]string{"/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/change-password"}, h.URL.Path) {
+	if !codeHook && !codeRemoteRoute(route) && h.Method != "GET" && h.Method != "HEAD" && !contains([]string{"/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/change-password"}, h.URL.Path) {
 		r.serializePermissions()
 	}
 	data, replayed := r.replayAIMutation()
@@ -612,7 +618,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		r.exec("UPDATE ts_ai_token SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)", now(), r.AIToken.String("id"), now().Add(-time.Minute))
 	}
 	r.saveSession()
-	must(tx.Commit())
+	must(r.Tx.Commit())
 	committed = true
 	for _, cleanup := range r.After {
 		cleanup()

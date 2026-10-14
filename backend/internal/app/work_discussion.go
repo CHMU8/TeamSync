@@ -49,16 +49,32 @@ func (r *Request) commentWork() any {
 	sorted := append([]string{}, mentions...)
 	sort.Strings(sorted)
 	hash := requestHash(parentID, strings.TrimSpace(body), strings.Join(sorted, ","))
+	codeIDs := b.Strings("codeReferences")
+	if len(codeIDs) > 0 {
+		if len(codeIDs) > 10 || len(unique(codeIDs)) != len(codeIDs) {
+			invalid("CODE_REFERENCES_INVALID", "每次最多关联 10 条不同的代码记录")
+		}
+		codeIDs = append([]string{}, codeIDs...)
+		sort.Strings(codeIDs)
+		hash = requestHash(parentID, strings.TrimSpace(body), strings.Join(sorted, ","), strings.Join(codeIDs, ","))
+	}
 	existing := r.one(workCommentSelect+" AND c.author_id=? AND c.request_key=?", w["id"], r.actor(), key)
 	r.Status = 201
 	if existing != nil {
 		if existing.String("request_hash") != hash {
 			conflict("REQUEST_KEY_REUSED", "同一幂等键不能用于不同反馈")
 		}
-		return workCommentView(existing)
+		for _, sid := range codeIDs {
+			r.codeScope(sid, false)
+		}
+		return r.codeCommentViews(w, Rows{existing})[0]
 	}
+	r.validateCodeReferences(w, codeIDs)
 	cid := id()
 	r.exec("INSERT INTO ts_work_comment(id,item_id,parent_id,author_id,body,request_key,request_hash,created_at) VALUES(?,?,?,?,?,?,?,?)", cid, w["id"], nullable(parentID), r.actor(), strings.TrimSpace(body), key, hash, now())
+	for _, sid := range codeIDs {
+		r.linkCode(w, cid, sid, r.actor(), "MANUAL")
+	}
 	targets := append([]string{}, mentions...)
 	targets = append(targets, w.String("owner_id"), w.String("reviewer_id"))
 	if w.String("type") == "BUG" {
@@ -77,7 +93,7 @@ func (r *Request) commentWork() any {
 		}
 	}
 	r.workEvent(w, "COMMENTED", w.String("status"), w.String("status"), "新增反馈")
-	return workCommentView(r.one(workCommentSelect+" AND c.id=?", w["id"], cid))
+	return r.codeCommentViews(w, Rows{r.one(workCommentSelect+" AND c.id=?", w["id"], cid)})[0]
 }
 func (r *Request) attachWork(project, item string, rev int64, header *multipart.FileHeader) Object {
 	w := r.workRow(project, item, true)
@@ -232,11 +248,24 @@ func (a *App) workDiscussionRoutes(base string) {
 		if !r.HTTP.URL.Query().Has("size") {
 			size = 50
 		}
-		out := Rows{}
-		for _, c := range r.query(workCommentSelect+" ORDER BY c.created_at ASC,c.id ASC LIMIT ? OFFSET ?", w["id"], size, (page-1)*size) {
-			out = append(out, workCommentView(c))
+		if focus := r.HTTP.URL.Query().Get("commentId"); focus != "" {
+			c := r.one("SELECT id,created_at FROM ts_work_comment WHERE item_id=? AND id=?", w["id"], focus)
+			if c == nil {
+				missing()
+			}
+			before := r.count("SELECT COUNT(*) FROM ts_work_comment WHERE item_id=? AND (created_at<? OR (created_at=? AND id<?))", w["id"], c["created_at"], c["created_at"], c["id"])
+			page = int(before)/size + 1
 		}
+		out := r.codeCommentViews(w, r.query(workCommentSelect+" ORDER BY c.created_at ASC,c.id ASC LIMIT ? OFFSET ?", w["id"], size, (page-1)*size))
 		return paged(out, r.count("SELECT COUNT(*) FROM ts_work_comment WHERE item_id=?", w["id"]), page, size)
+	})
+	a.route("GET", base+"/{itemId}/comments/{commentId}", false, func(r *Request) any {
+		w := r.workRow(r.Params["projectId"], r.Params["itemId"], false)
+		c := r.one(workCommentSelect+" AND c.id=?", w["id"], r.Params["commentId"])
+		if c == nil {
+			missing()
+		}
+		return r.codeCommentViews(w, Rows{c})[0]
 	})
 	a.route("POST", base+"/{itemId}/comments", false, func(r *Request) any { return r.commentWork() })
 	a.route("POST", base+"/with-attachments", false, func(r *Request) any { return r.composeWork(true) })

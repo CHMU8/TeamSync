@@ -12,7 +12,9 @@
     "TEAMSYNC_DB_PASSWORD": "",
     "TEAMSYNC_DB_POOL_SIZE": "4",
     "TEAMSYNC_SECURE_COOKIE": "false",
-    "TEAMSYNC_PUBLIC_URL": ""
+    "TEAMSYNC_PUBLIC_URL": "",
+    "TEAMSYNC_GITLAB_BASE_URLS": "",
+    "TEAMSYNC_GITLAB_TOKEN_KEY": ""
   },
   "migration": {
     "TEAMSYNC_MIGRATION_USERNAME": "teamsync_migrator",

@@ -3,13 +3,17 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import WorkLinkPage from './WorkLinkPage.vue'
-import { createWorkComment, getWork, getWorkByReference, workLocation } from './api'
+import { createWorkComment, getWork, getWorkByReference, listWorkComments, workLocation } from './api'
 import type { WorkDetail } from './api'
 import { ApiError } from '../../shared/http'
 import { copyText } from '../../shared/clipboard'
 import { confirmContextLeave } from '../../shared/navigation-guards'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
+vi.mock('../code/api', async () => ({
+  ...(await vi.importActual('../code/api')),
+  getWorkCode: vi.fn().mockResolvedValue({ codeReferences: [] }),
+}))
 vi.mock('../../shared/clipboard', () => ({ copyText: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'owner' } }) }))
 vi.mock('../projects/api', async () => ({
@@ -25,7 +29,7 @@ vi.mock('./api', async () => ({
   getWork: vi.fn(),
   getWorkByReference: vi.fn(),
   eligibleWorkMembers: vi.fn().mockResolvedValue([]),
-  listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, size: 50 }),
   createWorkComment: vi.fn().mockResolvedValue({}),
 }))
 vi.mock('./WorkPlanPanel.vue', () => ({ __esModule: true, default: { template: '<p>关联计划</p>' } }))
@@ -129,6 +133,33 @@ async function click(wrapper: ReturnType<typeof mount>, text: string) {
   await flushPromises()
 }
 describe('数字工单短链接', () => {
+  it('短链接和旧链接保留评论 ID，加载对应分页并标出评论', async () => {
+    const cid = '7ed30000-0000-4000-8000-000000000021'
+    vi.mocked(listWorkComments).mockResolvedValueOnce({
+      items: [
+        {
+          id: cid,
+          itemId: 'work-2977',
+          parentId: null,
+          authorId: 'owner',
+          authorName: '作者',
+          body: '需要定位的评论',
+          createdAt: '2026-10-14T01:00:00Z',
+        },
+      ],
+      total: 65,
+      page: 2,
+      size: 50,
+    })
+    const { wrapper, router } = await render(
+      `/projects/p/work-items/work-2977?commentId=${cid}&from=/projects/p/board`,
+    )
+    expect(router.currentRoute.value.fullPath).toBe(`/tasks/2977?commentId=${cid}`)
+    expect(listWorkComments).toHaveBeenCalledWith('p', 'work-2977', 1, cid)
+    expect(wrapper.find(`#comment-${cid}`).classes()).toContain('comment-focused')
+    await click(wrapper, '复制评论链接')
+    expect(copyText).toHaveBeenLastCalledWith(`${location.origin}/tasks/2977?commentId=${cid}`)
+  })
   it('通过数字打开真实详情，复制编号和链接不携带来源或范围参数', async () => {
     const { wrapper, router } = await render('/tasks/2977', '/projects/p/board?subsystemId=PUBLIC')
     expect(wrapper.get('h1').text()).toBe('工单 2977')

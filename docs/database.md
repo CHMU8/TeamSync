@@ -77,3 +77,7 @@ MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游
 ## V14 Skill 库
 
 新增 Skill、不可变发布版本、个人固定引用、项目规范和版本使用回执五张表；内置三个公开教学模板，不初始化业务记录。运行账号对 `ts_skill_version` 仅授 SELECT/INSERT 与列级 UPDATE(withdrawn)，禁止改写已发布文件；`ts_skill_work_receipt` 仅 SELECT/INSERT。网页、MCP、CLI 共用写入校验与事务回执。迁移和格式说明见 [Skill 库](skills.md)。
+
+## V16 GitLab 代码关联权限
+
+新增仓库、项目授权、映射、变更、范围快照、关联、历史、同步任务八张表。`ts_code_link_event` 为只追加表，运行账号仅授 SELECT/INSERT，禁止直接 UPDATE/DELETE；其余新表按部署工具设置业务所需权限。项目/系统/工作项删除由外键级联清理，解除代码关联保留原记录。仓库令牌使用实例外部密钥加密，恢复数据库时必须保留同一私有密钥。配置与 API 见 [GitLab 代码关联](git-code-links.md)。

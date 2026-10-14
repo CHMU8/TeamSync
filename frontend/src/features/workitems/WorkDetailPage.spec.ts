@@ -4,9 +4,15 @@ import { ElMessageBox } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkDetailPage from './WorkDetailPage.vue'
 import { createWorkComment, getWork, transitionWork } from './api'
+import CodeReferencePicker from '../code/CodeReferencePicker.vue'
+import type { CodeScope } from '../code/api'
 import { confirmContextLeave } from '../../shared/navigation-guards'
 
 vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
+vi.mock('../code/api', async () => ({
+  ...(await vi.importActual('../code/api')),
+  getWorkCode: vi.fn().mockResolvedValue({ codeReferences: [] }),
+}))
 vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'owner' } }) }))
 vi.mock('../projects/api', async () => ({
   ...(await vi.importActual('../projects/api')),
@@ -20,7 +26,7 @@ vi.mock('./api', async () => ({
   ...(await vi.importActual('./api')),
   getWork: vi.fn(),
   eligibleWorkMembers: vi.fn().mockResolvedValue([]),
-  listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, size: 50 }),
   createWorkComment: vi.fn().mockResolvedValue({}),
   transitionWork: vi.fn().mockResolvedValue({}),
 }))
@@ -111,6 +117,25 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await flushPromises()
 }
 describe('工作项反馈与流转上下文', () => {
+  it('普通反馈不依赖代码引用；显式选择时附带真实 ID，失败保留正文和引用', async () => {
+    const { wrapper } = await render()
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('讨论验收步骤')
+    await click(wrapper, '发表反馈')
+    expect(vi.mocked(createWorkComment).mock.calls[0]![2]).not.toHaveProperty('codeReferences')
+    const reference = { id: 'scope-a', sha: 'a'.repeat(40), kind: 'COMMIT' } as CodeScope
+    await wrapper.findComponent(CodeReferencePicker).vm.$emit('update:modelValue', [reference])
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('实际代码处理结果')
+    vi.mocked(createWorkComment).mockRejectedValueOnce(new Error('关联范围已变化'))
+    await click(wrapper, '发表反馈')
+    expect(createWorkComment).toHaveBeenLastCalledWith(
+      'p',
+      'a',
+      expect.objectContaining({ codeReferences: ['scope-a'], body: '实际代码处理结果' }),
+    )
+    expect(wrapper.get('textarea[aria-label="添加反馈"]').element).toHaveProperty('value', '实际代码处理结果')
+    expect(wrapper.findComponent(CodeReferencePicker).props('modelValue')).toEqual([reference])
+    expect(wrapper.text()).toContain('关联范围已变化')
+  })
   it('HTTP 环境缺少 randomUUID 时仍可打开详情、切换任务并提交反馈', async () => {
     const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto)
     vi.stubGlobal('crypto', { getRandomValues })

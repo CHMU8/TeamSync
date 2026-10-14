@@ -27,7 +27,7 @@ release_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release_module)
 RUNTIME_KEYS = {'SPRING_PROFILES_ACTIVE', 'TEAMSYNC_DB_URL', 'TEAMSYNC_DB_USERNAME',
                 'TEAMSYNC_DB_PASSWORD', 'TEAMSYNC_DB_POOL_SIZE', 'TEAMSYNC_SECURE_COOKIE',
-                'TEAMSYNC_PUBLIC_URL'}
+                'TEAMSYNC_PUBLIC_URL', 'TEAMSYNC_GITLAB_BASE_URLS', 'TEAMSYNC_GITLAB_TOKEN_KEY'}
 
 
 def load_config(path):
@@ -112,7 +112,7 @@ def grants(config, backup_config):
     vendor = backup_config['vendor']
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
                  'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
-                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt'}
+                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt', 'ts_code_link_event'}
     with ops.Database(backup_config) as database:
         if vendor == 'postgresql':
             role = ops.identifier(user, vendor)

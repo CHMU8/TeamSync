@@ -20,6 +20,7 @@ type Config struct {
 	PoolSize                                                                         int
 	SessionTTL                                                                       time.Duration
 	MigrationTarget                                                                  int
+	GitLabBaseURLs, GitLabTokenKey                                                   string
 }
 
 func Env(key, fallback string) string {
@@ -37,6 +38,7 @@ func Load() (Config, error) {
 		FileDir: Env("TEAMSYNC_FILE_DIR", ".runtime/attachments"), WebDir: Env("TEAMSYNC_WEB_DIR", ""), Environment: Env("TEAMSYNC_ENVIRONMENT", ""),
 		PublicURL:    strings.TrimRight(Env("TEAMSYNC_PUBLIC_URL", ""), "/"),
 		SecureCookie: Env("TEAMSYNC_SECURE_COOKIE", "false") == "true", PoolSize: 4, SessionTTL: 30 * time.Minute}
+	c.GitLabBaseURLs, c.GitLabTokenKey = Env("TEAMSYNC_GITLAB_BASE_URLS", ""), Env("TEAMSYNC_GITLAB_TOKEN_KEY", "")
 	if c.Vendor != "postgresql" && c.Vendor != "mysql" {
 		return c, errors.New("SPRING_PROFILES_ACTIVE 必须为 postgresql 或 mysql")
 	}

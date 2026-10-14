@@ -169,7 +169,7 @@ func (r *Request) previewSkillWork(project string, b Object) Object {
 	return Object{"valid": valid, "items": preview, "issues": issues, "previewHash": secretHash(string(fingerprint)), "count": len(items), "note": "仅校验和预览，未创建工作项；内容事实与可执行性仍需用户确认。"}
 }
 
-func (r *Request) replayBrowserSkillBatch() (Object, bool) {
+func (r *Request) replayBrowserMutation() (Object, bool) {
 	if r.AIToken != nil {
 		return nil, false
 	}
@@ -189,6 +189,7 @@ func (r *Request) replayBrowserSkillBatch() (Object, bool) {
 		var response Object
 		must(json.Unmarshal([]byte(old.String("response_json")), &response))
 		r.checkSkillReplay(response)
+		r.checkCodeReplay(response)
 		r.Status = int(old.Int("response_status"))
 		r.Headers.Set("Idempotency-Replayed", "true")
 		return response, true
@@ -233,7 +234,7 @@ func (a *App) skillCandidateRoutes() {
 		})
 	}
 	a.route("POST", base+"apply", false, func(r *Request) any {
-		if response, replayed := r.replayBrowserSkillBatch(); replayed {
+		if response, replayed := r.replayBrowserMutation(); replayed {
 			return response
 		}
 		pid, b := r.Params["projectId"], r.body()

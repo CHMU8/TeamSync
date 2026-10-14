@@ -14,6 +14,7 @@ const entries: { path: string; label: string; icon: IconName }[] = [
   { path: '/plan', label: '计划', icon: 'gantt' },
   { path: '/documents', label: '资料', icon: 'document' },
   { path: '/releases', label: '交付', icon: 'archive' },
+  { path: '/code', label: '代码', icon: 'link' },
 ]
 function active(path: string) {
   const base = `/projects/${props.projectId}`

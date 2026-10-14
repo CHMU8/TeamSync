@@ -82,3 +82,7 @@ journalctl -u teamsync -n 100 --no-pager
 原生部署的附件位于 `shared/files`，历史发布位于 `releases`，操作日志和迁移前备份分别位于 `logs`、`backups`。备份应再复制到独立存储；同机备份不覆盖整机损坏。
 
 部署失败会停止应用并保留备份和私有日志；已有 `current` 链接恢复到前一版本，但数据库不会自动降级。按照[备份恢复流程](./backup-restore.md)恢复到独立空库，核验后切换连接并启动对应的应用版本。不要直接覆盖现有数据库或把旧应用启动成功当成数据库回退完成。
+
+## GitLab 可选运行配置
+
+V16 新增代码关联与持久化同步任务。先迁移并授予 `ts_code_link_event` SELECT/INSERT 只追加权限，再运行新版应用。Compose、原生部署配置支持 `TEAMSYNC_GITLAB_BASE_URLS` 和 `TEAMSYNC_GITLAB_TOKEN_KEY`；都为空时普通评论及其他业务正常使用。密钥为 32 个随机字节的标准 Base64，只放在私有运行配置并备份，不得提交。实际 GitLab 凭据通过平台管理员页面登记，个人 MCP 令牌不能管理这些凭据。部署包包含 [接入说明](git-code-links.md)。

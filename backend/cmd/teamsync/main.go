@@ -30,7 +30,7 @@ func run() error {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
-	if command == "skill" || command == "work" {
+	if command == "skill" || command == "work" || command == "code" {
 		return clientcli.Run(os.Args[1:], os.Stdout)
 	}
 	if command == "version" {
@@ -111,6 +111,7 @@ func run() error {
 	handler := app.New(c, store)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	go handler.RunCodeSync(ctx)
 	server := &http.Server{Addr: net.JoinHostPort(c.Bind, c.Port), Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1024 * 1024}
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {

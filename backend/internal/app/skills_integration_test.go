@@ -138,7 +138,7 @@ func testSkillLibrary(t *testing.T, c config.Config, store *Store, existingAdmin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 18 {
+			if len(tools.Tools) != 22 {
 				t.Fatalf("read tools: %d", len(tools.Tools))
 			}
 			for _, tool := range tools.Tools {

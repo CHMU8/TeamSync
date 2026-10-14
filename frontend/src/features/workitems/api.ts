@@ -169,6 +169,8 @@ export interface WorkComment {
   authorName: string
   body: string
   createdAt: string
+  codeReferences?: import('../code/api').CodeReference[]
+  sourceUrl?: string
 }
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/work-items`
 const path = (projectId: string, itemId: string) => `${base(projectId)}/${encodeURIComponent(itemId)}`
@@ -361,8 +363,10 @@ export const linkWorkDocument = (projectId: string, itemId: string, documentId: 
   post<WorkDetail>(`${path(projectId, itemId)}/document-links`, { documentId, versionId })
 export const addWorkDependency = (projectId: string, itemId: string, predecessorId: string) =>
   post<WorkDetail>(`${path(projectId, itemId)}/dependencies`, { predecessorId })
-export const listWorkComments = (projectId: string, itemId: string, page = 1) =>
-  get<Page<WorkComment>>(`${path(projectId, itemId)}/comments?page=${page}&size=50`)
+export const listWorkComments = (projectId: string, itemId: string, page = 1, commentId?: string) =>
+  get<Page<WorkComment>>(
+    `${path(projectId, itemId)}/comments?page=${page}&size=50${commentId ? `&commentId=${encodeURIComponent(commentId)}` : ''}`,
+  )
 export const createWorkComment = (
   projectId: string,
   itemId: string,
@@ -371,6 +375,7 @@ export const createWorkComment = (
     body: string
     requestKey: string
     mentionUserIds: string[]
+    codeReferences?: string[]
   },
 ) => post<WorkComment>(`${path(projectId, itemId)}/comments`, body)
 export const uploadWorkEvidence = (projectId: string, itemId: string, revision: number, file: File) => {

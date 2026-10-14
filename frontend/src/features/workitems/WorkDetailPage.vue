@@ -6,7 +6,7 @@ import type { MenuAction } from '../../shared/icons'
 import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-scope'
 import { personalReturnPath } from '../../shared/workspace-navigation'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { flushPendingInputs, registerContextLeaveCheck } from '../../shared/navigation-guards'
 import {
@@ -54,9 +54,14 @@ import {
 import type { TransitionInput, WorkComment, WorkDetail, WorkInput, WorkSummary } from './api'
 import type { PendingWorkFile } from './pending'
 import { transitionLabel, workHistoryLabel, workNextStep } from './workflow'
+import CodeReferenceCards from '../code/CodeReferenceCards.vue'
+import { linkWorkCode } from '../code/api'
+import type { CodeScope } from '../code/api'
 const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextEditor.vue'))
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 const WorkPlanPanel = defineAsyncComponent(() => import('./WorkPlanPanel.vue'))
+const WorkCodePanel = defineAsyncComponent(() => import('../code/WorkCodePanel.vue'))
+const CodeReferencePicker = defineAsyncComponent(() => import('../code/CodeReferencePicker.vue'))
 
 const props = defineProps<{ context?: { projectId: string; itemId: string }; initialDetail?: WorkDetail }>()
 const route = useRoute()
@@ -65,6 +70,8 @@ const auth = useAuthStore()
 const projectId = () => props.context?.projectId || String(route.params.id)
 const itemId = () => props.context?.itemId || String(route.params.itemId)
 const detail = ref<WorkDetail | null>(null)
+const workPage = ref<HTMLElement | null>(null)
+let stopCommentFocus = () => {}
 const returnPath = computed(() => {
   const from = route.query.from || (route.fullPath && router.options.history.state.workReturn)
   const workspace = personalReturnPath(from)
@@ -94,6 +101,15 @@ const duplicateOptions = ref<WorkSummary[]>([])
 const comments = ref<WorkComment[]>([])
 const commentTotal = ref(0)
 const commentPage = ref(1)
+const codeRefresh = ref(0),
+  codePanelBusy = ref(false),
+  codePanelDirty = ref(false),
+  codeResolveBusy = ref(false),
+  codeLinkResolving = ref(false)
+const codeComment = ref<WorkComment | null>(null),
+  codeSelection = ref<CodeScope[]>([]),
+  focusedComment = ref('')
+let codeLinkKey = randomUuid()
 const busy = ref(true)
 const saving = ref(false)
 const error = ref('')
@@ -118,6 +134,7 @@ const commentForm = reactive({
   body: '',
   mentionUserIds: [] as string[],
   requestKey: randomUuid(),
+  codeReferences: [] as CodeScope[],
 })
 const transitionForm = reactive<TransitionInput>({
   toStatus: '',
@@ -141,16 +158,30 @@ const transitionBaseline = ref('')
 const transitionSnapshot = () => JSON.stringify({ ...transitionForm, revision: 0 })
 const pendingUploads = ref(0)
 const planSaving = ref(false)
-const busySaving = computed(() => saving.value || pendingUploads.value > 0 || planSaving.value)
+const busySaving = computed(
+  () =>
+    saving.value ||
+    pendingUploads.value > 0 ||
+    planSaving.value ||
+    codePanelBusy.value ||
+    codeResolveBusy.value ||
+    codeLinkResolving.value,
+)
 const actionDirty = computed(
   () =>
     (transitionDialog.value && transitionSnapshot() !== transitionBaseline.value) ||
     (blockedDialog.value && !!blockForm.reason.trim()) ||
     (linkDialog.value && !!selectedDocument.value) ||
-    (dependencyDialog.value && !!selectedPredecessor.value),
+    (dependencyDialog.value && !!selectedPredecessor.value) ||
+    codePanelDirty.value ||
+    (!!codeComment.value && codeSelection.value.length > 0),
 )
 const feedbackDirty = computed(
-  () => !!commentForm.body.trim() || commentForm.mentionUserIds.length > 0 || !!replyTo.value,
+  () =>
+    !!commentForm.body.trim() ||
+    commentForm.mentionUserIds.length > 0 ||
+    !!replyTo.value ||
+    commentForm.codeReferences.length > 0,
 )
 async function confirmDiscard(dirty: boolean) {
   if (busySaving.value) return false
@@ -181,6 +212,7 @@ let optionsVersion = 0
 let commentsVersion = 0
 let disposed = false
 function resetContext() {
+  stopCommentFocus()
   optionsVersion++
   commentsVersion++
   editDialog.value =
@@ -196,7 +228,11 @@ function resetContext() {
   dependencyOptions.value = []
   duplicateOptions.value = []
   replyTo.value = null
-  Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: randomUuid() })
+  Object.assign(commentForm, { body: '', mentionUserIds: [], codeReferences: [], requestKey: randomUuid() })
+  codeComment.value = null
+  codeSelection.value = []
+  focusedComment.value = ''
+  codePanelDirty.value = false
   dialogError.value = ''
 }
 onBeforeRouteLeave(canLeave)
@@ -220,6 +256,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 globalThis.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => {
+  stopCommentFocus()
   disposed = true
   requestId++
   optionsVersion++
@@ -253,7 +290,12 @@ async function load() {
       getProject(target.projectId),
       listMembers(target.projectId),
       listSubsystems(target.projectId),
-      listWorkComments(target.projectId, target.itemId, commentPage.value),
+      listWorkComments(
+        target.projectId,
+        target.itemId,
+        commentPage.value,
+        typeof route.query.commentId === 'string' ? route.query.commentId : undefined,
+      ),
     ])
     const people = await eligibleWorkMembers(target.projectId, currentDetail.item.subsystemId)
     if (current === requestId) {
@@ -264,6 +306,7 @@ async function load() {
       subsystems.value = scopes
       comments.value = discussion.items
       commentTotal.value = discussion.total
+      commentPage.value = discussion.page
     }
   } catch (cause) {
     if (current === requestId) {
@@ -273,6 +316,8 @@ async function load() {
   } finally {
     if (current === requestId) busy.value = false
   }
+  if (current === requestId && typeof route.query.commentId === 'string')
+    await focusComment(route.query.commentId)
 }
 async function loadScopeOptions(target: WorkTarget, version: number) {
   if (!detail.value) return false
@@ -548,15 +593,49 @@ function uploadInlineImage(file: File): Promise<string> {
   inlineUploadQueue = operation.catch(() => undefined)
   return operation
 }
-async function loadComments() {
+async function focusComment(cid: string) {
+  stopCommentFocus()
+  focusedComment.value = cid
+  await nextTick()
+  const element = document.getElementById(`comment-${cid}`)
+  if (!element || !workPage.value) return
+  let frame = 0,
+    stopped = false
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const align = () => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      if (!stopped) element.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+    })
+  }
+  // Async panels and inline images can change the height above the comment.
+  // Keep the destination visible only during initial layout, never after user input.
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(align) : null
+  const interactions = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+  const stop = () => {
+    stopped = true
+    observer?.disconnect()
+    cancelAnimationFrame(frame)
+    clearTimeout(timeout)
+    interactions.forEach((type) => globalThis.removeEventListener(type, stop, true))
+  }
+  stopCommentFocus = stop
+  interactions.forEach((type) => globalThis.addEventListener(type, stop, { capture: true, passive: true }))
+  observer?.observe(workPage.value)
+  align()
+  timeout = setTimeout(stop, 5000)
+}
+async function loadComments(focus?: string) {
   const target = currentTarget()
   if (!target) return
   const version = ++commentsVersion
   try {
-    const result = await listWorkComments(target.projectId, target.itemId, commentPage.value)
+    const result = await listWorkComments(target.projectId, target.itemId, commentPage.value, focus)
     if (!isCurrent(target) || version !== commentsVersion) return
     comments.value = result.items
     commentTotal.value = result.total
+    commentPage.value = result.page
+    if (focus) await focusComment(focus)
   } catch (cause) {
     if (isCurrent(target) && version === commentsVersion) error.value = errorMessage(cause)
   }
@@ -577,21 +656,85 @@ async function postComment() {
   saving.value = true
   error.value = ''
   try {
-    await createWorkComment(target.projectId, target.itemId, {
+    const posted = await createWorkComment(target.projectId, target.itemId, {
       parentId: replyTo.value?.id || null,
       body: commentForm.body,
       requestKey: commentForm.requestKey,
       mentionUserIds: commentForm.mentionUserIds,
+      ...(commentForm.codeReferences.length
+        ? { codeReferences: commentForm.codeReferences.map((row) => row.id) }
+        : {}),
     })
-    Object.assign(commentForm, { body: '', mentionUserIds: [], requestKey: randomUuid() })
+    Object.assign(commentForm, { body: '', mentionUserIds: [], codeReferences: [], requestKey: randomUuid() })
     replyTo.value = null
-    await loadComments()
+    codeRefresh.value++
+    await loadComments(posted?.id)
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
     saving.value = false
   }
 }
+async function copyComment(comment: WorkComment) {
+  try {
+    await copyText(
+      new URL(
+        comment.sourceUrl ||
+          `${workUrl(projectId(), itemId(), detail.value?.item.workNumber)}?commentId=${comment.id}`,
+        globalThis.location.origin,
+      ).href,
+    )
+    ElMessage.success('评论链接已复制')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
+async function copyCommitMarker(comment: WorkComment) {
+  if (!detail.value?.item.workNumber) return
+  try {
+    await copyText(`TS-${detail.value.item.workNumber}\nTeamSync-Comment: ${comment.id}`)
+    ElMessage.success('提交标记已复制，可粘贴到 Git 提交说明或 MR 描述')
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
+function openCodeComment(comment: WorkComment) {
+  if (busySaving.value) return
+  codeComment.value = comment
+  codeSelection.value = []
+  codeLinkKey = randomUuid()
+  dialogError.value = ''
+}
+async function saveCommentCode() {
+  if (busySaving.value || !codeComment.value || !codeSelection.value.length) return
+  saving.value = true
+  dialogError.value = ''
+  try {
+    await linkWorkCode(projectId(), itemId(), {
+      commentId: codeComment.value.id,
+      codeReferences: codeSelection.value.map((row) => row.id),
+      requestKey: codeLinkKey,
+    })
+    const cid = codeComment.value.id
+    codeComment.value = null
+    codeSelection.value = []
+    codeRefresh.value++
+    await loadComments(cid)
+  } catch (cause) {
+    dialogError.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
+watch(codeSelection, () => {
+  codeLinkKey = randomUuid()
+})
+watch(
+  () => route.query.commentId,
+  (value) => {
+    if (typeof value === 'string' && detail.value) void loadComments(value)
+  },
+)
 const preferredTransition = computed(() =>
   detail.value?.allowedTransitions.find((status) => !['CANCELLED', 'WONT_FIX'].includes(status)),
 )
@@ -641,14 +784,18 @@ watch(
   { immediate: true },
 )
 watch(
-  () => [commentForm.body, commentForm.mentionUserIds.join(',')],
+  () => [
+    commentForm.body,
+    commentForm.mentionUserIds.join(','),
+    commentForm.codeReferences.map((row) => row.id).join(','),
+  ],
   () => {
     commentForm.requestKey = randomUuid()
   },
 )
 </script>
 <template>
-  <section>
+  <section ref="workPage">
     <RouterLink :to="returnPath" class="back-link">← {{ workspaceReturnLabel(returnPath) }}</RouterLink>
     <ElSkeleton v-if="busy" :rows="9" animated class="state-card" />
     <div v-else-if="error && !detail" class="state-card">
@@ -981,6 +1128,17 @@ watch(
           </div>
         </div>
       </article>
+      <WorkCodePanel
+        :key="itemId()"
+        :project-id="projectId()"
+        :item-id="itemId()"
+        :subsystem-id="detail.item.subsystemId"
+        :readonly="archived()"
+        :refresh="codeRefresh"
+        @busy="codePanelBusy = $event"
+        @dirty="codePanelDirty = $event"
+        @changed="loadComments()"
+      />
       <article class="detail-panel section-panel" id="work-discussion">
         <h2 id="work-discussion">反馈讨论 · {{ commentTotal }}</h2>
         <ElEmpty v-if="!comments.length" description="暂无反馈" />
@@ -988,15 +1146,26 @@ watch(
           <div
             v-for="comment in comments"
             :key="comment.id"
+            :id="`comment-${comment.id}`"
             class="comment-item"
-            :class="{ 'comment-reply': comment.parentId }"
+            :class="{ 'comment-reply': comment.parentId, 'comment-focused': focusedComment === comment.id }"
           >
             <div class="comment-meta">
               <strong>{{ comment.authorName }}</strong
               ><span>{{ new Date(comment.createdAt).toLocaleString('zh-CN') }}</span>
             </div>
             <div class="markdown-preview rich-content" v-html="renderMarkdown(comment.body)"></div>
-            <ElButton v-if="!archived()" text type="primary" @click="reply(comment)">回复</ElButton>
+            <CodeReferenceCards :items="comment.codeReferences || []" />
+            <div class="comment-actions">
+              <ElButton v-if="!archived()" text type="primary" @click="reply(comment)">回复</ElButton>
+              <ElButton text @click="copyComment(comment)">复制评论链接</ElButton>
+              <ElButton v-if="detail.item.workNumber" text @click="copyCommitMarker(comment)"
+                >复制提交标记</ElButton
+              >
+              <ElButton v-if="!archived()" text :disabled="busySaving" @click="openCodeComment(comment)"
+                >关联代码</ElButton
+              >
+            </div>
           </div>
         </div>
         <ElPagination
@@ -1006,7 +1175,7 @@ watch(
           :total="commentTotal"
           layout="prev, pager, next"
           class="pagination"
-          @current-change="loadComments"
+          @current-change="loadComments()"
         />
         <div v-if="!archived()" class="comment-compose">
           <h3>{{ replyTo ? `回复 ${replyTo.authorName}` : '添加反馈' }}</h3>
@@ -1018,6 +1187,13 @@ watch(
             placeholder="反馈复现、实现或回归结果"
             :disabled="saving"
             :image-upload="uploadInlineImage"
+          />
+          <CodeReferencePicker
+            v-model="commentForm.codeReferences"
+            :project-id="projectId()"
+            :subsystem-id="detail.item.subsystemId"
+            :disabled="saving"
+            @busy="codeResolveBusy = $event"
           />
           <div class="comment-compose-actions">
             <ElSelect
@@ -1031,10 +1207,39 @@ watch(
                 :key="person.id"
                 :value="person.id"
                 :label="`${person.displayName} (${person.username})`" /></ElSelect
-            ><ElButton type="primary" :loading="saving" @click="postComment">发表反馈</ElButton>
+            ><ElButton type="primary" :loading="saving" :disabled="busySaving" @click="postComment"
+              >发表反馈</ElButton
+            >
           </div>
         </div>
       </article>
+      <ElDialog
+        :model-value="!!codeComment"
+        title="为已有评论关联代码"
+        width="min(740px, 94vw)"
+        :close-on-click-modal="false"
+        :before-close="closeAction"
+        @update:model-value="codeComment = null"
+        ><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" />
+        <p>关联到 {{ codeComment?.authorName }} 的评论，保留原评论正文。</p>
+        <CodeReferencePicker
+          v-if="codeComment"
+          v-model="codeSelection"
+          :project-id="projectId()"
+          :subsystem-id="detail.item.subsystemId"
+          :disabled="saving"
+          expanded
+          @busy="codeLinkResolving = $event"
+        /><template #footer
+          ><ElButton
+            type="primary"
+            :disabled="busySaving || !codeSelection.length"
+            :loading="saving"
+            @click="saveCommentCode"
+            >保存关联</ElButton
+          ></template
+        ></ElDialog
+      >
       <article class="detail-panel section-panel">
         <h2>操作历史</h2>
         <div class="work-history">

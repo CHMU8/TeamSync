@@ -128,6 +128,11 @@ func (r *Request) loadAIToken() {
 // In particular tokens cannot mint tokens, switch roles, manage accounts or
 // delete projects. Business handlers remain responsible for object permissions.
 var aiReadRoutes = map[string]bool{
+	"/api/v1/projects/{projectId}/code-settings":                            true,
+	"/api/v1/projects/{projectId}/code":                                     true,
+	"/api/v1/code/search":                                                   true,
+	"/api/v1/projects/{projectId}/work-items/{itemId}/code-references":      true,
+	"/api/v1/projects/{projectId}/work-items/{itemId}/comments/{commentId}": true,
 	"/api/v1/skills":                                                                          true,
 	"/api/v1/skills/{skillId}":                                                                true,
 	"/api/v1/skill-versions/{versionId}":                                                      true,
@@ -176,6 +181,9 @@ var aiReadRoutes = map[string]bool{
 }
 
 var aiWriteRoutes = map[string]bool{
+	"POST /api/v1/projects/{projectId}/code/resolve":                                             true,
+	"POST /api/v1/projects/{projectId}/work-items/{itemId}/code-references":                      true,
+	"POST /api/v1/projects/{projectId}/work-items/{itemId}/code-references/{referenceId}/unlink": true,
 	"POST /api/v1/skills":                                              true,
 	"PUT /api/v1/skills/{skillId}":                                     true,
 	"POST /api/v1/skills/{skillId}/versions":                           true,
@@ -256,6 +264,7 @@ func (r *Request) replayAIMutation() (any, bool) {
 	must(d.Decode(&data))
 	if view := asObject(data); view != nil {
 		r.checkSkillReplay(view)
+		r.checkCodeReplay(view)
 	}
 	r.Status = int(receipt.Int("response_status"))
 	r.Headers.Set("Idempotency-Replayed", "true")
@@ -270,7 +279,7 @@ func (r *Request) checkAITodo(tid string) {
 }
 
 func (r *Request) saveAIMutation(data any) {
-	if r.AIRequestKey == "" {
+	if r.AIRequestKey == "" || r.Headers.Get("Idempotency-Replayed") == "true" {
 		return
 	}
 	item, project, todo := r.Params["itemId"], r.Params["projectId"], ""

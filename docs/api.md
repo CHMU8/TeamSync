@@ -81,3 +81,5 @@
 前端登录流程：获取 CSRF → 登录 → 读取当前用户；每次写操作带当前 CSRF 令牌。收到 401 后需重新登录；收到 403 后重新确认权限或刷新令牌。客户端不会自动重放写请求。
 
 资料发布、固定版本、附件、评论与通知待办接口见 [第二阶段 API](./document-collaboration.md)；需求、任务与 BUG 接口见 [第三阶段 API](./work-items.md)；人员排期与看板接口见 [排期 API](./scheduling.md) 和 [看板 API](./boards.md)。
+
+GitLab 代码记录、可选评论引用、Webhook 与后台同步接口见 [代码关联 API](git-code-links.md)。GitLab Webhook 仅在其专用路由使用 Secret 验证，其他网页写入继续要求 CSRF。

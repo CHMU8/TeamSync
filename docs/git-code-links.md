@@ -1,0 +1,107 @@
+# GitLab 代码关联
+
+合拍项目的「代码」页集中查看仓库映射、代码记录和同步状态。工作项与每条评论都可关联真实提交或合并请求。**Git 信息始终选填**：普通评论、回复、讨论和验收反馈不要求代码修改；缺省、`null`、`[]` 均可，GitLab 未配置或不可用不影响普通评论。
+
+## 仓库、项目、系统的关系
+
+仓库由平台管理员登记一次，再授权给需要使用它的合拍项目。项目经理为本项目配置一个或多个映射：
+
+`合拍项目 + 项目公共 / 指定系统 → 仓库 + 分支规则 + 相对目录`
+
+以下名称仅作示例：
+
+| 合拍项目 | 系统范围 | GitLab 仓库        | 分支规则     | 目录                      |
+| -------- | -------- | ------------------ | ------------ | ------------------------- |
+| 客户甲   | 教学系统 | `company/monorepo` | `customer-a` | `apps/teaching`、`shared` |
+| 客户甲   | 资源系统 | 同一仓库           | `customer-a` | `apps/resource`、`shared` |
+| 客户乙   | 教学系统 | 同一仓库           | `customer-b` | `apps/teaching`、`shared` |
+
+- 分支可用确切名称，或末尾 `/*` 的前缀，例如 `release/customer-a/*`。通配映射核验提交时必须再指定确切分支。
+- 目录按完整路径段匹配；`apps/student` 不会命中 `apps/student2`。每条映射支持 1—32 个目录，目录可重叠；覆盖整个仓库须明确填写 `.`。目录与分支是否命中真实变更，在核验代码时检查。
+- 公共工作项只能使用「项目公共」映射，系统工作项只能使用本系统映射。一个共享目录提交可以命中多条映射，各自保留项目、系统和分支上下文。
+- MR 按 **目标分支** 匹配，提交按 GitLab 返回的所属分支核验。仓库身份使用实例地址和 GitLab 项目数字 ID，提交使用完整 SHA；同一提交出现在不同分支或项目时不会覆盖已有关系。
+- 映射的仓库和所属系统创建后不可替换；变更分支、目录、名称或启用状态需要当前 `revision`。已有记录保留首次匹配的规则和路径，后续规则调整不篡改历史。
+
+## 使用方式
+
+评论编辑器的「关联代码（可选）」默认收起。需要时选择已有代码记录，或填写真实 SHA、MR 编号、对应 GitLab 链接，点击「核验并选择」。新评论与引用在同一事务提交；引用无效时整次提交失败，前端保留正文和选择，移除引用后仍可发表普通评论。
+
+已有评论可点击「关联代码」追加；工作项的「代码关联」区域也可直接挂到工作项。每次最多选择 10 条。解除时填写原因，原评论及代码保留，操作写入只追加历史；重复 Webhook 不会恢复被手动解除的关系。GitLab 作者和合拍关联人分开显示，自动同步使用 `GITLAB` 来源，不冒用平台成员身份。
+
+「复制评论链接」得到 `/tasks/128?commentId=<真实评论 UUID>`，打开时服务端定位正确分页并高亮该评论。「复制提交标记」可获得真实工单号和评论 ID：
+
+```text
+fix: TS-128 修复学生端提交异常
+
+TeamSync-Comment: <从评论复制的真实 UUID>
+```
+
+自动关联以明确的 `TS-128` 工单号定位工作项，再校验项目、系统、分支和目录。若同时有 `TeamSync-Comment:` 独立行，仅关联确实属于该工单的评论；不猜测最近评论。只有工单号时挂到工作项；没有工单号时，命中映射的代码留在项目的「未关联工作项」记录中。标题和正文中的数字、其他系统的 issue 编号不会被当成合拍工单。
+
+可在项目「代码」页按 SHA 反查工作项和评论。只搜索已有记录，支持至少 7 位 SHA；MR 可按已记录的 head、merge 或 squash SHA 查找，结果遵循当前项目、系统和仓库授权。cherry-pick 产生的新 SHA 需要另行登记，不根据相似标题推断关系。
+
+## GitLab 接入
+
+1. 实例管理员在私有运行配置中设置 `TEAMSYNC_GITLAB_BASE_URLS` 为允许接入的确切 GitLab 实例地址，多个地址以逗号、分号或换行分隔；可包含 GitLab 的相对部署路径。
+2. 设置 `TEAMSYNC_GITLAB_TOKEN_KEY` 为 **32 个随机字节的标准 Base64**。例如由管理员在受控环境生成 `openssl rand -base64 32`，直接存入权限为 `0600` 的私有配置。密钥应与数据库备份分开保管并一起纳入恢复预案，不能写入 Git、前端配置、Skill、命令行参数或日志。替换密钥前须安排现有凭据重加密或重新登记；不能随意换值。
+3. 平台管理员进入项目「代码 → 仓库与映射 → 登记仓库」，提供实例 URL、GitLab 项目数字 ID 和可读此仓库的令牌。建议专用项目访问令牌，具有读取仓库 API 所需的角色和 `read_api` 权限。保存前真实读取 GitLab 项目确认身份。令牌用 AES-GCM 加密存储，接口不返回令牌或密文。
+4. 保存后复制本次显示的 Webhook URL 和 Secret，配置到 GitLab 项目，勾选 **Push events** 与 **Merge request events**。Secret 仅显示一次，数据库仅保存摘要；可在合拍重置后到 GitLab 同步替换。重置会立即使旧 Secret 失效。
+5. 项目经理添加分支、系统和目录映射，发送一条测试事件，查看「同步状态」，再核验真实提交和评论。
+
+自建 GitLab 如需回调 `http://172.31.169.114:3459`，由 GitLab 管理员核对网络可达性及出站请求白名单，可只允许此内网主机和端口。无需为此开放合拍公网入口。参见 [GitLab Webhook 安全配置](https://docs.gitlab.com/security/webhooks/)。
+
+可选开启 GitLab **Custom issue tracker**，将 Issue URL 设为当前合拍地址的 `/tasks/:id`，使 GitLab 中的 `TS-128` 链接跳回合拍。此设置负责链接展示，自动关联仍需 Webhook 和映射。[GitLab 官方说明](https://docs.gitlab.com/user/project/integrations/custom_issue_tracker/)
+
+未设置可选环境变量时，应用正常启动，普通业务继续使用。关闭仓库可阻止新核验和同步；关闭某项目的仓库授权会立即隐藏该项目的代码数据。恢复授权后可再次读取原记录。受限系统仍需独立系统成员权限，平台管理员和项目经理也不绕过这一限制。归档项目只读。
+
+## 同步与范围边界
+
+Webhook 入口为 `POST /api/v1/integrations/gitlab/{repositoryId}/webhook`，只在此确切路由使用 `X-Gitlab-Token` 验证并豁免会话 CSRF。验证项目数字 ID、事件类型、分支及 SHA；限制正文 2 MiB、每仓库平均每秒 2 次、突发 30 次。成功返回 202 和持久化任务 ID。使用事件 UUID 去重，旧 GitLab 缺少 UUID 时使用完整正文摘要，保留不同 MR 更新；不保存原始正文或 Secret。
+
+后台任务有租约、提交游标和指数退避，最多尝试 5 次；GitLab 429 会尊重 `Retry-After`。外部请求不占用数据库事务或全局写锁，结果写入前再次核对当前权限或配置，进程退出后可继续未完成工作。项目经理可以查看失败原因并重试；重复处理不重复生成关系或历史。
+
+- GitLab 推送事件最多包含最近 20 个提交，合拍在必要时通过 Compare API 补拉并逐条核验。单次最多 200 个提交；超过上限、新分支的事件列表截断等情况明确失败，使用「按提交 / MR 补同步」补充需要的真实 SHA。[Webhook 事件说明](https://docs.gitlab.com/user/project/integrations/webhook_events/)
+- GitLab 一次推送多个分支可能不发出部分事件，当前版本没有全仓库定时对账。漏发事件、接入前历史或上限之外的变更通过页面/MCP/CLI 按 SHA 或 MR 补同步，不能把「已接入」等同于全部历史已同步。
+- GitLab 差异 API 受实例的文件数量/大小上限影响，分页结束也不能证明完整路径覆盖。合拍只按实际返回路径匹配，界面展示首次匹配快照；超大变更可能未覆盖全部系统，需要在 GitLab 核对并拆分后补同步。不会抓取或执行仓库源码。[Commits API](https://docs.gitlab.com/api/commits/)
+- MR 更新读取当前标题、描述、提交消息、状态及返回路径。强推、revert、MR 关闭或再次打开不会抹去已有追溯关系。自动关系不会因为 MR 标记被编辑而静默解除，错误关系由成员填写原因解除。
+- 推送、MR 合并、部署、任务验收是不同事实；本功能不会自动完成任务或 BUG，不声称已经部署、测试或验收，也不会以自动普通评论和通知刷屏。
+
+## HTTP、MCP 与 CLI
+
+会话写操作保留 CSRF。个人令牌仅获准使用查询、核验、评论与关联业务接口，不开放仓库凭据、授权、映射管理或 Webhook Secret 管理。
+
+| 方法     | API（前缀 `/api/v1`）                                                            | 用途                                                              |
+| -------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| GET      | `/projects/{projectId}/code-settings`                                            | 当前授权仓库与可见映射                                            |
+| GET      | `/projects/{projectId}/code`                                                     | 分页记录，可按 `subsystemId`、`bindingId`、`unlinked=true` 筛选   |
+| POST     | `/projects/{projectId}/code/resolve`                                             | `bindingId/kind/reference/branch/requestKey`，返回 `reference.id` |
+| GET/POST | `/projects/{projectId}/work-items/{itemId}/code-references`                      | 读取/关联，POST 使用 `codeReferences` 数组及可选 `commentId`      |
+| POST     | `/projects/{projectId}/work-items/{itemId}/code-references/{referenceId}/unlink` | `reason/requestKey`，保留历史                                     |
+| GET      | `/projects/{projectId}/work-items/{itemId}/code-references/events`               | 分页操作历史，仅网页会话                                          |
+| GET      | `/code/search?sha=...&repositoryId=...`                                          | 反查已登记关联，可省略仓库筛选                                    |
+| GET      | `/projects/{projectId}/work-items/{itemId}/comments/{commentId}`                 | 精确读取评论及代码卡片                                            |
+| GET      | `/projects/{projectId}/work-items/{itemId}/comments?commentId=...`               | 按评论定位分页                                                    |
+| GET/POST | `/projects/{projectId}/code-jobs`、`/code-jobs/{jobId}/retry`                    | 项目经理查看近期同步/重试，仅网页会话                             |
+
+`POST .../comments` 增加可选 `codeReferences`（已核验的 scope ID 数组）。省略或空数组保留原有普通评论幂等规则。已有评论正文不改写。核验/关联/解除均要求固定 `requestKey`；程序调用同时使用 `Idempotency-Key`，重试仍重新检查访问权。
+
+MCP 新增只读 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit`；读写连接增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。`get_work_item` 包含代码关联，`read_url` 支持评论链接，`add_work_comment.codeReferences` 可省略。
+
+CLI 使用个人连接 `TEAMSYNC_URL`、`TEAMSYNC_AI_TOKEN`，通过真实 JSON 文件输入，不推断本机 Git 当前分支和任务。
+
+```sh
+teamsync code mappings --project <真实合拍项目 UUID>
+teamsync code resolve --file resolve.json --request-key <本次操作 UUID>
+teamsync work comment --file comment.json --request-key <本次评论 UUID>
+teamsync work link-code --file link.json --request-key <本次关联 UUID>
+teamsync work unlink-code --file unlink.json --request-key <本次解除 UUID>
+teamsync code find --sha <真实 SHA>
+```
+
+`resolve.json` 提供 `projectId/bindingId/kind/reference` 及需要时的 `branch`。`comment.json` 提供 `projectId/itemId/body`，可选 `parentId/mentionUserIds/codeReferences`。`link.json` 提供 `projectId/itemId/codeReferences` 及可选 `commentId`。`unlink.json` 提供 `projectId/itemId/referenceId/reason`。`requestKey` 也可放入文件；只在重试相同输入时复用。
+
+## 数据库与部署
+
+V16 同时覆盖 PostgreSQL/MySQL，新增仓库、项目授权、代码映射、变更元信息、范围快照、关联、只追加历史和后台任务八张表。旧工单编号、评论正文、通知和 Skill 数据保持原状。`ts_code_link_event` 运行账号仅授 SELECT/INSERT，其余新表按部署工具授予所需 CRUD；关联移除使用软解除。迁移、备份和恢复必须包括全部新表。
+
+先在隔离副本演练迁移和旧版本读取兼容，核对原业务数据与附件，再按既有部署流程切换应用。GitLab 加密密钥是恢复连接凭据的必要配置，数据库备份无法替代密钥备份。正式服务或数据库重启仍遵循仓库授权约定。

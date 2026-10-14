@@ -32,6 +32,7 @@ async function load() {
         typeof route.query.from === 'string' ? route.query.from : router.options.history.state.workReturn
       await router.replace({
         ...workLocation(projectId, id, workNumber, typeof from === 'string' ? from : undefined),
+        query: typeof route.query.commentId === 'string' ? { commentId: route.query.commentId } : {},
         hash: route.hash,
         replace: true,
       })

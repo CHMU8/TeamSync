@@ -10,6 +10,8 @@ import (
 
 func (a *App) executeMCPTool(ctx context.Context, name string, input Object) (Object, error) {
 	switch name {
+	case "get_project_code", "get_work_code", "get_work_comment", "find_work_by_commit", "resolve_code_reference", "link_work_code", "unlink_work_code":
+		return a.executeCodeMCP(ctx, name, input)
 	case "list_skills", "get_skill", "get_project_skills", "validate_work_items", "preview_work_items", "apply_work_items":
 		return a.executeSkillMCP(ctx, name, input)
 	case "get_work_tree":
@@ -164,12 +166,21 @@ func (a *App) aiWorkItem(ctx context.Context, input Object) (Object, error) {
 	if page == "" {
 		page = "1"
 	}
-	comments, err := a.aiGet(ctx, "/api/v1"+path+"/comments?page="+url.QueryEscape(page)+"&size=20")
+	commentPath := "/api/v1" + path + "/comments?page=" + url.QueryEscape(page) + "&size=20"
+	if input.Text("commentId") != "" {
+		commentPath += "&commentId=" + aiID(input, "commentId")
+	}
+	comments, err := a.aiGet(ctx, commentPath)
 	if err != nil {
 		return nil, err
 	}
 	view := asObject(result.Data)
 	view["comments"] = comments
+	code, err := a.aiGet(ctx, "/api/v1"+path+"/code-references")
+	if err != nil {
+		return nil, err
+	}
+	view["codeReferences"] = asObject(code)["codeReferences"]
 	for _, doc := range aiRows(view["documents"]) {
 		doc["sourceUrl"] = a.aiOrigin(ctx) + "/projects/" + input.Text("projectId") + "/documents/" + doc.String("documentId") + "/versions/" + doc.String("versionId")
 	}
@@ -271,6 +282,9 @@ func (a *App) aiWrite(ctx context.Context, name string, input Object) (Object, e
 	if name == "create_work_item" {
 		source += "/" + asObject(asObject(result.Data)["item"]).String("id")
 	}
+	if name == "add_work_comment" {
+		source += "?commentId=" + asObject(result.Data).String("id")
+	}
 	out := a.aiResult(ctx, result, source)
 	out["saved"] = true
 	return out, nil
@@ -308,7 +322,7 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	input := Object{}
-	for _, key := range []string{"q", "type", "status", "state", "mode", "risk", "ownerId", "projectId", "subsystemId", "targetVersion", "kind", "view"} {
+	for _, key := range []string{"q", "type", "status", "state", "mode", "risk", "ownerId", "projectId", "subsystemId", "targetVersion", "kind", "view", "commentId"} {
 		if values, ok := u.Query()[key]; ok {
 			input[key] = values[0]
 		}
@@ -343,13 +357,15 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 			return nil, err
 		}
 		item := asObject(asObject(current)["item"])
-		return a.aiWorkItem(ctx, Object{"projectId": item["projectId"], "itemId": item["id"]})
+		return a.aiWorkItem(ctx, Object{"projectId": item["projectId"], "itemId": item["id"], "commentId": input["commentId"]})
 	}
 	if len(parts) >= 2 && parts[0] == "projects" {
 		input["projectId"] = parts[1]
 		pid := aiID(input, "projectId")
 		base := "/projects/" + pid
 		switch {
+		case len(parts) == 3 && parts[2] == "code":
+			return a.executeCodeMCP(ctx, "get_project_code", input)
 		case len(parts) == 3 && parts[2] == "skills":
 			return a.executeSkillMCP(ctx, "get_project_skills", input)
 		case len(parts) == 2:

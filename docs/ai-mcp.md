@@ -64,7 +64,7 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 
 ## 一期工具
 
-只读令牌发现以下 13 个工具：
+基础只读工具如下；连同 Skill 与代码关联功能，当前只读连接共 22 个工具：
 
 | 工具                  | 用途                                                                       |
 | --------------------- | -------------------------------------------------------------------------- |
@@ -82,7 +82,7 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 | `get_document`        | 当前正式版本或指定固定版本；草稿需显式请求且通过已有权限检查               |
 | `read_url`            | 将当前实例页面链接解析为读取操作                                           |
 
-读写令牌额外发现 6 个工具：
+基础写入工具如下；连同 Skill 批量提交与代码关联操作，当前读写连接共 32 个工具：
 
 | 工具                   | 用途与要求                                                               |
 | ---------------------- | ------------------------------------------------------------------------ |
@@ -165,4 +165,8 @@ python3 scripts/verify-local-databases.py --database all --recovery
 
 ## Skill 库与候选工作项
 
-新增 5 个读取工具和 1 个批量写入工具。只读连接当前共 18 个工具，读写连接共 25 个。`get_project_context` 包含项目固定 Skill 配置；`get_skill` 按真实版本 ID 返回步骤、模板及 Schema。`preview_work_items` 只读校验，用户确认后用 `apply_work_items` 原子提交，沿用当前角色、成员权限及幂等保护。既有单条创建和修改同时执行项目必需规范，不能通过其他写入路径绕过。首期文件格式、使用边界、CLI 和 V14 迁移见 [Skill 库](skills.md)。
+新增 5 个读取工具和 1 个批量写入工具。代码关联功能加入后，只读连接共 22 个工具，读写连接共 32 个。`get_project_context` 包含项目固定 Skill 配置；`get_skill` 按真实版本 ID 返回步骤、模板及 Schema。`preview_work_items` 只读校验，用户确认后用 `apply_work_items` 原子提交，沿用当前角色、成员权限及幂等保护。既有单条创建和修改同时执行项目必需规范，不能通过其他写入路径绕过。首期文件格式、使用边界、CLI 和 V14 迁移见 [Skill 库](skills.md)。
+
+## 可选代码关联
+
+新增 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit` 四个只读工具，读写令牌增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。先根据项目的仓库、分支和目录映射核验真实 SHA/MR，再把返回的 `reference.id` 放入可选 `codeReferences`。普通评论省略、null 或空数组均合法；GitLab 不可用时仍能提交。已有评论通过明确 `commentId` 后补，代码来源不冒用成员身份，解除保留原因。`get_work_item` 包含代码记录，`read_url` 支持 `/tasks/<工单号>?commentId=<评论UUID>`，并读取所在分页。接入、重试、CLI 与边界见 [GitLab 代码关联](git-code-links.md)。

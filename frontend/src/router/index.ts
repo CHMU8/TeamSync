@@ -38,6 +38,12 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
             meta: { title: '项目 Skill 配置' },
           },
           {
+            path: 'projects/:id/code',
+            name: 'project-code',
+            component: () => import('../features/code/ProjectCodePage.vue'),
+            meta: { title: '代码关联' },
+          },
+          {
             path: 'search',
             name: 'search',
             component: () => import('../features/search/SearchPage.vue'),

@@ -17,7 +17,7 @@ import (
 
 func Run(args []string, out io.Writer) error {
 	if len(args) < 2 || args[1] == "help" || args[1] == "--help" {
-		fmt.Fprintln(out, "teamsync skill list|get|install|publish；teamsync work validate|preview|apply\n连接使用 TEAMSYNC_URL 与 TEAMSYNC_AI_TOKEN，令牌不写入参数或 Skill。\ninstall 需要 --dir；publish 需要 --dir --title --type --version。\nwork 需要 --file；apply 另需 --preview-hash --request-key --yes。")
+		fmt.Fprintln(out, "teamsync skill list|get|install|publish；teamsync work validate|preview|apply|comment|link-code|unlink-code；teamsync code mappings|resolve|find\n连接使用 TEAMSYNC_URL 与 TEAMSYNC_AI_TOKEN，令牌不写入参数或 Skill。\ninstall 需要 --dir；publish 需要 --dir --title --type --version。\nwork 需要 --file；apply 另需 --preview-hash --request-key --yes。\ncode mappings 需要 --project；find 需要 --sha；resolve 需要 --file 与固定 requestKey。评论与关联命令同样通过 --file 传入 projectId、itemId 和 requestKey，codeReferences 可选。")
 		return nil
 	}
 	c, err := fromEnvironment()
@@ -29,6 +29,9 @@ func Run(args []string, out io.Writer) error {
 	}
 	if args[0] == "work" {
 		return runWork(c, args[1:], out)
+	}
+	if args[0] == "code" {
+		return runCode(c, args[1:], out)
 	}
 	return fmt.Errorf("未知业务命令")
 }
@@ -237,6 +240,9 @@ func installFiles(directory, name string, files skillpack.Files) error {
 
 func runWork(c *Client, args []string, out io.Writer) error {
 	action := args[0]
+	if action == "comment" || action == "link-code" || action == "unlink-code" {
+		return runCodeWrite(c, action, args[1:], out)
+	}
 	if action != "validate" && action != "preview" && action != "apply" {
 		return fmt.Errorf("支持 work validate、preview、apply")
 	}
