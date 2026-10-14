@@ -58,6 +58,10 @@ func (r *Request) commentWork() any {
 		sort.Strings(codeIDs)
 		hash = requestHash(parentID, strings.TrimSpace(body), strings.Join(sorted, ","), strings.Join(codeIDs, ","))
 	}
+	manual := manualCodeInputs(b, len(codeIDs))
+	if len(manual) > 0 {
+		hash = requestHash(hash, manualCodeHash(manual))
+	}
 	existing := r.one(workCommentSelect+" AND c.author_id=? AND c.request_key=?", w["id"], r.actor(), key)
 	r.Status = 201
 	if existing != nil {
@@ -74,6 +78,9 @@ func (r *Request) commentWork() any {
 	r.exec("INSERT INTO ts_work_comment(id,item_id,parent_id,author_id,body,request_key,request_hash,created_at) VALUES(?,?,?,?,?,?,?,?)", cid, w["id"], nullable(parentID), r.actor(), strings.TrimSpace(body), key, hash, now())
 	for _, sid := range codeIDs {
 		r.linkCode(w, cid, sid, r.actor(), "MANUAL")
+	}
+	for _, value := range manual {
+		r.linkManualCode(w, cid, value)
 	}
 	targets := append([]string{}, mentions...)
 	targets = append(targets, w.String("owner_id"), w.String("reviewer_id"))

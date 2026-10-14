@@ -83,3 +83,5 @@
 资料发布、固定版本、附件、评论与通知待办接口见 [第二阶段 API](./document-collaboration.md)；需求、任务与 BUG 接口见 [第三阶段 API](./work-items.md)；人员排期与看板接口见 [排期 API](./scheduling.md) 和 [看板 API](./boards.md)。
 
 GitLab 代码记录、可选评论引用、Webhook 与后台同步接口见 [代码关联 API](git-code-links.md)。GitLab Webhook 仅在其专用路由使用 Secret 验证，其他网页写入继续要求 CSRF。
+
+评论创建和代码关联写入支持 `manualCodeReferences` 字符串数组，无需 Git 仓库；与 `codeReferences` 每次合计最多 10 条。读取结果中的手动引用为 `kind=MANUAL`、`verification=UNVERIFIED`，原文在 `manualInput`。普通评论省略两个数组即可。

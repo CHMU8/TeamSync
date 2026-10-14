@@ -1,6 +1,6 @@
 # GitLab 代码关联
 
-合拍项目的「代码」页集中查看仓库映射、代码记录和同步状态。工作项与每条评论都可关联真实提交或合并请求。**Git 信息始终选填**：普通评论、回复、讨论和验收反馈不要求代码修改；缺省、`null`、`[]` 均可，GitLab 未配置或不可用不影响普通评论。
+合拍项目的「代码」页集中查看仓库映射、代码记录和同步状态。工作项与每条评论都可直接填写代码引用，也可关联已核验的提交或合并请求。**Git 信息始终选填**：普通评论、回复、讨论和验收反馈不要求代码修改；缺省、`null`、`[]` 均可，GitLab 未配置或不可用不影响普通评论。
 
 ## 仓库、项目、系统的关系
 
@@ -24,9 +24,13 @@
 
 ## 使用方式
 
-评论编辑器的「关联代码（可选）」默认收起。需要时选择已有代码记录，或填写真实 SHA、MR 编号、对应 GitLab 链接，点击「核验并选择」。新评论与引用在同一事务提交；引用无效时整次提交失败，前端保留正文和选择，移除引用后仍可发表普通评论。
+评论编辑器的「关联代码（可选）」默认收起。展开后直接输入提交链接、SHA、MR 链接或代码说明，一行一条。**无需关联 Git 仓库、访问令牌或分支映射即可保存**；已有评论的「关联代码」和工作项的「关联到工作项」使用同一输入方式。
 
-已有评论可点击「关联代码」追加；工作项的「代码关联」区域也可直接挂到工作项。每次最多选择 10 条。解除时填写原因，原评论及代码保留，操作写入只追加历史；重复 Webhook 不会恢复被手动解除的关系。GitLab 作者和合拍关联人分开显示，自动同步使用 `GITLAB` 来源，不冒用平台成员身份。
+手动输入按填写值保存，卡片明确显示 **“手动填写 · 未核验”**，不补造仓库、分支、提交作者或已合并状态，也不请求外部地址。HTTP／HTTPS 链接可打开，其他文本原样显示；含账号密码的 HTTP 链接、控制字符和超长内容会被拒绝。每条最多 2048 个字符，手动引用与已核验记录每次合计最多 10 条，空行忽略，重复引用去重。
+
+已接入 GitLab 时，可展开「从已接入的仓库获取（可选）」选择已有记录，或核验真实 SHA／MR。新评论、手动引用和已核验引用在同一事务提交；任一引用无效时整次提交失败，前端保留正文和输入。普通评论不填写引用即可照常发表，省略、null 或空数组沿用旧幂等规则。
+
+已有评论追加引用时保留原正文。解除需填写原因，原评论与关联历史保留；重复请求不重复产生关联或历史。手动引用按工作项／评论的当前访问权限显示，已核验记录同时遵守仓库与系统权限。GitLab 作者和平台关联人分开显示，自动同步标记为 `GITLAB`，手动填写标记为 `MANUAL_INPUT`，不冒用 Git 作者身份。
 
 「复制评论链接」得到 `/tasks/128?commentId=<真实评论 UUID>`，打开时服务端定位正确分页并高亮该评论。「复制提交标记」可获得真实工单号和评论 ID：
 
@@ -38,7 +42,7 @@ TeamSync-Comment: <从评论复制的真实 UUID>
 
 自动关联以明确的 `TS-128` 工单号定位工作项，再校验项目、系统、分支和目录。若同时有 `TeamSync-Comment:` 独立行，仅关联确实属于该工单的评论；不猜测最近评论。只有工单号时挂到工作项；没有工单号时，命中映射的代码留在项目的「未关联工作项」记录中。标题和正文中的数字、其他系统的 issue 编号不会被当成合拍工单。
 
-可在项目「代码」页按 SHA 反查工作项和评论。只搜索已有记录，支持至少 7 位 SHA；MR 可按已记录的 head、merge 或 squash SHA 查找，结果遵循当前项目、系统和仓库授权。cherry-pick 产生的新 SHA 需要另行登记，不根据相似标题推断关系。
+可在项目「代码」页按 SHA 反查工作项和评论。只搜索已有记录，支持至少 7 位 SHA；MR 可按已记录的 head、merge 或 squash SHA 查找，结果遵循当前项目、系统和仓库授权。手动填写的 SHA 及提交链接中的 SHA 也可反查，但结果仍标记未核验；短 SHA 只代表前缀匹配，不能作为已确认提交的证明。指定仓库筛选时不返回尚未核验仓库身份的手动引用。手动引用在对应工作项与评论中查看，项目代码记录列表保持为已核验／同步的记录。cherry-pick 产生的新 SHA 需要另行登记，不根据相似标题推断关系。
 
 ## 直接配置仓库
 
@@ -82,22 +86,22 @@ Webhook 入口为 `POST /api/v1/integrations/gitlab/{repositoryId}/webhook`，�
 
 会话写操作保留 CSRF。个人令牌仅获准使用查询、核验、评论与关联业务接口，不开放仓库凭据、授权、映射管理或 Webhook Secret 管理。
 
-| 方法     | API（前缀 `/api/v1`）                                                            | 用途                                                              |
-| -------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| GET      | `/projects/{projectId}/code-settings`                                            | 当前授权仓库与可见映射                                            |
-| GET      | `/projects/{projectId}/code`                                                     | 分页记录，可按 `subsystemId`、`bindingId`、`unlinked=true` 筛选   |
-| POST     | `/projects/{projectId}/code/resolve`                                             | `bindingId/kind/reference/branch/requestKey`，返回 `reference.id` |
-| GET/POST | `/projects/{projectId}/work-items/{itemId}/code-references`                      | 读取/关联，POST 使用 `codeReferences` 数组及可选 `commentId`      |
-| POST     | `/projects/{projectId}/work-items/{itemId}/code-references/{referenceId}/unlink` | `reason/requestKey`，保留历史                                     |
-| GET      | `/projects/{projectId}/work-items/{itemId}/code-references/events`               | 分页操作历史，仅网页会话                                          |
-| GET      | `/code/search?sha=...&repositoryId=...`                                          | 反查已登记关联，可省略仓库筛选                                    |
-| GET      | `/projects/{projectId}/work-items/{itemId}/comments/{commentId}`                 | 精确读取评论及代码卡片                                            |
-| GET      | `/projects/{projectId}/work-items/{itemId}/comments?commentId=...`               | 按评论定位分页                                                    |
-| GET/POST | `/projects/{projectId}/code-jobs`、`/code-jobs/{jobId}/retry`                    | 项目经理查看近期同步/重试，仅网页会话                             |
+| 方法     | API（前缀 `/api/v1`）                                                            | 用途                                                                             |
+| -------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| GET      | `/projects/{projectId}/code-settings`                                            | 当前授权仓库与可见映射                                                           |
+| GET      | `/projects/{projectId}/code`                                                     | 分页记录，可按 `subsystemId`、`bindingId`、`unlinked=true` 筛选                  |
+| POST     | `/projects/{projectId}/code/resolve`                                             | `bindingId/kind/reference/branch/requestKey`，返回 `reference.id`                |
+| GET/POST | `/projects/{projectId}/work-items/{itemId}/code-references`                      | 读取/关联，POST 使用 `codeReferences`／`manualCodeReferences` 及可选 `commentId` |
+| POST     | `/projects/{projectId}/work-items/{itemId}/code-references/{referenceId}/unlink` | `reason/requestKey`，保留历史                                                    |
+| GET      | `/projects/{projectId}/work-items/{itemId}/code-references/events`               | 分页操作历史，仅网页会话                                                         |
+| GET      | `/code/search?sha=...&repositoryId=...`                                          | 反查已登记关联，可省略仓库筛选                                                   |
+| GET      | `/projects/{projectId}/work-items/{itemId}/comments/{commentId}`                 | 精确读取评论及代码卡片                                                           |
+| GET      | `/projects/{projectId}/work-items/{itemId}/comments?commentId=...`               | 按评论定位分页                                                                   |
+| GET/POST | `/projects/{projectId}/code-jobs`、`/code-jobs/{jobId}/retry`                    | 项目经理查看近期同步/重试，仅网页会话                                            |
 
-`POST .../comments` 增加可选 `codeReferences`（已核验的 scope ID 数组）。省略或空数组保留原有普通评论幂等规则。已有评论正文不改写。核验/关联/解除均要求固定 `requestKey`；程序调用同时使用 `Idempotency-Key`，重试仍重新检查访问权。
+`POST .../comments` 支持可选 `codeReferences`（已核验 scope ID 数组）和 `manualCodeReferences`（手动文本数组）。单独关联接口两者至少提供一条，手动引用不需要 scope ID。省略、null 或空数组保留原有普通评论幂等规则。已有评论正文不改写。核验/关联/解除均要求固定 `requestKey`；程序调用同时使用 `Idempotency-Key`，重试仍重新检查访问权。
 
-MCP 新增只读 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit`；读写连接增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。`get_work_item` 包含代码关联，`read_url` 支持评论链接，`add_work_comment.codeReferences` 可省略。
+MCP 新增只读 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit`；读写连接增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。`get_work_item` 包含代码关联，`read_url` 支持评论链接，`add_work_comment` 和 `link_work_code` 都可通过 `manualCodeReferences` 直接记录用户输入；不得把未核验引用描述成已确认的 Git 事实。
 
 CLI 使用个人连接 `TEAMSYNC_URL`、`TEAMSYNC_AI_TOKEN`，通过真实 JSON 文件输入，不推断本机 Git 当前分支和任务。
 
@@ -110,10 +114,12 @@ teamsync work unlink-code --file unlink.json --request-key <本次解除 UUID>
 teamsync code find --sha <真实 SHA>
 ```
 
-`resolve.json` 提供 `projectId/bindingId/kind/reference` 及需要时的 `branch`。`comment.json` 提供 `projectId/itemId/body`，可选 `parentId/mentionUserIds/codeReferences`。`link.json` 提供 `projectId/itemId/codeReferences` 及可选 `commentId`。`unlink.json` 提供 `projectId/itemId/referenceId/reason`。`requestKey` 也可放入文件；只在重试相同输入时复用。
+`resolve.json` 提供 `projectId/bindingId/kind/reference` 及需要时的 `branch`。`comment.json` 提供 `projectId/itemId/body`，可选 `parentId/mentionUserIds/codeReferences/manualCodeReferences`。`link.json` 提供 `projectId/itemId` 和 `codeReferences`／`manualCodeReferences` 中至少一种，`commentId` 可选。`unlink.json` 提供 `projectId/itemId/referenceId/reason`。`requestKey` 也可放入文件；只在重试相同输入时复用。
 
 ## 数据库与部署
 
 V16 同时覆盖 PostgreSQL/MySQL，新增仓库、项目授权、代码映射、变更元信息、范围快照、关联、只追加历史和后台任务八张表。旧工单编号、评论正文、通知和 Skill 数据保持原状。`ts_code_link_event` 运行账号仅授 SELECT/INSERT，其余新表按部署工具授予所需 CRUD；关联移除使用软解除。迁移、备份和恢复必须包括全部新表。
 
 V17 为仓库增加原始远程地址，并允许尚未启用同步的仓库不填写 GitLab 数字 ID；已有仓库地址按原实例和项目路径回填，令牌与关联保留。先在隔离副本演练迁移和旧版本读取兼容，核对原业务数据与附件，再按既有部署流程切换应用。数据库与持久文件目录（含自动生成的密钥）须一同恢复；若使用环境变量密钥，还需恢复该私有配置。正式服务或数据库重启仍遵循仓库授权约定。
+
+V18 在 `ts_code_reference` 增加手动输入、去重摘要和可反查的 SHA，允许手动引用的 `scope_id` 为空；数据库约束保证一条引用属于已核验范围或手动输入之一。旧关联、评论正文和审计记录保留，手动引用同样使用软解除与只追加历史。

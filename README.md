@@ -105,4 +105,4 @@ npm run verify:api
 
 ### GitLab 代码关联
 
-管理员在项目「代码 → 仓库与映射」直接添加 HTTPS／SSH 仓库地址，无需预先修改服务器配置；访问令牌可稍后填写，数字 ID 自动识别。同一仓库按项目、分支和系统目录复用。评论可选关联提交/MR，支持后补、评论深链、GitLab Webhook 后台同步、SHA 反查和 MCP/CLI。未配置 GitLab 或没有代码修改时，普通评论照常发表。接入与同步边界见 [GitLab 代码关联](docs/git-code-links.md)。
+管理员在项目「代码 → 仓库与映射」直接添加 HTTPS／SSH 仓库地址，无需预先修改服务器配置；访问令牌可稍后填写，数字 ID 自动识别。同一仓库按项目、分支和系统目录复用。评论可直接输入代码链接、SHA 或说明，无需接入仓库；手动内容标记未核验。也支持关联已核验提交/MR、后补、评论深链、GitLab Webhook 同步、SHA 反查和 MCP/CLI。未配置 GitLab 或没有代码修改时，普通评论照常发表。接入与同步边界见 [GitLab 代码关联](docs/git-code-links.md)。

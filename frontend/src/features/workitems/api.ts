@@ -376,6 +376,7 @@ export const createWorkComment = (
     requestKey: string
     mentionUserIds: string[]
     codeReferences?: string[]
+    manualCodeReferences?: string[]
   },
 ) => post<WorkComment>(`${path(projectId, itemId)}/comments`, body)
 export const uploadWorkEvidence = (projectId: string, itemId: string, revision: number, file: File) => {

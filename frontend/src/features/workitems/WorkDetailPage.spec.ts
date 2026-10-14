@@ -3,8 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessageBox } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkDetailPage from './WorkDetailPage.vue'
-import { createWorkComment, getWork, transitionWork } from './api'
-import CodeReferencePicker from '../code/CodeReferencePicker.vue'
+import { createWorkComment, getWork, listWorkComments, transitionWork } from './api'
+import CodeReferenceInput from '../code/CodeReferenceInput.vue'
+import { linkWorkCode } from '../code/api'
 import type { CodeScope } from '../code/api'
 import { confirmContextLeave } from '../../shared/navigation-guards'
 
@@ -12,6 +13,7 @@ vi.mock('../../shared/useVisibleErrors', () => ({ useVisibleErrors: () => {} }))
 vi.mock('../code/api', async () => ({
   ...(await vi.importActual('../code/api')),
   getWorkCode: vi.fn().mockResolvedValue({ codeReferences: [] }),
+  linkWorkCode: vi.fn().mockResolvedValue({ codeReferences: [] }),
 }))
 vi.mock('../auth/store', () => ({ useAuthStore: () => ({ user: { id: 'owner' } }) }))
 vi.mock('../projects/api', async () => ({
@@ -46,6 +48,7 @@ vi.mock('../../shared/RichTextEditor.vue', () => ({
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(listWorkComments).mockResolvedValue({ items: [], total: 0, page: 1, size: 50 })
   vi.mocked(getWork).mockImplementation(
     async (projectId, id) =>
       ({
@@ -117,13 +120,68 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await flushPromises()
 }
 describe('工作项反馈与流转上下文', () => {
+  it('新评论可以直接附带手动引用，保存失败时保留输入且离开会确认', async () => {
+    const { wrapper, router } = await render()
+    await click(wrapper, '关联代码（可选）')
+    await wrapper.get('textarea[aria-label="手动代码引用"]').setValue('abcdef7')
+    await flushPromises()
+    vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    await router.push('/projects/p/work-items/b')
+    expect(router.currentRoute.value.params.itemId).toBe('a')
+    await wrapper.get('textarea[aria-label="添加反馈"]').setValue('人工记录代码修改')
+    vi.mocked(createWorkComment).mockRejectedValueOnce(new Error('临时保存失败'))
+    await click(wrapper, '发表反馈')
+    expect(createWorkComment).toHaveBeenLastCalledWith(
+      'p',
+      'a',
+      expect.objectContaining({ body: '人工记录代码修改', manualCodeReferences: ['abcdef7'] }),
+    )
+    expect((wrapper.get('textarea[aria-label="手动代码引用"]').element as HTMLTextAreaElement).value).toBe(
+      'abcdef7',
+    )
+  })
+  it('为已有评论输入引用即可保存，不需要选择任何仓库记录', async () => {
+    vi.mocked(listWorkComments).mockResolvedValue({
+      items: [
+        {
+          id: 'comment-a',
+          itemId: 'a',
+          parentId: null,
+          authorId: 'member',
+          authorName: 'ben',
+          body: '原评论保持不变',
+          createdAt: '2026-10-14T05:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      size: 50,
+    })
+    const { wrapper } = await render()
+    await click(wrapper, '关联代码')
+    await wrapper
+      .get('.dialog textarea[aria-label="手动代码引用"]')
+      .setValue('https://git.example.com/repo/commit/abcdef7')
+    await click(wrapper, '保存关联')
+    expect(linkWorkCode).toHaveBeenCalledWith(
+      'p',
+      'a',
+      expect.objectContaining({
+        commentId: 'comment-a',
+        codeReferences: [],
+        manualCodeReferences: ['https://git.example.com/repo/commit/abcdef7'],
+      }),
+    )
+    expect(wrapper.text()).toContain('原评论保持不变')
+  })
+
   it('普通反馈不依赖代码引用；显式选择时附带真实 ID，失败保留正文和引用', async () => {
     const { wrapper } = await render()
     await wrapper.get('textarea[aria-label="添加反馈"]').setValue('讨论验收步骤')
     await click(wrapper, '发表反馈')
     expect(vi.mocked(createWorkComment).mock.calls[0]![2]).not.toHaveProperty('codeReferences')
     const reference = { id: 'scope-a', sha: 'a'.repeat(40), kind: 'COMMIT' } as CodeScope
-    await wrapper.findComponent(CodeReferencePicker).vm.$emit('update:modelValue', [reference])
+    await wrapper.findComponent(CodeReferenceInput).vm.$emit('update:modelValue', [reference])
     await wrapper.get('textarea[aria-label="添加反馈"]').setValue('实际代码处理结果')
     vi.mocked(createWorkComment).mockRejectedValueOnce(new Error('关联范围已变化'))
     await click(wrapper, '发表反馈')
@@ -133,7 +191,7 @@ describe('工作项反馈与流转上下文', () => {
       expect.objectContaining({ codeReferences: ['scope-a'], body: '实际代码处理结果' }),
     )
     expect(wrapper.get('textarea[aria-label="添加反馈"]').element).toHaveProperty('value', '实际代码处理结果')
-    expect(wrapper.findComponent(CodeReferencePicker).props('modelValue')).toEqual([reference])
+    expect(wrapper.findComponent(CodeReferenceInput).props('modelValue')).toEqual([reference])
     expect(wrapper.text()).toContain('关联范围已变化')
   })
   it('HTTP 环境缺少 randomUUID 时仍可打开详情、切换任务并提交反馈', async () => {

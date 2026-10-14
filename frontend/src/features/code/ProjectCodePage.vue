@@ -432,7 +432,8 @@ onBeforeUnmount(() => {
               <RouterLink :to="item.sourceUrl"
                 >#{{ item.item.workNumber }} {{ item.item.title
                 }}{{ item.commentId ? ' · 查看评论' : '' }}</RouterLink
-              ><span class="muted">
+              ><span v-if="item.reference.kind === 'MANUAL'" class="muted"> · 手动填写 · 未核验</span>
+              <span v-else class="muted">
                 · {{ item.reference.repositoryName }} / {{ item.reference.branchName }}</span
               >
             </p>

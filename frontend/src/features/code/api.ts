@@ -51,9 +51,10 @@ export interface CodeScope {
   mergeSha?: string
   squashSha?: string
   fetchedAt: string
+  verification?: 'VERIFIED'
   workItems?: { id: string; workNumber: number; title: string; commentId?: string; sourceUrl: string }[]
 }
-export interface CodeReference extends CodeScope {
+interface CodeReferenceLink {
   referenceId: string
   commentId: string | null
   linkedBy: string | null
@@ -62,6 +63,15 @@ export interface CodeReference extends CodeScope {
   linkedAt: string
   sourceUrl: string
 }
+export interface VerifiedCodeReference extends CodeScope, CodeReferenceLink {}
+export interface ManualCodeReference extends CodeReferenceLink {
+  id: string
+  kind: 'MANUAL'
+  manualInput: string
+  url: string
+  verification: 'UNVERIFIED'
+}
+export type CodeReference = VerifiedCodeReference | ManualCodeReference
 export interface CodeSettings {
   bindings: CodeBinding[]
   repositories: CodeRepository[]
@@ -103,7 +113,12 @@ export const getWorkCode = (pid: string, item: string) =>
 export const linkWorkCode = (
   pid: string,
   item: string,
-  body: { commentId?: string | null; codeReferences: string[]; requestKey: string },
+  body: {
+    commentId?: string | null
+    codeReferences?: string[]
+    manualCodeReferences?: string[]
+    requestKey: string
+  },
 ) => post<{ codeReferences: CodeReference[] }>(workPath(pid, item), body)
 export const unlinkWorkCode = (
   pid: string,
@@ -164,7 +179,7 @@ export const retryCodeJob = (pid: string, jid: string) =>
 export const findByCommit = (sha: string) =>
   get<{
     items: {
-      reference: CodeScope
+      reference: CodeScope | ManualCodeReference
       item: { id: string; title: string; workNumber: number }
       commentId: string | null
       sourceUrl: string

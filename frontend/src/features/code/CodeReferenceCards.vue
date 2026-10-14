@@ -15,13 +15,23 @@ const stateLabel = (state: string) =>
       class="code-reference-card"
     >
       <div class="code-title">
-        <ElTag size="small" :type="item.kind === 'MR' ? 'success' : 'info'">{{
-          item.kind === 'MR' ? `MR !${item.externalId}` : item.sha.slice(0, 10)
-        }}</ElTag
-        ><a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title || '查看代码变更' }} ↗</a
-        ><span class="code-state">{{ stateLabel(item.state) }}</span>
+        <template v-if="item.kind === 'MANUAL'">
+          <ElTag size="small" type="warning">手动填写 · 未核验</ElTag>
+          <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer"
+            >{{ item.manualInput }} ↗</a
+          >
+          <span v-else class="manual-code-value">{{ item.manualInput }}</span>
+        </template>
+        <template v-else>
+          <ElTag size="small" :type="item.kind === 'MR' ? 'success' : 'info'">{{
+            item.kind === 'MR' ? `MR !${item.externalId}` : item.sha.slice(0, 10)
+          }}</ElTag
+          ><a :href="item.url" target="_blank" rel="noopener noreferrer"
+            >{{ item.title || '查看代码变更' }} ↗</a
+          ><span class="code-state">{{ stateLabel(item.state) }}</span>
+        </template>
       </div>
-      <p class="code-meta">
+      <p v-if="item.kind !== 'MANUAL'" class="code-meta">
         {{ item.repositoryName }} · {{ item.branchName }} · Git 作者 {{ item.authorName || '未提供' }}
       </p>
       <p v-if="'referenceId' in item" class="code-meta">
@@ -31,7 +41,7 @@ const stateLabel = (state: string) =>
           >解除关联</ElButton
         >
       </p>
-      <details v-if="item.matchedPaths.length">
+      <details v-if="item.kind !== 'MANUAL' && item.matchedPaths.length">
         <summary>{{ item.mapping.name }} · 首次匹配 {{ item.matchedPaths.length }} 个路径</summary>
         <ul>
           <li v-for="path in item.matchedPaths" :key="path">
@@ -39,7 +49,7 @@ const stateLabel = (state: string) =>
           </li>
         </ul>
       </details>
-      <div v-if="item.workItems?.length" class="linked-work">
+      <div v-if="item.kind !== 'MANUAL' && item.workItems?.length" class="linked-work">
         <RouterLink
           v-for="work in item.workItems"
           :key="`${work.id}:${work.commentId || ''}`"
@@ -73,6 +83,11 @@ const stateLabel = (state: string) =>
   font-weight: 600;
   overflow-wrap: anywhere;
   line-height: 1.6;
+}
+.manual-code-value {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-family: monospace;
 }
 .code-state {
   font-size: 12px;

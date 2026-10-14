@@ -18,6 +18,7 @@ func codeScopeView(row Object) Object {
 	var snapshot Object
 	must(json.Unmarshal([]byte(row.String("binding_snapshot_json")), &snapshot))
 	v["mapping"], v["mergeSha"], v["squashSha"] = snapshot, row["merge_sha"], row["squash_sha"]
+	v["verification"] = "VERIFIED"
 	return v
 }
 
@@ -188,12 +189,16 @@ func (r *Request) workCodeReferences(w Object) Rows {
 	}
 	out := Rows{}
 	for _, link := range links {
+		if link.String("scope_id") == "" {
+			out = append(out, codeLinkView(w, link, manualCodeView(w, link)))
+			continue
+		}
 		s := byScope[link.String("scope_id")]
 		if s == nil {
 			continue
 		}
 		v := codeScopeView(s)
-		v["referenceId"], v["commentId"], v["linkedBy"], v["linkedByName"], v["linkSource"], v["linkedAt"], v["sourceUrl"] = link["id"], link["comment_id"], link["created_by"], link["linked_by_name"], link["source"], link["updated_at"], workCommentURL(w, link.String("comment_id"))
+		codeLinkView(w, link, v)
 		out = append(out, v)
 	}
 	return out
@@ -238,7 +243,9 @@ func (r *Request) checkCodeReplay(response Object) {
 			if row == nil {
 				missing()
 			}
-			r.codeScope(row.String("scope_id"), false)
+			if row.String("scope_id") != "" {
+				r.codeScope(row.String("scope_id"), false)
+			}
 		}
 	}
 }
@@ -313,7 +320,13 @@ func (r *Request) findCode() Object {
 			out = append(out, Object{"reference": v, "item": workSummary(w), "commentId": w["comment_id"], "sourceUrl": workCommentURL(w, w.String("comment_id"))})
 		}
 	}
-	return Object{"items": out, "truncated": len(rows) > 100}
+	truncated := len(rows) > 100
+	if r.HTTP.URL.Query().Get("repositoryId") == "" {
+		manual, more := r.findManualCode(sha)
+		out = append(out, manual...)
+		truncated = truncated || more
+	}
+	return Object{"items": out, "truncated": truncated}
 }
 
 func (a *App) codeReferenceRoutes() {
@@ -336,11 +349,15 @@ func (a *App) codeReferenceRoutes() {
 			missing()
 		}
 		ids := r.validateCodeReferences(w, b.Strings("codeReferences"))
-		if len(ids) == 0 {
-			invalid("CODE_REFERENCES_REQUIRED", "请选择至少一条代码记录")
+		manual := manualCodeInputs(b, len(ids))
+		if len(ids)+len(manual) == 0 {
+			invalid("CODE_REFERENCES_REQUIRED", "请输入至少一条代码引用")
 		}
 		for _, sid := range ids {
 			r.linkCode(w, cid, sid, r.actor(), "MANUAL")
+		}
+		for _, value := range manual {
+			r.linkManualCode(w, cid, value)
 		}
 		return Object{"codeReferences": r.workCodeReferences(w)}
 	})
@@ -353,7 +370,9 @@ func (a *App) codeReferenceRoutes() {
 		if ref == nil {
 			missing()
 		}
-		r.codeScope(ref.String("scope_id"), false)
+		if ref.String("scope_id") != "" {
+			r.codeScope(ref.String("scope_id"), false)
+		}
 		note := required(r.body().Text("reason"), 500, "请说明解除关联的原因")
 		if ref.Bool("enabled") {
 			r.exec("UPDATE ts_code_reference SET enabled=FALSE,updated_at=? WHERE id=?", now(), ref.String("id"))
@@ -364,8 +383,8 @@ func (a *App) codeReferenceRoutes() {
 	a.route("GET", base+"/events", false, func(r *Request) any {
 		w := r.workRow(r.Params["projectId"], r.Params["itemId"], false)
 		page, size := r.page()
-		q := ` FROM ts_code_link_event e LEFT JOIN ts_user actor ON actor.id=e.actor_id JOIN ts_code_reference cr ON cr.id=e.reference_id JOIN ts_code_scope s ON s.id=cr.scope_id JOIN ts_code_change c ON c.id=s.change_id` + codeScopeVisibility + " AND e.item_id=?"
-		args := []any{r.actor(), r.actor(), w.String("id")}
+		q := ` FROM ts_code_link_event e LEFT JOIN ts_user actor ON actor.id=e.actor_id JOIN ts_code_reference cr ON cr.id=e.reference_id WHERE e.item_id=? AND (cr.scope_id IS NULL OR EXISTS (SELECT 1 FROM ts_code_scope s JOIN ts_code_change c ON c.id=s.change_id` + codeScopeVisibility + " AND s.id=cr.scope_id))"
+		args := []any{w.String("id"), r.actor(), r.actor()}
 		return paged(r.query("SELECT e.id,e.reference_id,e.actor_id,actor.display_name AS actor_name,e.action,e.source,e.note,e.created_at"+q+" ORDER BY e.created_at DESC,e.id LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...), r.count("SELECT COUNT(*)"+q, args...), page, size)
 	})
 }

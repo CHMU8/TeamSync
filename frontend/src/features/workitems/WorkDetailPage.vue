@@ -61,7 +61,7 @@ const RichTextEditor = defineAsyncComponent(() => import('../../shared/RichTextE
 const WorkEditor = defineAsyncComponent(() => import('./WorkEditor.vue'))
 const WorkPlanPanel = defineAsyncComponent(() => import('./WorkPlanPanel.vue'))
 const WorkCodePanel = defineAsyncComponent(() => import('../code/WorkCodePanel.vue'))
-const CodeReferencePicker = defineAsyncComponent(() => import('../code/CodeReferencePicker.vue'))
+const CodeReferenceInput = defineAsyncComponent(() => import('../code/CodeReferenceInput.vue'))
 
 const props = defineProps<{ context?: { projectId: string; itemId: string }; initialDetail?: WorkDetail }>()
 const route = useRoute()
@@ -105,9 +105,12 @@ const codeRefresh = ref(0),
   codePanelBusy = ref(false),
   codePanelDirty = ref(false),
   codeResolveBusy = ref(false),
-  codeLinkResolving = ref(false)
+  codeLinkResolving = ref(false),
+  codeInputInvalid = ref(false),
+  codeLinkInvalid = ref(false)
 const codeComment = ref<WorkComment | null>(null),
   codeSelection = ref<CodeScope[]>([]),
+  codeManualSelection = ref<string[]>([]),
   focusedComment = ref('')
 let codeLinkKey = randomUuid()
 const busy = ref(true)
@@ -135,6 +138,7 @@ const commentForm = reactive({
   mentionUserIds: [] as string[],
   requestKey: randomUuid(),
   codeReferences: [] as CodeScope[],
+  manualCodeReferences: [] as string[],
 })
 const transitionForm = reactive<TransitionInput>({
   toStatus: '',
@@ -174,14 +178,15 @@ const actionDirty = computed(
     (linkDialog.value && !!selectedDocument.value) ||
     (dependencyDialog.value && !!selectedPredecessor.value) ||
     codePanelDirty.value ||
-    (!!codeComment.value && codeSelection.value.length > 0),
+    (!!codeComment.value && (codeSelection.value.length > 0 || codeManualSelection.value.length > 0)),
 )
 const feedbackDirty = computed(
   () =>
     !!commentForm.body.trim() ||
     commentForm.mentionUserIds.length > 0 ||
     !!replyTo.value ||
-    commentForm.codeReferences.length > 0,
+    commentForm.codeReferences.length > 0 ||
+    commentForm.manualCodeReferences.length > 0,
 )
 async function confirmDiscard(dirty: boolean) {
   if (busySaving.value) return false
@@ -228,9 +233,16 @@ function resetContext() {
   dependencyOptions.value = []
   duplicateOptions.value = []
   replyTo.value = null
-  Object.assign(commentForm, { body: '', mentionUserIds: [], codeReferences: [], requestKey: randomUuid() })
+  Object.assign(commentForm, {
+    body: '',
+    mentionUserIds: [],
+    codeReferences: [],
+    manualCodeReferences: [],
+    requestKey: randomUuid(),
+  })
   codeComment.value = null
   codeSelection.value = []
+  codeManualSelection.value = []
   focusedComment.value = ''
   codePanelDirty.value = false
   dialogError.value = ''
@@ -648,7 +660,7 @@ function reply(comment: WorkComment) {
 }
 async function postComment() {
   const target = currentTarget()
-  if (!target || busySaving.value) return
+  if (!target || busySaving.value || codeInputInvalid.value) return
   if (!commentForm.body.trim()) {
     error.value = '请填写反馈内容'
     return
@@ -664,8 +676,17 @@ async function postComment() {
       ...(commentForm.codeReferences.length
         ? { codeReferences: commentForm.codeReferences.map((row) => row.id) }
         : {}),
+      ...(commentForm.manualCodeReferences.length
+        ? { manualCodeReferences: commentForm.manualCodeReferences }
+        : {}),
     })
-    Object.assign(commentForm, { body: '', mentionUserIds: [], codeReferences: [], requestKey: randomUuid() })
+    Object.assign(commentForm, {
+      body: '',
+      mentionUserIds: [],
+      codeReferences: [],
+      manualCodeReferences: [],
+      requestKey: randomUuid(),
+    })
     replyTo.value = null
     codeRefresh.value++
     await loadComments(posted?.id)
@@ -702,22 +723,31 @@ function openCodeComment(comment: WorkComment) {
   if (busySaving.value) return
   codeComment.value = comment
   codeSelection.value = []
+  codeManualSelection.value = []
   codeLinkKey = randomUuid()
   dialogError.value = ''
 }
 async function saveCommentCode() {
-  if (busySaving.value || !codeComment.value || !codeSelection.value.length) return
+  if (
+    busySaving.value ||
+    codeLinkInvalid.value ||
+    !codeComment.value ||
+    !(codeSelection.value.length + codeManualSelection.value.length)
+  )
+    return
   saving.value = true
   dialogError.value = ''
   try {
     await linkWorkCode(projectId(), itemId(), {
       commentId: codeComment.value.id,
       codeReferences: codeSelection.value.map((row) => row.id),
+      ...(codeManualSelection.value.length ? { manualCodeReferences: codeManualSelection.value } : {}),
       requestKey: codeLinkKey,
     })
     const cid = codeComment.value.id
     codeComment.value = null
     codeSelection.value = []
+    codeManualSelection.value = []
     codeRefresh.value++
     await loadComments(cid)
   } catch (cause) {
@@ -726,7 +756,7 @@ async function saveCommentCode() {
     saving.value = false
   }
 }
-watch(codeSelection, () => {
+watch([codeSelection, codeManualSelection], () => {
   codeLinkKey = randomUuid()
 })
 watch(
@@ -788,6 +818,7 @@ watch(
     commentForm.body,
     commentForm.mentionUserIds.join(','),
     commentForm.codeReferences.map((row) => row.id).join(','),
+    JSON.stringify(commentForm.manualCodeReferences),
   ],
   () => {
     commentForm.requestKey = randomUuid()
@@ -1188,12 +1219,14 @@ watch(
             :disabled="saving"
             :image-upload="uploadInlineImage"
           />
-          <CodeReferencePicker
+          <CodeReferenceInput
             v-model="commentForm.codeReferences"
+            v-model:manual-references="commentForm.manualCodeReferences"
             :project-id="projectId()"
             :subsystem-id="detail.item.subsystemId"
             :disabled="saving"
             @busy="codeResolveBusy = $event"
+            @invalid="codeInputInvalid = $event"
           />
           <div class="comment-compose-actions">
             <ElSelect
@@ -1207,7 +1240,11 @@ watch(
                 :key="person.id"
                 :value="person.id"
                 :label="`${person.displayName} (${person.username})`" /></ElSelect
-            ><ElButton type="primary" :loading="saving" :disabled="busySaving" @click="postComment"
+            ><ElButton
+              type="primary"
+              :loading="saving"
+              :disabled="busySaving || codeInputInvalid"
+              @click="postComment"
               >发表反馈</ElButton
             >
           </div>
@@ -1222,18 +1259,20 @@ watch(
         @update:model-value="codeComment = null"
         ><ElAlert v-if="dialogError" :title="dialogError" type="error" :closable="false" />
         <p>关联到 {{ codeComment?.authorName }} 的评论，保留原评论正文。</p>
-        <CodeReferencePicker
+        <CodeReferenceInput
           v-if="codeComment"
           v-model="codeSelection"
+          v-model:manual-references="codeManualSelection"
           :project-id="projectId()"
           :subsystem-id="detail.item.subsystemId"
           :disabled="saving"
           expanded
           @busy="codeLinkResolving = $event"
+          @invalid="codeLinkInvalid = $event"
         /><template #footer
           ><ElButton
             type="primary"
-            :disabled="busySaving || !codeSelection.length"
+            :disabled="busySaving || codeLinkInvalid || !(codeSelection.length + codeManualSelection.length)"
             :loading="saving"
             @click="saveCommentCode"
             >保存关联</ElButton

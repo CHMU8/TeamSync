@@ -6,7 +6,7 @@ import { randomUuid } from '../../shared/uuid'
 import { getWorkCode, getCodeHistory, linkWorkCode, unlinkWorkCode } from './api'
 import type { CodeScope, CodeReference } from './api'
 import CodeReferenceCards from './CodeReferenceCards.vue'
-import CodeReferencePicker from './CodeReferencePicker.vue'
+import CodeReferenceInput from './CodeReferenceInput.vue'
 const props = defineProps<{
   projectId: string
   itemId: string
@@ -17,6 +17,8 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: []; busy: [boolean]; dirty: [boolean] }>()
 const refs = ref<CodeReference[]>([]),
   selected = ref<CodeScope[]>([]),
+  manual = ref<string[]>([]),
+  invalid = ref(false),
   error = ref(''),
   expanded = ref(false),
   saving = ref(false),
@@ -36,16 +38,19 @@ async function load() {
   }
 }
 async function link() {
-  if (pending.value || !selected.value.length || props.readonly) return
+  if (pending.value || invalid.value || !(selected.value.length + manual.value.length) || props.readonly)
+    return
   saving.value = true
   error.value = ''
   try {
     const data = await linkWorkCode(props.projectId, props.itemId, {
       codeReferences: selected.value.map((row) => row.id),
+      ...(manual.value.length ? { manualCodeReferences: manual.value } : {}),
       requestKey: key,
     })
     refs.value = data.codeReferences
     selected.value = []
+    manual.value = []
     expanded.value = false
     history.value = null
     emit('changed')
@@ -61,6 +66,7 @@ async function unlink(row: CodeReference) {
     const { value } = await ElMessageBox.prompt('请说明解除原因，操作记录将保留。', '解除代码关联', {
       inputValidator: (value) => !!value?.trim() || '请填写原因',
       confirmButtonText: '解除关联',
+      cancelButtonText: '取消',
     })
     saving.value = true
     const result = await unlinkWorkCode(props.projectId, props.itemId, row.referenceId, {
@@ -85,10 +91,19 @@ async function showHistory() {
     if (current === serial) error.value = errorMessage(cause)
   }
 }
+watch(
+  () => [props.projectId, props.itemId],
+  () => {
+    selected.value = []
+    manual.value = []
+    expanded.value = false
+    history.value = null
+  },
+)
 watch(() => [props.projectId, props.itemId, props.refresh], load, { immediate: true })
-watch(selected, () => {
+watch([selected, manual], () => {
   key = randomUuid()
-  emit('dirty', selected.value.length > 0)
+  emit('dirty', selected.value.length > 0 || manual.value.length > 0)
 })
 watch(pending, (value) => emit('busy', value))
 onBeforeUnmount(() => {
@@ -114,14 +129,20 @@ onBeforeUnmount(() => {
     <CodeReferenceCards :items="refs" :removable="!readonly" :disabled="pending" @unlink="unlink" />
     <p v-if="!refs.length" class="muted">暂无代码关联。</p>
     <div v-if="expanded && !readonly">
-      <CodeReferencePicker
+      <CodeReferenceInput
         v-model="selected"
+        v-model:manual-references="manual"
         :project-id="projectId"
         :subsystem-id="subsystemId"
         :disabled="saving"
         expanded
         @busy="resolving = $event"
-      /><ElButton type="primary" :disabled="!selected.length || resolving" :loading="saving" @click="link"
+        @invalid="invalid = $event"
+      /><ElButton
+        type="primary"
+        :disabled="!(selected.length + manual.length) || resolving || invalid"
+        :loading="saving"
+        @click="link"
         >保存关联</ElButton
       >
     </div>

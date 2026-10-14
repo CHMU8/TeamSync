@@ -111,6 +111,7 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	comment["body"], comment["parentId"] = aiString("评论正文，支持 Markdown，不能为空", 10000), aiOptionalUUID("回复的首层评论 ID")
 	comment["mentionUserIds"] = Object{"type": "array", "items": aiUUID("同范围内被提及的成员 ID"), "maxItems": 100, "uniqueItems": true}
 	comment["codeReferences"] = codeReferencesSchema()
+	comment["manualCodeReferences"] = manualCodeReferencesSchema()
 	blocked := aiWorkSchema()
 	blocked["revision"], blocked["blocked"], blocked["reason"] = aiNumber("最近读取的 revision", 0, 2147483647), Object{"type": "boolean", "description": "是否阻塞"}, aiString("阻塞原因；标记阻塞时必填", 1000)
 	tree := aiWorkFilters(aiProjectSchema())

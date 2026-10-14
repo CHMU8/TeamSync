@@ -169,4 +169,4 @@ python3 scripts/verify-local-databases.py --database all --recovery
 
 ## 可选代码关联
 
-新增 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit` 四个只读工具，读写令牌增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。先根据项目的仓库、分支和目录映射核验真实 SHA/MR，再把返回的 `reference.id` 放入可选 `codeReferences`。普通评论省略、null 或空数组均合法；GitLab 不可用时仍能提交。已有评论通过明确 `commentId` 后补，代码来源不冒用成员身份，解除保留原因。`get_work_item` 包含代码记录，`read_url` 支持 `/tasks/<工单号>?commentId=<评论UUID>`，并读取所在分页。接入、重试、CLI 与边界见 [GitLab 代码关联](git-code-links.md)。
+新增 `get_project_code`、`get_work_code`、`get_work_comment`、`find_work_by_commit` 四个只读工具，读写令牌增加 `resolve_code_reference`、`link_work_code`、`unlink_work_code`。可用 `manualCodeReferences` 直接填写用户提供的链接、SHA 或说明，无需接入仓库，结果标记未核验；需要 GitLab 核验时，再把核验返回的 `reference.id` 放入 `codeReferences`。两类每次合计最多 10 条。普通评论省略、null 或空数组均合法；GitLab 不可用时仍能提交。已有评论通过明确 `commentId` 后补，代码来源不冒用成员身份，解除保留原因。`get_work_item` 包含代码记录，`read_url` 支持 `/tasks/<工单号>?commentId=<评论UUID>`，并读取所在分页。接入、重试、CLI 与边界见 [GitLab 代码关联](git-code-links.md)。
