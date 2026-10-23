@@ -168,6 +168,8 @@ var aiReadRoutes = map[string]bool{
 	"/api/v1/projects/{projectId}/releases/options":                                           true,
 	"/api/v1/projects/{projectId}/releases/{releaseId}":                                       true,
 	"/api/v1/projects/{projectId}/gantt":                                                      true,
+	"/api/v1/projects/{projectId}/gantt/plans":                                                true,
+	"/api/v1/projects/{projectId}/gantt/plans/{planId}":                                       true,
 	"/api/v1/projects/{projectId}/schedule":                                                   true,
 	"/api/v1/projects/{projectId}/schedule/capacity":                                          true,
 	"/api/v1/search":                       true,

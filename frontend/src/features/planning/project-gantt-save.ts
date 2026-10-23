@@ -11,6 +11,7 @@ export interface PlanSaveState {
   error: string
 }
 export class PlanSaveQueue {
+  private planId: string | null
   private revision: number
   private generation = 0
   private graph: PlanGraph
@@ -26,6 +27,7 @@ export class PlanSaveQueue {
     private changed: (state: PlanSaveState) => void,
     private makeKey = () => randomUuid(),
   ) {
+    this.planId = plan.id
     this.revision = plan.revision
     this.graph = copyGraph(plan)
   }
@@ -61,7 +63,12 @@ export class PlanSaveQueue {
         return false
       }
       const request = this.pending || {
-        input: { ...graphPayload(this.graph), revision: this.revision, requestKey: this.makeKey() },
+        input: {
+          ...graphPayload(this.graph),
+          planId: this.planId,
+          revision: this.revision,
+          requestKey: this.makeKey(),
+        },
         generation: this.generation,
       }
       this.state.saving = true
@@ -70,6 +77,7 @@ export class PlanSaveQueue {
       try {
         const plan = await this.save(request.input)
         if (this.disposed) return false
+        this.planId = plan.id
         this.revision = plan.revision
         this.pending = null
         if (request.generation === this.generation) {

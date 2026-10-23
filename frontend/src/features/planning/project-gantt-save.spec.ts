@@ -5,6 +5,11 @@ import { PlanSaveQueue } from './project-gantt-save'
 import type { ProjectGanttPlan, SaveProjectGantt } from './project-gantt-api'
 
 const initial = (): ProjectGanttPlan => ({
+  id: null,
+  name: '项目计划',
+  status: null,
+  plans: [],
+  activePlanId: null,
   revision: 0,
   canEdit: true,
   updatedAt: null,
@@ -13,7 +18,10 @@ const initial = (): ProjectGanttPlan => ({
   dependencies: [],
 })
 const response = (input: SaveProjectGantt): ProjectGanttPlan => ({
+  ...initial(),
   ...input,
+  id: input.planId || 'first-plan',
+  status: 'ACTIVE',
   revision: input.revision + 1,
   canEdit: true,
   updatedAt: null,
@@ -22,6 +30,26 @@ const response = (input: SaveProjectGantt): ProjectGanttPlan => ({
 afterEach(() => vi.unstubAllGlobals())
 
 describe('项目甘特保存队列', () => {
+  it('首个保存完成后，排队的后续修改绑定新计划表编号', async () => {
+    let resolve!: (plan: ProjectGanttPlan) => void
+    const save = vi
+      .fn<(input: SaveProjectGantt) => Promise<ProjectGanttPlan>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done
+          }),
+      )
+      .mockImplementation(async (input) => response(input))
+    const queue = new PlanSaveQueue(initial(), save, vi.fn(), vi.fn())
+    queue.update({ tasks: [newPlanTask('a', '2026-10-23')], dependencies: [] })
+    const flight = queue.flush()
+    queue.update({ tasks: [newPlanTask('b', '2026-10-24')], dependencies: [] })
+    expect(save.mock.calls[0]![0].planId).toBeNull()
+    resolve(response(save.mock.calls[0]![0]))
+    expect(await flight).toBe(true)
+    expect(save.mock.calls[1]![0]).toMatchObject({ planId: 'first-plan', revision: 1 })
+  })
   it('HTTP 环境下可生成保存请求编号，网络失败重试仍沿用同一编号', async () => {
     const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto)
     vi.stubGlobal('crypto', { getRandomValues })

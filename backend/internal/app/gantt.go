@@ -59,13 +59,22 @@ func ganttInvalid(message string) { invalid("GANTT_INVALID", message) }
 func (r *Request) ganttCanEdit(project Object) bool {
 	return project.String("status") != "ARCHIVED" && r.enabledMember(project.String("id"), r.actor())
 }
-func (r *Request) ganttPlan(project string) Object {
-	p := r.project(project)
-	plan := r.one("SELECT revision,updated_at,updated_by FROM ts_gantt_plan WHERE project_id=?", project)
-	result := Object{"revision": int64(0), "updatedAt": nil, "updatedBy": nil, "canEdit": r.ganttCanEdit(p), "tasks": Rows{}, "dependencies": Rows{}}
-	if plan != nil {
-		result["revision"], result["updatedAt"], result["updatedBy"] = plan["revision"], plan["updated_at"], plan["updated_by"]
+func (r *Request) ganttPlan(project string, planIDs ...string) Object {
+	listing := r.ganttPlans(project)
+	plan := r.one("SELECT * FROM ts_gantt_plan WHERE project_id=? AND active_slot=1", project)
+	if len(planIDs) > 0 && planIDs[0] != "" {
+		plan = r.ganttPlanRow(project, planIDs[0])
 	}
+	result := Object{"id": nil, "name": "项目计划", "status": nil, "revision": int64(0), "updatedAt": nil, "updatedBy": nil,
+		"canEdit": listing["canEdit"], "plans": listing["plans"], "activePlanId": listing["activePlanId"], "tasks": Rows{}, "dependencies": Rows{}}
+	if plan != nil {
+		for key, value := range ganttPlanSummary(plan) {
+			result[key] = value
+		}
+	} else {
+		return result
+	}
+	planID := plan.String("id")
 	visible := map[string]bool{}
 	rows := r.query(`SELECT t.*,w.item_key AS source_work_key,w.work_number AS source_work_number,w.status AS source_work_status,
 		w.title AS source_work_title,w.owner_id AS source_work_owner_id,w.target_date AS source_work_target_date,u.display_name AS source_work_owner_name FROM ts_gantt_task t
@@ -75,9 +84,9 @@ func (r *Request) ganttPlan(project string) Object {
 		LEFT JOIN ts_user u ON u.id=w.owner_id
 		LEFT JOIN ts_subsystem ws ON ws.project_id=w.project_id AND ws.id=w.subsystem_id
 		LEFT JOIN ts_subsystem_member wm ON wm.project_id=ws.project_id AND wm.subsystem_id=ws.id AND wm.user_id=?
-		WHERE t.project_id=? AND (t.subsystem_id IS NULL OR s.restricted=FALSE OR m.user_id IS NOT NULL)
+		WHERE t.project_id=? AND t.plan_id=? AND (t.subsystem_id IS NULL OR s.restricted=FALSE OR m.user_id IS NOT NULL)
 		AND (t.source_work_id IS NULL OR (w.id IS NOT NULL AND (w.subsystem_id IS NULL OR ws.restricted=FALSE OR wm.user_id IS NOT NULL)))
-		ORDER BY t.sort_order,t.id`, r.actor(), r.actor(), project)
+		ORDER BY t.sort_order,t.id`, r.actor(), r.actor(), project, planID)
 	for _, task := range rows {
 		visible[task.String("id")] = true
 	}
@@ -99,7 +108,7 @@ func (r *Request) ganttPlan(project string) Object {
 		tasks = append(tasks, view)
 	}
 	edges := Rows{}
-	for _, edge := range r.query("SELECT predecessor_id,successor_id,lag_days FROM ts_gantt_dependency WHERE project_id=? ORDER BY predecessor_id,successor_id", project) {
+	for _, edge := range r.query("SELECT predecessor_id,successor_id,lag_days FROM ts_gantt_dependency WHERE project_id=? AND plan_id=? ORDER BY predecessor_id,successor_id", project, planID) {
 		if visible[edge.String("predecessor_id")] && visible[edge.String("successor_id")] {
 			edges = append(edges, selected(edge, "predecessor_id", "successor_id", "lag_days"))
 		}
@@ -252,9 +261,25 @@ func validateGantt(input *ganttInput) []int {
 	return order
 }
 
-func (r *Request) saveGantt(project string) Object {
+func (r *Request) saveGantt(project string, planIDs ...string) Object {
 	r.planEditor(project)
 	body := r.body()
+	plan := r.one("SELECT * FROM ts_gantt_plan WHERE project_id=? AND active_slot=1 FOR UPDATE", project)
+	if len(planIDs) > 0 && planIDs[0] != "" {
+		plan = r.ganttPlanRow(project, planIDs[0])
+	} else if _, supplied := body["planId"]; !supplied && r.count("SELECT COUNT(*) FROM ts_gantt_plan WHERE project_id=?", project) > 1 {
+		abort(409, "GANTT_CLIENT_OUTDATED", "项目已启用多计划表，请刷新页面后再保存")
+	}
+	planID := ""
+	if plan != nil {
+		planID = plan.String("id")
+	}
+	if _, supplied := body["planId"]; supplied && body.Text("planId") != planID {
+		conflict("GANTT_ACTIVE_CHANGED", "计划表已变化，请重新加载后再保存")
+	}
+	if plan == nil && r.count("SELECT COUNT(*) FROM ts_gantt_plan WHERE project_id=?", project) > 0 {
+		conflict("GANTT_ACTIVE_REQUIRED", "请先选择或启用一张计划表")
+	}
 	expected := body.Integer("revision", 0, 1<<53-1)
 	key := body.Text("requestKey")
 	if !ganttID(key) || body["tasks"] == nil || body["dependencies"] == nil {
@@ -288,24 +313,36 @@ func (r *Request) saveGantt(project string) Object {
 	must(err)
 	sum := sha256.Sum256(canonical)
 	hash := hex.EncodeToString(sum[:])
-	plan := r.one("SELECT * FROM ts_gantt_plan WHERE project_id=? FOR UPDATE", project)
 	if plan != nil && plan.String("request_key") == key && plan.String("request_actor_id") == r.actor() {
 		if plan.String("request_hash") != hash {
 			conflict("GANTT_REQUEST_REUSED", "同一保存请求不能用于不同的计划内容")
 		}
-		return r.ganttPlan(project)
+		return r.ganttPlan(project, planID)
 	}
 	if plan == nil && expected != 0 || plan != nil && plan.Int("revision") != expected {
 		conflict("STALE_GANTT", "计划已被其他人更新，请重新加载后再编辑")
 	}
+	if plan == nil {
+		planID = id()
+	}
 	previous := map[string]Object{}
-	previousRows := r.query("SELECT * FROM ts_gantt_task WHERE project_id=? ORDER BY sort_order,id", project)
+	previousRows := r.query("SELECT * FROM ts_gantt_task WHERE project_id=? AND plan_id=? ORDER BY sort_order,id", project, planID)
 	for _, task := range previousRows {
 		previous[task.String("id")] = task
 	}
+	requestedIDs := []string{}
+	for _, task := range input.Tasks {
+		requestedIDs = append(requestedIDs, task.ID)
+	}
+	where, args := idSet("id", requestedIDs)
+	if r.count("SELECT COUNT(*) FROM ts_gantt_task WHERE project_id=? AND plan_id<>? AND "+where, append([]any{project, planID}, args...)...) > 0 {
+		ganttInvalid("任务编号属于其他计划表，请重新添加任务")
+	}
 	visible := map[string]bool{}
-	for _, task := range r.ganttPlan(project)["tasks"].(Rows) {
-		visible[task.String("id")] = true
+	if plan != nil {
+		for _, task := range r.ganttPlan(project, planID)["tasks"].(Rows) {
+			visible[task.String("id")] = true
+		}
 	}
 	summaries := map[string]bool{}
 	for _, task := range input.Tasks {
@@ -350,31 +387,35 @@ func (r *Request) saveGantt(project string) Object {
 	// The client submits its visible graph. Validate it before restoring hidden
 	// rows so guessed private IDs cannot become parents or dependency endpoints.
 	validateGantt(&input)
-	input = preserveHiddenGantt(input, previousRows, r.query("SELECT predecessor_id,successor_id,lag_days FROM ts_gantt_dependency WHERE project_id=?", project), visible)
+	input = preserveHiddenGantt(input, previousRows, r.query("SELECT predecessor_id,successor_id,lag_days FROM ts_gantt_dependency WHERE project_id=? AND plan_id=?", project, planID), visible)
 	order := validateGantt(&input)
 	if plan == nil {
-		r.exec("INSERT INTO ts_gantt_plan(project_id,revision,updated_by,updated_at) VALUES(?,0,?,?)", project, r.actor(), now())
+		r.exec("INSERT INTO ts_gantt_plan(id,project_id,name,active_slot,revision,updated_by,updated_at) VALUES(?,?,'项目计划',1,0,?,?)", planID, project, r.actor(), now())
 	}
-	r.exec("DELETE FROM ts_gantt_task WHERE project_id=?", project)
+	r.writeGanttGraph(project, planID, input, order)
+	r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=?,request_hash=?,request_actor_id=? WHERE project_id=? AND id=?", r.actor(), now(), key, hash, r.actor(), project, planID)
+	r.audit(project, "GANTT_PLAN_SAVED", planID)
+	return r.ganttPlan(project, planID)
+}
+
+func (r *Request) writeGanttGraph(project, planID string, input ganttInput, order []int) {
+	r.exec("DELETE FROM ts_gantt_task WHERE project_id=? AND plan_id=?", project, planID)
 	for _, index := range order {
 		task := input.Tasks[index]
 		var priority any
 		if task.Priority != nil {
 			priority = *task.Priority
 		}
-		r.exec(`INSERT INTO ts_gantt_task(project_id,id,parent_id,subsystem_id,source_work_id,owner_id,title,notes,start_date,end_date,progress,priority,actual_start_date,actual_end_date,status,milestone,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			project, task.ID, nullable(ganttString(task.ParentID)), nullable(ganttString(task.SubsystemID)), nullable(ganttString(task.SourceWorkID)), nullable(ganttString(task.OwnerID)), task.Title, task.Notes, nullable(ganttString(task.StartDate)), nullable(ganttString(task.EndDate)), task.Progress, priority, nullable(ganttString(task.ActualStart)), nullable(ganttString(task.ActualEnd)), task.Status, task.Milestone, task.SortOrder)
+		r.exec(`INSERT INTO ts_gantt_task(project_id,plan_id,id,parent_id,subsystem_id,source_work_id,owner_id,title,notes,start_date,end_date,progress,priority,actual_start_date,actual_end_date,status,milestone,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			project, planID, task.ID, nullable(ganttString(task.ParentID)), nullable(ganttString(task.SubsystemID)), nullable(ganttString(task.SourceWorkID)), nullable(ganttString(task.OwnerID)), task.Title, task.Notes, nullable(ganttString(task.StartDate)), nullable(ganttString(task.EndDate)), task.Progress, priority, nullable(ganttString(task.ActualStart)), nullable(ganttString(task.ActualEnd)), task.Status, task.Milestone, task.SortOrder)
 	}
 	sort.Slice(input.Dependencies, func(i, j int) bool {
 		a, b := input.Dependencies[i], input.Dependencies[j]
 		return a.PredecessorID+":"+a.SuccessorID < b.PredecessorID+":"+b.SuccessorID
 	})
 	for _, edge := range input.Dependencies {
-		r.exec("INSERT INTO ts_gantt_dependency(project_id,predecessor_id,successor_id,lag_days) VALUES(?,?,?,?)", project, edge.PredecessorID, edge.SuccessorID, edge.LagDays)
+		r.exec("INSERT INTO ts_gantt_dependency(project_id,plan_id,predecessor_id,successor_id,lag_days) VALUES(?,?,?,?,?)", project, planID, edge.PredecessorID, edge.SuccessorID, edge.LagDays)
 	}
-	r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=?,request_hash=?,request_actor_id=? WHERE project_id=?", r.actor(), now(), key, hash, r.actor(), project)
-	r.audit(project, "GANTT_PLAN_SAVED", project)
-	return r.ganttPlan(project)
 }
 
 func storedGanttTask(row Object) ganttTaskInput {
@@ -452,4 +493,11 @@ func (a *App) ganttRoutes() {
 	a.route("PUT", "/api/v1/projects/{projectId}/gantt", false, func(r *Request) any {
 		return r.saveGantt(r.Params["projectId"])
 	})
+	base := "/api/v1/projects/{projectId}/gantt/plans"
+	a.route("GET", base, false, func(r *Request) any { return r.ganttPlans(r.Params["projectId"]) })
+	a.route("POST", base, false, func(r *Request) any { return r.createGanttPlan(r.Params["projectId"]) })
+	a.route("GET", base+"/{planId}", false, func(r *Request) any { return r.ganttPlan(r.Params["projectId"], r.Params["planId"]) })
+	a.route("PUT", base+"/{planId}", false, func(r *Request) any { return r.saveGantt(r.Params["projectId"], r.Params["planId"]) })
+	a.route("PUT", base+"/{planId}/name", false, func(r *Request) any { return r.renameGanttPlan(r.Params["projectId"], r.Params["planId"]) })
+	a.route("POST", base+"/{planId}/activate", false, func(r *Request) any { return r.activateGanttPlan(r.Params["projectId"], r.Params["planId"]) })
 }

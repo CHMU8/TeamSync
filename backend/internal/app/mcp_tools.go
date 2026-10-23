@@ -398,6 +398,10 @@ func (a *App) aiReadURL(ctx context.Context, raw string) (Object, error) {
 			rid := aiID(Object{"releaseId": parts[3]}, "releaseId")
 			return a.aiReadResponse(ctx, "/api/v1"+base+"/releases/"+rid, base+"/releases/"+rid, "")
 		case (len(parts) == 3 && (parts[2] == "gantt" || parts[2] == "plan")) || (len(parts) == 4 && parts[2] == "plan" && parts[3] == "timeline"):
+			if planID := u.Query().Get("planId"); planID != "" {
+				planID = aiID(Object{"planId": planID}, "planId")
+				return a.aiReadResponse(ctx, "/api/v1"+base+"/gantt/plans/"+planID, base+"/plan/timeline?planId="+url.QueryEscape(planID), "")
+			}
 			return a.aiReadResponse(ctx, "/api/v1"+base+"/gantt", base+"/plan/timeline", "")
 		case (len(parts) == 3 && parts[2] == "schedule") || (len(parts) == 4 && parts[2] == "plan" && parts[3] == "workload"):
 			week := u.Query().Get("weekStart")

@@ -54,7 +54,8 @@ export function changeWorkPlan(
   return graph
 }
 
-export function workPlanTaskUrl(projectId: string, task: PlanTask) {
+export function workPlanTaskUrl(projectId: string, task: PlanTask, planId?: string | null) {
   const query = new URLSearchParams({ taskId: task.id, subsystemId: task.subsystemId || 'PUBLIC' })
+  if (planId) query.set('planId', planId)
   return `/projects/${encodeURIComponent(projectId)}/plan/timeline?${query}`
 }

@@ -346,4 +346,5 @@ func testProjectGantt(t *testing.T, c config.Config, store *Store, admin *apiCli
 		}
 		admin.call("PUT", base+"/gantt", body).expect(t, 409)
 	})
+	testMultipleGanttPlans(t, c, store, admin, clients, users, adminID)
 }

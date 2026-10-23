@@ -35,6 +35,11 @@ const item = (id = 'work'): WorkSummary => ({
   updatedAt: '',
 })
 const initial = (): ProjectGanttPlan => ({
+  id: 'plan-a',
+  name: '正式计划',
+  status: 'ACTIVE',
+  plans: [],
+  activePlanId: 'plan-a',
   revision: 7,
   canEdit: true,
   updatedAt: null,
@@ -106,12 +111,33 @@ async function click(wrapper: ReturnType<typeof mount>, text: string) {
   await flushPromises()
 }
 describe('任务详情关联计划', () => {
+  it('切换到未使用计划后，关联和返回链接都绑定所选计划表', async () => {
+    vi.mocked(getProjectGantt).mockImplementation(async (_pid, id) => ({
+      ...initial(),
+      id: id || 'plan-a',
+      name: id === 'plan-b' ? '备用计划' : '正式计划',
+      status: id === 'plan-b' ? 'INACTIVE' : 'ACTIVE',
+      plans: [
+        { id: 'plan-a', name: '正式计划', status: 'ACTIVE', revision: 7, updatedAt: null, updatedBy: null },
+        { id: 'plan-b', name: '备用计划', status: 'INACTIVE', revision: 7, updatedAt: null, updatedBy: null },
+      ],
+    }))
+    const { wrapper } = await render()
+    await wrapper.get('select[aria-label="关联计划表"]').setValue('plan-b')
+    await flushPromises()
+    expect(getProjectGantt).toHaveBeenLastCalledWith('p', 'plan-b')
+    expect(wrapper.get('a').attributes('href')).toContain('planId=plan-b')
+    await click(wrapper, '添加到计划')
+    await click(wrapper, '添加并关联')
+    expect(vi.mocked(saveProjectGantt).mock.calls[0]?.[1].planId).toBe('plan-b')
+  })
   it('反向展示计划排期、手动进度和目标差异，跳转指向对应任务', async () => {
     const { wrapper } = await render()
     expect(wrapper.text()).toContain('2026-10-16 — 2026-10-18')
     expect(wrapper.text()).toContain('计划进度：50%')
     expect(wrapper.text()).toContain('与任务目标日期 2026-10-20 不同')
     expect(wrapper.get('a').attributes('href')).toContain('taskId=linked&subsystemId=PUBLIC')
+    expect(wrapper.get('a').attributes('href')).toContain('planId=plan-a')
   })
   it('关联现有计划保留整个图及修订号，服务端仍是唯一保存入口', async () => {
     const { wrapper } = await render()
@@ -123,6 +149,7 @@ describe('任务详情关联计划', () => {
     expect(saveProjectGantt).toHaveBeenCalledOnce()
     const [pid, input] = vi.mocked(saveProjectGantt).mock.calls[0]!
     expect(pid).toBe('p')
+    expect(input.planId).toBe('plan-a')
     expect(input.revision).toBe(7)
     expect(input.tasks[0]).toMatchObject({
       sourceWorkId: 'work',

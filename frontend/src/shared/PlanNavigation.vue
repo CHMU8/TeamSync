@@ -12,13 +12,19 @@ const route = useRoute()
   <div class="plan-view-navigation">
     <nav class="workspace-view-switch" aria-label="计划视图">
       <RouterLink
-        :to="{ path: projectPlanPath(projectId), query: scopeQuery(projectScope(route)) }"
+        :to="{
+          path: projectPlanPath(projectId),
+          query: { ...scopeQuery(projectScope(route)), planId: route.query.planId },
+        }"
         :class="{ 'is-current': route.path.endsWith('/timeline') }"
         :aria-current="route.path.endsWith('/timeline') ? 'page' : undefined"
         ><AppIcon name="gantt" />任务时间线</RouterLink
       >
       <RouterLink
-        :to="{ path: projectPlanPath(projectId, 'workload'), query: scopeQuery(projectScope(route)) }"
+        :to="{
+          path: projectPlanPath(projectId, 'workload'),
+          query: { ...scopeQuery(projectScope(route)), planId: route.query.planId },
+        }"
         :class="{ 'is-current': route.path.endsWith('/workload') }"
         :aria-current="route.path.endsWith('/workload') ? 'page' : undefined"
         ><AppIcon name="users" />人员负荷</RouterLink

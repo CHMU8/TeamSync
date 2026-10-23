@@ -8,6 +8,8 @@ import { dayNumber, localToday, planRows, timingWindows } from './project-gantt'
 export interface GanttExportContext {
   projectName: string
   projectId: string
+  planId?: string | null
+  planName?: string
   targetDate: string | null
   revision: number
   graph: PlanGraph
@@ -227,6 +229,8 @@ export function exportGanttExcel(context: GanttExportContext, exportedAt = new D
       rows: [
         ['项目', '内容'],
         ['项目名称', context.projectName],
+        ...(context.planName ? [['计划表名称', context.planName]] : []),
+        ...(context.planId ? [['计划表编号', context.planId]] : []),
         ['项目目标日期', date(context.targetDate)],
         ['导出时间', exportedAt.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })],
         ['计划修订', context.revision],
@@ -299,5 +303,5 @@ export function exportGanttProjectXml(context: GanttExportContext): string {
         ]
       : []
   })
-  return `${declaration}<Project xmlns="http://schemas.microsoft.com/project">${tag('SaveVersion', 14)}${tag('UID', context.projectId.replace(/-/g, '').slice(0, 16))}${tag('Name', context.projectName)}${tag('Title', context.projectName)}${tag('Author', 'TeamSync')}${tag('Revision', context.revision)}${tag('ScheduleFromStart', 1)}${tag('StartDate', `${starts[0] || localToday()}T08:00:00`)}${ends.length ? tag('FinishDate', `${ends.at(-1)}T16:00:00`) : ''}${tag('CurrencyCode', 'CNY')}${tag('CalendarUID', 1)}${tag('DefaultStartTime', '08:00:00')}${tag('DefaultFinishTime', '16:00:00')}${tag('MinutesPerDay', 480)}${tag('MinutesPerWeek', 3360)}${tag('DaysPerMonth', 30)}${calendar}<Tasks>${tasks.join('')}</Tasks><Resources>${resources.join('')}</Resources><Assignments>${assignments.join('')}</Assignments></Project>`
+  return `${declaration}<Project xmlns="http://schemas.microsoft.com/project">${tag('SaveVersion', 14)}${tag('UID', (context.planId || context.projectId).replace(/-/g, '').slice(0, 16))}${tag('Name', context.planName ? `${context.projectName} · ${context.planName}` : context.projectName)}${tag('Title', context.planName ? `${context.projectName} · ${context.planName}` : context.projectName)}${tag('Author', 'TeamSync')}${tag('Revision', context.revision)}${tag('ScheduleFromStart', 1)}${tag('StartDate', `${starts[0] || localToday()}T08:00:00`)}${ends.length ? tag('FinishDate', `${ends.at(-1)}T16:00:00`) : ''}${tag('CurrencyCode', 'CNY')}${tag('CalendarUID', 1)}${tag('DefaultStartTime', '08:00:00')}${tag('DefaultFinishTime', '16:00:00')}${tag('MinutesPerDay', 480)}${tag('MinutesPerWeek', 3360)}${tag('DaysPerMonth', 30)}${calendar}<Tasks>${tasks.join('')}</Tasks><Resources>${resources.join('')}</Resources><Assignments>${assignments.join('')}</Assignments></Project>`
 }

@@ -85,3 +85,9 @@ MySQL 9.6.0 的本机测试已通过，但当前 Flyway 会提示它高于上游
 V17 支持 Git 远程地址直接登记：新增 `ts_code_repository.remote_url` 并从既有实例／路径回填，`gitlab_project_id` 改为可空，以区分仅保存地址和已经验证的 GitLab 连接。已有数字 ID、加密令牌及关联保持原值。
 
 V18 为 `ts_code_reference` 增加 `manual_value/manual_key/manual_sha`，并允许手动引用的 `scope_id` 为空。新增来源互斥约束、工作项／评论内手动输入去重索引和 SHA 查询索引；沿用只追加的关联历史表。
+
+## V19 多张项目计划表
+
+`ts_gantt_plan` 增加独立 `id`、名称及可空的 `active_slot`。每项目 `active_slot=1` 最多一行，未使用表为 `NULL`，唯一约束和项目事务锁共同保护并发启用。原计划使用项目编号作为表编号，并标为使用中，原有修订和保存信息保持。
+
+`ts_gantt_task/ts_gantt_dependency` 增加 `plan_id`，复合外键保证任务、父级及依赖属于同一项目和同一计划表。原任务编号、日期、进度、备注及层级保持。复制表为可见任务生成新编号，保存按计划表隔离。表级管理沿用现有业务表权限；迁移须与后端版本一起切换，详见[项目甘特计划](project-gantt.md)。

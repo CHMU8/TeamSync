@@ -12,6 +12,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { errorMessage } from '../../shared/http'
+import PlanTableSelect from '../planning/PlanTableSelect.vue'
 import { registerContextLeaveCheck } from '../../shared/navigation-guards'
 import { randomUuid } from '../../shared/uuid'
 import type { WorkSummary } from './api'
@@ -26,6 +27,7 @@ import { availableWorkPlanTasks, changeWorkPlan, workPlanTaskUrl } from './work-
 const props = defineProps<{ item: WorkSummary }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
 const plan = ref<ProjectGanttPlan | null>(null)
+const selectedPlanId = ref<string | null>(null)
 const loading = ref(false)
 const error = ref('')
 const formError = ref('')
@@ -68,12 +70,13 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const data = await getProjectGantt(projectId)
+    const data = await getProjectGantt(projectId, selectedPlanId.value)
     if (disposed || ticket !== loadVersion) return false
     const validation = validatePlan(data)
     if (validation) throw new Error(validation)
     queue?.dispose()
     plan.value = data
+    selectedPlanId.value = data.id
     state.value = { dirty: false, saving: false, blocked: false, error: '' }
     queue = new PlanSaveQueue(
       data,
@@ -81,6 +84,7 @@ async function load() {
       (saved) => {
         if (disposed || ticket !== loadVersion) return
         plan.value = saved
+        selectedPlanId.value = saved.id
         dialog.value = false
         submitted.value = false
       },
@@ -123,6 +127,13 @@ async function reload() {
   dialog.value = false
   submitted.value = false
   formError.value = ''
+  await load()
+}
+async function selectPlan(planId: string) {
+  if (loading.value || state.value.saving || !(await confirmDiscard())) return
+  dialog.value = false
+  submitted.value = false
+  selectedPlanId.value = planId
   await load()
 }
 async function open(action: typeof mode.value, taskId = '') {
@@ -196,6 +207,7 @@ watch(
     dialog.value = false
     submitted.value = false
     plan.value = null
+    selectedPlanId.value = null
     void load()
   },
   { immediate: true },
@@ -214,6 +226,15 @@ watch(
         <ElButton :disabled="loading || state.saving" @click="open('create')">添加到计划</ElButton>
       </div>
     </div>
+    <ElFormItem v-if="plan?.plans.length" label="计划表">
+      <PlanTableSelect
+        :plans="plan.plans"
+        :model-value="plan.id"
+        :disabled="loading || state.saving"
+        aria-label="关联计划表"
+        @change="selectPlan"
+      />
+    </ElFormItem>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
     <ElButton v-if="error" :loading="loading" @click="reload">刷新关联计划</ElButton>
     <ElSkeleton v-if="loading && !plan" :rows="2" animated />
@@ -221,7 +242,7 @@ watch(
     <ul v-else-if="linked.length" class="work-plan-list">
       <li v-for="row in linked" :key="row.task.id" class="work-plan-card">
         <div class="work-plan-card-heading">
-          <RouterLink :to="workPlanTaskUrl(item.projectId, row.task)"
+          <RouterLink :to="workPlanTaskUrl(item.projectId, row.task, plan?.id)"
             >{{ parentName(row.task.parentId) }} · {{ item.title }}</RouterLink
           >
           <ElTag v-if="row.summary" size="small" effect="plain">汇总任务</ElTag>
@@ -231,7 +252,7 @@ watch(
           <span>计划日期：{{ span(row.startDate, row.endDate) }}</span>
           <span>计划进度：{{ row.progress }}%</span>
           <div class="heading-actions">
-            <RouterLink :to="workPlanTaskUrl(item.projectId, row.task)">在计划中查看 ↗</RouterLink>
+            <RouterLink :to="workPlanTaskUrl(item.projectId, row.task, plan?.id)">在计划中查看 ↗</RouterLink>
             <ElButton
               v-if="canEdit"
               link

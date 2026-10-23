@@ -82,12 +82,12 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 	}
 	scope.Work = r.query("SELECT id,revision,updated_at,target_version FROM ts_work_item WHERE "+q+" ORDER BY id", args...)
 	scope.Documents = r.query("SELECT id,revision,current_version_id,updated_at FROM ts_document WHERE "+q+" ORDER BY id", args...)
-	scope.GanttTasks = r.query("SELECT id,project_id,subsystem_id FROM ts_gantt_task WHERE "+q+" ORDER BY project_id,id", args...)
+	scope.GanttTasks = r.query("SELECT id,project_id,plan_id,subsystem_id FROM ts_gantt_task WHERE "+q+" ORDER BY project_id,plan_id,id", args...)
 	planWhere, planArgs := idSet("project_id", rowIDs(scope.Projects))
 	if subsystem != "" {
 		planWhere, planArgs = "project_id=?", []any{project}
 	}
-	scope.GanttPlans = r.query("SELECT project_id,revision,updated_at FROM ts_gantt_plan WHERE "+planWhere+" ORDER BY project_id", planArgs...)
+	scope.GanttPlans = r.query("SELECT id,project_id,name,active_slot,revision,updated_at FROM ts_gantt_plan WHERE "+planWhere+" ORDER BY project_id,id", planArgs...)
 	workWhere, workArgs := idSet("item_id", rowIDs(scope.Work))
 	docWhere, docArgs := idSet("document_id", rowIDs(scope.Documents))
 	scope.Attachments = append(scope.Attachments, r.query("SELECT id,storage_key,sha256,byte_size FROM ts_work_attachment WHERE "+workWhere+" ORDER BY id", workArgs...)...)
@@ -180,7 +180,7 @@ func (r *Request) deleteEntity(scope deletionScope) {
 		args = append([]any{scope.Root["project_id"], scope.Root["id"]}, args...)
 		// A scope deletion changes an independent plan too. Invalidate stale
 		// editors and old retry keys before the owning FK cascades run.
-		r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=NULL,request_hash=NULL,request_actor_id=NULL WHERE project_id IN (SELECT project_id FROM ts_gantt_task WHERE project_id=? AND (subsystem_id=? OR "+where+"))", append([]any{r.actor(), now()}, args...)...)
+		r.exec("UPDATE ts_gantt_plan SET revision=revision+1,updated_by=?,updated_at=?,request_key=NULL,request_hash=NULL,request_actor_id=NULL WHERE id IN (SELECT plan_id FROM ts_gantt_task WHERE project_id=? AND (subsystem_id=? OR "+where+"))", append([]any{r.actor(), now()}, args...)...)
 	}
 	if len(workIDs) > 0 {
 		for _, column := range []string{"parent_id", "duplicate_of"} {

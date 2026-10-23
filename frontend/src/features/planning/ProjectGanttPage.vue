@@ -7,10 +7,11 @@ import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import { projectScope, inScope } from '../../shared/project-scope'
 import PlanNavigation from '../../shared/PlanNavigation.vue'
+import PlanTableToolbar from './PlanTableToolbar.vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import type { MenuAction } from '../../shared/icons'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
@@ -82,9 +83,14 @@ import type { PlanSaveState } from './project-gantt-save'
 import './project-gantt.css'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const pid = () => String(route.params.id)
 const currentScope = computed(() => projectScope(route))
+const selectedPlanId = computed(() =>
+  typeof route.query.planId === 'string' ? route.query.planId : undefined,
+)
+const planMutating = ref(false)
 const scopedWorks = computed(() =>
   works.value.filter((work) => inScope(work.subsystemId, currentScope.value)),
 )
@@ -186,7 +192,9 @@ const undoHistory = ref<PlanGraph[]>([]),
   redoHistory = ref<PlanGraph[]>([])
 const today = localToday(),
   rowHeight = 40
-const canEdit = computed(() => Boolean(plan.value?.canEdit && !saveState.value.blocked))
+const canEdit = computed(() =>
+  Boolean(plan.value?.canEdit && !saveState.value.blocked && !planMutating.value),
+)
 const statusLabels: Record<PlanStatus, string> = {
   NOT_STARTED: '未开始',
   IN_PROGRESS: '进行中',
@@ -527,7 +535,7 @@ async function load() {
   try {
     const [detail, data, people, scopes, items] = await Promise.all([
       getProject(projectId),
-      getProjectGantt(projectId),
+      getProjectGantt(projectId, selectedPlanId.value),
       listMembers(projectId),
       listSubsystems(projectId),
       listAllWork(projectId),
@@ -1038,6 +1046,7 @@ async function reload() {
   await load()
 }
 async function leave() {
+  if (planMutating.value) return false
   if (!saveState.value.dirty) return true
   clearTimeout(saveTimer)
   if (await queue?.flush()) return true
@@ -1051,6 +1060,22 @@ async function leave() {
   } catch {
     return false
   }
+}
+async function preparePlanAction() {
+  if (busy.value || planMutating.value) return false
+  if (!(await flushSave())) {
+    ElMessage.warning('请先保存当前计划表的改动，再管理计划表。')
+    return false
+  }
+  return true
+}
+async function selectPlan(planId: string) {
+  if (planId === plan.value?.id || planMutating.value) return
+  await router.push({ path: route.path, query: { ...route.query, planId, taskId: undefined } })
+}
+async function planTableChanged(data: ProjectGanttPlan) {
+  if (data.id && data.id !== plan.value?.id) await selectPlan(data.id)
+  else await load()
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (saveState.value.dirty) {
@@ -1118,6 +1143,8 @@ async function downloadPlan(format: string) {
     const context = {
       projectName: project.value.project.name,
       projectId: pid(),
+      planId: plan.value.id,
+      planName: plan.value.name,
       targetDate: project.value.project.targetDate,
       revision: plan.value.revision,
       graph: copyGraph(graph.value),
@@ -1143,7 +1170,10 @@ async function downloadPlan(format: string) {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = ganttExportFilename(context.projectName, format as 'xlsx' | 'xml' | 'edpx')
+    link.download = ganttExportFilename(
+      `${context.projectName}-${context.planName}`,
+      format as 'xlsx' | 'xml' | 'edpx',
+    )
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (cause) {
@@ -1152,7 +1182,7 @@ async function downloadPlan(format: string) {
     exporting.value = false
   }
 }
-watch(() => route.params.id, load, { immediate: true })
+watch(() => JSON.stringify([route.params.id, selectedPlanId.value]), load, { immediate: true })
 watch(currentScope, () => {
   selectedId.value = ''
   importIds.value = []
@@ -1207,6 +1237,15 @@ onBeforeUnmount(() => {
       >
     </div>
     <template v-else-if="plan">
+      <PlanTableToolbar
+        :project-id="pid()"
+        :plan="plan"
+        :disabled="saveState.saving || planMutating || saveState.blocked"
+        :prepare="preparePlanAction"
+        @select="selectPlan"
+        @changed="planTableChanged"
+        @busy="planMutating = $event"
+      />
       <details v-if="targetDifferences.length" class="plan-target-differences section-panel">
         <summary>{{ targetDifferences.length }} 项计划结束日期与交付目标不同，点击核对</summary>
         <ul>
@@ -1938,7 +1977,7 @@ onBeforeUnmount(() => {
                     />
                   </ElSelect>
                 </ElFormItem>
-                <ElFormItem :label="selectedTask.sourceWorkId ? '来源工作状态' : '计划状态'">
+                <ElFormItem :label="selectedTask.sourceWorkId ? '来源工作状态' : '任务状态'">
                   <ElInput
                     v-if="selectedTask.sourceWorkId"
                     :model-value="planTaskStatus(selectedTask)"
@@ -2069,7 +2108,7 @@ onBeforeUnmount(() => {
                     pid(),
                     selectedTask.sourceWorkId,
                     selectedTask.sourceWorkNumber,
-                    workPlanTaskUrl(pid(), selectedTask),
+                    workPlanTaskUrl(pid(), selectedTask, plan.id),
                   )
                 "
                 class="gantt-source-link"

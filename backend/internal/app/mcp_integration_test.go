@@ -346,6 +346,17 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 				t.Fatal("fixed version URL was not preserved")
 			}
 			aiTestCall(t, client, "read_url", Object{"url": "https://other.example/projects/" + pid}, 400)
+			activePlan := admin.call("POST", base+"/gantt/plans", Object{"id": id(), "name": "AI 使用中计划"}).expect(t, 201).O()
+			alternative := admin.call("POST", base+"/gantt/plans", Object{"id": id(), "name": "AI 备选计划"}).expect(t, 201).O()
+			planURL := server.URL + "/projects/" + pid + "/plan/timeline?planId=" + alternative.String("id")
+			planRead := aiTestCall(t, client, "read_url", Object{"url": planURL}, 200)
+			if object(planRead["data"]).String("id") != alternative.String("id") || object(planRead["data"]).String("status") != "INACTIVE" || !strings.HasSuffix(planRead.String("sourceUrl"), "?planId="+alternative.String("id")) {
+				t.Fatal("plan URL silently resolved to the active table")
+			}
+			defaultRead := aiTestCall(t, client, "read_url", Object{"url": server.URL + "/projects/" + pid + "/plan/timeline"}, 200)
+			if object(defaultRead["data"]).String("id") != activePlan.String("id") {
+				t.Fatal("default plan URL did not resolve to active table")
+			}
 			mine := aiTestCall(t, client, "get_my_work", Object{"projectId": pid, "size": 1}, 200)
 			if object(mine["workItems"]).Int("total") < 1 || object(mine["documentTodos"]).Int("total") != 1 || len(objects(object(mine["workItems"])["items"])) != 1 {
 				t.Fatal("personal work omitted tasks, todos or pagination")
