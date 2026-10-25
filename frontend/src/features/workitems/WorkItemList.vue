@@ -39,11 +39,13 @@ const ownerName = (item: WorkSummary) =>
   props.people.find((person) => person.id === item.ownerId)?.displayName ||
   (item.ownerId ? '项目成员' : '未指派')
 const nextAction = (item: WorkSummary) =>
-  item.blocked
-    ? '查看阻塞原因'
-    : item.allowedTransitions?.length
-      ? transitionLabel(item.status, item.allowedTransitions[0] || '')
-      : '查看详情'
+  item.responsibilityReasons?.includes('待分派')
+    ? '分派负责人'
+    : item.blocked
+      ? '查看阻塞原因'
+      : item.allowedTransitions?.length
+        ? transitionLabel(item.status, item.allowedTransitions[0] || '')
+        : '查看详情'
 </script>
 <template>
   <div class="work-table" :class="{ 'with-selection': selectable }" role="table" aria-label="工作项列表">

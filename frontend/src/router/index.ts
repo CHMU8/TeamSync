@@ -26,6 +26,12 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
         children: [
           { path: '', redirect: '/projects' },
           {
+            path: 'join/:code?',
+            name: 'join-project',
+            component: () => import('../features/projects/JoinProjectPage.vue'),
+            meta: { title: '加入项目' },
+          },
+          {
             path: 'skills',
             name: 'skill-library',
             component: () => import('../features/skills/SkillsPage.vue'),

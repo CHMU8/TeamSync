@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { randomUuid } from '../../shared/uuid'
 import StatusBadge from '../../shared/StatusBadge.vue'
+import BugEvidencePanel from './BugEvidencePanel.vue'
+import { announceInboxChange } from '../inbox/api'
+import RequirementAcceptanceReview from './RequirementAcceptanceReview.vue'
+import { useAcceptanceReview } from './useAcceptanceReview'
 import ActionMenu from '../../shared/ActionMenu.vue'
 import type { MenuAction } from '../../shared/icons'
 import { safeWorkspaceReturn, workspaceReturnLabel } from '../../shared/project-scope'
@@ -35,6 +39,7 @@ import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
 import {
   addWorkDependency,
   createWorkComment,
+  claimWork,
   eligibleWorkMembers,
   getWork,
   linkWorkDocument,
@@ -123,6 +128,7 @@ const editor = ref<{ confirmDiscard: () => Promise<boolean>; markSaved: () => vo
 async function closeEditor(done: () => void) {
   if (!busySaving.value && (await (editor.value?.confirmDiscard() ?? true))) done()
 }
+const acceptance = useAcceptanceReview()
 const transitionDialog = ref(false)
 const linkDialog = ref(false)
 const dependencyDialog = ref(false)
@@ -157,9 +163,22 @@ watch(
     if (type !== 'DUPLICATE') transitionForm.duplicateOf = null
   },
 )
+watch(
+  () => [transitionDialog.value, transitionForm.toStatus, detail.value?.item.id],
+  () => {
+    if (
+      transitionDialog.value &&
+      transitionForm.toStatus === 'DONE' &&
+      detail.value?.item.type === 'REQUIREMENT'
+    )
+      void acceptance.load(projectId(), itemId())
+    else acceptance.reset()
+  },
+)
 const blockForm = reactive({ blocked: false, reason: '' })
 const transitionBaseline = ref('')
-const transitionSnapshot = () => JSON.stringify({ ...transitionForm, revision: 0 })
+const transitionSnapshot = () =>
+  JSON.stringify({ ...transitionForm, revision: 0, exceptionReason: acceptance.state.exceptionReason })
 const pendingUploads = ref(0)
 const planSaving = ref(false)
 const busySaving = computed(
@@ -396,7 +415,22 @@ async function saveEdit(input: WorkInput, files: PendingWorkFile[]) {
     saving.value = false
   }
 }
+async function claim() {
+  if (!detail.value?.canClaim || busySaving.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    await claimWork(projectId(), itemId(), detail.value.item.revision)
+    announceInboxChange()
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    saving.value = false
+  }
+}
 async function openTransition(status: string) {
+  acceptance.reset()
   const target = currentTarget()
   if (!detail.value || !target) return
   const version = ++optionsVersion
@@ -430,7 +464,12 @@ async function applyTransition() {
   saving.value = true
   dialogError.value = ''
   try {
-    await transitionWork(target.projectId, target.itemId, { ...transitionForm })
+    await transitionWork(target.projectId, target.itemId, {
+      ...transitionForm,
+      ...(detail.value?.item.type === 'REQUIREMENT' && transitionForm.toStatus === 'DONE'
+        ? acceptance.payload()
+        : {}),
+    })
     transitionDialog.value = false
     await load()
   } catch (cause) {
@@ -845,6 +884,7 @@ watch(
           <p class="muted">{{ project?.project.name }}</p>
         </div>
         <div class="heading-actions">
+          <ElButton v-if="detail.canClaim" type="primary" :loading="saving" @click="claim">我来接单</ElButton>
           <ElButton v-if="detail.item.workNumber" @click="copyWork('number')">复制编号</ElButton>
           <ElButton v-if="detail.item.workNumber" @click="copyWork('link')">复制短链接</ElButton>
           <StatusBadge kind="priority" :value="detail.item.priority" /><StatusBadge
@@ -864,6 +904,7 @@ watch(
         </div>
       </div>
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
+      <BugEvidencePanel v-if="detail.canSupplementEvidence" :item="detail.item" @saved="load" />
       <article class="detail-panel section-panel">
         <div class="section-title">
           <h2>工作项信息</h2>
@@ -883,6 +924,13 @@ watch(
           </div>
         </div>
         <p class="workflow-next-step">{{ workNextStep(detail.item, nameOf(detail.item.reviewerId)) }}</p>
+        <p v-if="detail.assignmentManagers" class="field-help">
+          {{
+            detail.assignmentManagers.length
+              ? `待分派，当前范围处理人：${detail.assignmentManagers.join('、')}`
+              : '当前范围没有可分派的经理，请联系项目经理补充子系统授权。'
+          }}
+        </p>
         <ElAlert
           v-if="detail.delegation"
           :title="`指定责任人：${detail.delegation.principalName}；你可作为${detail.delegation.roleLabel}代办。操作历史将记录你的代办身份。`"
@@ -1348,6 +1396,14 @@ watch(
         :closable="false"
         show-icon
         class="form-alert"
+      />
+      <RequirementAcceptanceReview
+        v-if="detail?.item.type === 'REQUIREMENT' && transitionForm.toStatus === 'DONE'"
+        v-model="acceptance.state.exceptionReason"
+        :preview="acceptance.state.preview"
+        :busy="acceptance.state.busy"
+        :error="acceptance.state.error"
+        @retry="acceptance.load(projectId(), itemId())"
       />
       <p class="muted">状态流转会记录操作者和原因；回退、重开与取消须说明原因。</p>
       <ElAlert

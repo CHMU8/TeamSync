@@ -55,7 +55,7 @@ const tabs = computed(() => [
   },
   {
     value: 'updates' as const,
-    label: `通知${counts.value === null ? '' : ` · ${counts.value.unreadNotifications + counts.value.unreadWorkNotifications + counts.value.unreadScheduleNotifications}`}`,
+    label: `通知${counts.value === null ? '' : ` · ${counts.value.unreadNotifications + counts.value.unreadWorkNotifications + counts.value.unreadScheduleNotifications + (counts.value.unreadProjectNotifications || 0)}`}`,
   },
 ])
 </script>

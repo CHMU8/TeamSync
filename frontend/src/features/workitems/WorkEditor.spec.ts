@@ -42,6 +42,38 @@ const props = () => ({
 })
 
 describe('工作项创建流程', () => {
+  it('已关闭历史 BUG 必须补齐真实证据后才能创建', async () => {
+    const initial = {
+      ...emptyWorkInput('BUG'),
+      status: 'CLOSED',
+      title: '历史问题',
+      environment: '历史环境',
+      stepsToReproduce: '操作',
+      expectedResult: '正常',
+      actualResult: '异常',
+    }
+    const wrapper = mount(WorkEditor, { props: { ...props(), initial, currentUserId: 'tester' } })
+    wrappers.push(wrapper)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(wrapper.text()).toContain('真实修复说明')
+    await wrapper.setProps({
+      initial: {
+        ...initial,
+        fixSummary: '历史修复',
+        fixVersion: 'build-42',
+        verificationNote: '历史回归记录',
+      },
+    })
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({
+      status: 'CLOSED',
+      fixSummary: '历史修复',
+      fixVersion: 'build-42',
+      verificationNote: '历史回归记录',
+    })
+  })
+
   it('普通成员只能创建任务或 BUG，指派人选遵守专业角色', () => {
     expect(creationTypes(['TEST'])).toEqual(['TASK', 'BUG'])
     expect(creationTypes(['PRODUCT'])).toContain('REQUIREMENT')
@@ -180,6 +212,9 @@ describe('工作项创建流程', () => {
       actualResult: '实际',
       estimatedHours: 5,
       targetDate: '2026-10-10',
+      fixSummary: '历史修复说明',
+      fixVersion: 'v1',
+      verificationNote: '历史回归通过',
     }
     const wrapper = mount(WorkEditor, { props: { ...props(), initial, currentUserId: 'developer' } })
     wrappers.push(wrapper)

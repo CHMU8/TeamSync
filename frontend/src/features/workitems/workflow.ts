@@ -82,6 +82,8 @@ export const workHistoryLabel = (action: string) =>
   (
     ({
       CREATED: '创建工作项',
+      CLAIMED: '接单成为负责人',
+      BUG_EVIDENCE_SUPPLEMENTED: '补录历史 BUG 证据',
       DELIVERY_VERSION_ASSIGNED: '调整交付版本',
       DELIVERY_VERSION_REMOVED: '移出交付版本',
       UPDATED: '更新内容或指派',
@@ -108,7 +110,7 @@ export function workNextStep(item: WorkSummary, reviewer: string) {
   if (item.status === 'READY_TO_DEPLOY') return '测试已通过，等待负责人或项目经理确认部署后关闭。'
   if (['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status))
     return '当前工作项已结束，可查看交付内容和操作记录。'
-  if (!item.ownerId) return '尚未指派负责人，请由有权限的成员编辑工作项并完成指派。'
+  if (!item.ownerId) return '尚未指派负责人；请由项目经理分派，具备相应岗位权限的成员也可接单。'
   if (item.status === 'CONFIRMED') return '需求已确认，可拆分任务；准备实施时由负责人或项目经理开始处理。'
   if (item.status === 'TODO') return '负责人确认任务内容后开始处理，完成后提交验收。'
   return item.type === 'BUG'

@@ -279,7 +279,7 @@ def recovery_check(root, work, vendor, connection, binaries, backend_binary, bas
     runtime_password = uuid.uuid4().hex
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
                  'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
-                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt', 'ts_code_link_event'}
+                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt', 'ts_code_link_event', 'ts_project_join_event'}
     with ops.Database(recovered) as database:
         if vendor == 'postgresql':
             role = ops.identifier(runtime_user, vendor)

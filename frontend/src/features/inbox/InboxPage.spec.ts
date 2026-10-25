@@ -36,6 +36,8 @@ vi.mock('./api', () => ({
     ],
     total: 1,
   }),
+  listProjectNotifications: vi.fn().mockResolvedValue({items:[],total:0}),
+  markProjectNotificationRead: vi.fn().mockResolvedValue(undefined),
   listWorkNotifications: vi.fn().mockResolvedValue({
     items: [
       {

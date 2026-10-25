@@ -30,7 +30,7 @@ func testEntityWorkflow(t *testing.T, c config.Config, store *Store, admin, outs
 		actor.call("DELETE", path, Object{"confirmName": preview["name"], "confirmationToken": preview["confirmationToken"]}).expect(t, 204)
 	}
 	bugInput := func(sid string, status string) Object {
-		return Object{"type": "BUG", "subsystemId": nullable(sid), "title": "五状态缺陷", "status": status, "priority": 1, "severity": "MAJOR", "environment": "测试环境", "stepsToReproduce": "打开页面", "expectedResult": "正确显示", "actualResult": "出现异常"}
+		return Object{"type": "BUG", "subsystemId": nullable(sid), "title": "五状态缺陷", "fixSummary": "历史修复说明", "fixVersion": "v1", "verificationNote": "历史回归记录", "status": status, "priority": 1, "severity": "MAJOR", "environment": "测试环境", "stepsToReproduce": "打开页面", "expectedResult": "正确显示", "actualResult": "出现异常"}
 	}
 	t.Run("subsystem_work_creation_defaults_and_five_bug_states", func(t *testing.T) {
 		p := createProject(t, "子系统工作范围验证")

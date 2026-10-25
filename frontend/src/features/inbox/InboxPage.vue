@@ -26,6 +26,8 @@ import {
   announceInboxChange,
   getInboxCounts,
   listNotifications,
+  listProjectNotifications,
+  markProjectNotificationRead,
   listScheduleNotifications,
   listTodos,
   listWorkNotifications,
@@ -34,7 +36,14 @@ import {
   markScheduleNotificationRead,
   markWorkNotificationRead,
 } from './api'
-import type { InboxCounts, Notification, ScheduleNotification, Todo, WorkNotification } from './api'
+import type {
+  InboxCounts,
+  Notification,
+  ScheduleNotification,
+  Todo,
+  WorkNotification,
+  ProjectNotification,
+} from './api'
 
 const props = withDefaults(
   defineProps<{ embedded?: boolean; section?: 'todos' | 'updates'; channel?: NotificationChannel }>(),
@@ -48,13 +57,14 @@ const projectFilter = ref('')
 const readState = ref<'all' | 'unread' | 'read'>('all')
 const selectedIds = ref<string[]>([])
 const noticeFilters = () => ({ projectId: projectFilter.value, readState: readState.value })
-const tab = computed<'notifications' | 'todos' | 'work' | 'schedule'>(() =>
+const tab = computed<'notifications' | 'todos' | 'work' | 'schedule' | 'project'>(() =>
   props.section === 'todos' ? 'todos' : notificationChannel(props.channel),
 )
 const noticeOptions = computed(() => [
   { value: 'notifications' as const, label: `资料通知 · ${counts.value.unreadNotifications}` },
   { value: 'work' as const, label: `工作项 · ${counts.value.unreadWorkNotifications}` },
   { value: 'schedule' as const, label: `排期 · ${counts.value.unreadScheduleNotifications}` },
+  { value: 'project' as const, label: `加入项目 · ${counts.value.unreadProjectNotifications || 0}` },
 ])
 function changeChannel(value: NotificationChannel) {
   void router.push(personalPath('updates', { ...noticeFilters(), channel: value }))
@@ -81,6 +91,8 @@ const todoPage = ref(1)
 const notifications = ref<Notification[]>([])
 const workNotifications = ref<WorkNotification[]>([])
 const scheduleNotifications = ref<ScheduleNotification[]>([])
+const projectNotifications = ref<ProjectNotification[]>([])
+const projectTotal = ref(0)
 const todos = ref<Todo[]>([])
 const notificationTotal = ref(0)
 const workTotal = ref(0)
@@ -103,7 +115,9 @@ const currentNotifications = computed(() =>
     ? notifications.value
     : tab.value === 'work'
       ? workNotifications.value
-      : scheduleNotifications.value,
+      : tab.value === 'project'
+        ? projectNotifications.value
+        : scheduleNotifications.value,
 )
 const unreadIds = computed(() =>
   currentNotifications.value.filter((item) => !item.readAt).map((item) => item.id),
@@ -152,6 +166,8 @@ const workEventLabel = (value: string, type: string) =>
     : (
         {
           ASSIGNED: '工作项分派',
+          NEEDS_ASSIGNMENT: '待分派，请确认负责人',
+          OWNER_CHANGED: '负责人已变更 / 接单',
           COMMENT: '工作项反馈',
           MENTION: '有人 @ 我',
           STATUS: '工作项状态变化',
@@ -167,12 +183,13 @@ async function refresh(silent = false) {
   if (!silent) busy.value = true
   error.value = ''
   try {
-    const [summary, notices, work, workNotices, planNotices] = await Promise.all([
+    const [summary, notices, work, workNotices, planNotices, projectNotices] = await Promise.all([
       getInboxCounts(),
       listNotifications(notificationPage.value, noticeFilters()),
       listTodos(todoStatus.value, todoPage.value),
       listWorkNotifications(workPage.value, noticeFilters()),
       listScheduleNotifications(schedulePage.value, noticeFilters()),
+      listProjectNotifications(notificationPage.value, noticeFilters()),
     ])
     if (current === requestId) {
       counts.value = summary
@@ -183,6 +200,8 @@ async function refresh(silent = false) {
       workTotal.value = workNotices.total
       scheduleNotifications.value = planNotices.items
       scheduleTotal.value = planNotices.total
+      projectNotifications.value = projectNotices.items
+      projectTotal.value = projectNotices.total
       todos.value = work.items
       todoTotal.value = work.total
       selectedIds.value = selectedIds.value.filter((id) => unreadIds.value.includes(id))
@@ -192,7 +211,9 @@ async function refresh(silent = false) {
             ? notices.total
             : tab.value === 'work'
               ? workNotices.total
-              : planNotices.total
+              : tab.value === 'project'
+                ? projectNotices.total
+                : planNotices.total
         const lastPage = Math.max(1, Math.ceil(total / 20))
         if (notificationPage.value > lastPage)
           void router.replace(
@@ -209,6 +230,30 @@ async function refresh(silent = false) {
 function load() {
   return refresh(false)
 }
+async function readProject(id: string) {
+  if (acting.value) return
+  acting.value = id
+  try {
+    await markProjectNotificationRead(id)
+    announceInboxChange()
+    await load()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  } finally {
+    acting.value = ''
+  }
+}
+const projectEventLabel = (value: string) =>
+  (
+    ({
+      REQUESTED: '新成员申请加入',
+      APPROVED: '加入申请已批准',
+      REJECTED: '加入申请未通过',
+      CANCELLED: '加入申请已撤回',
+    }) as Record<string, string>
+  )[value] || value
+const projectTarget = (item: ProjectNotification) =>
+  item.eventType === 'REQUESTED' ? `/projects/${item.projectId}#project-join` : '/join'
 async function read(id: string) {
   if (acting.value) return
   acting.value = id
@@ -507,6 +552,51 @@ onUnmounted(() => {
         :total="notificationTotal"
         layout="prev, pager, next"
         class="pagination"
+        @current-change="changePage"
+      />
+    </template>
+    <template v-else-if="tab === 'project'">
+      <ElEmpty v-if="!projectNotifications.length" description="暂无加入项目通知" />
+      <div v-else class="inbox-list inbox-rows" role="list" aria-label="加入项目通知列表">
+        <article
+          v-for="item in projectNotifications"
+          :key="item.id"
+          class="inbox-item inbox-row with-selection"
+          :class="{ 'is-unread': !item.readAt }"
+          role="listitem"
+        >
+          <input
+            type="checkbox"
+            class="notice-selection"
+            :aria-label="`选择通知：${item.projectName}`"
+            :checked="selectedIds.includes(item.id)"
+            :disabled="!!item.readAt || !!acting"
+            @change="selectNotice(item.id, ($event.target as HTMLInputElement).checked)"
+          />
+          <div class="inbox-row-type">
+            <StatusBadge kind="read-state" :value="item.readAt ? 'READ' : 'UNREAD'" /><span>{{
+              projectEventLabel(item.eventType)
+            }}</span>
+          </div>
+          <div class="inbox-row-subject">
+            <RouterLink :to="projectTarget(item)">{{ item.projectName }}</RouterLink>
+            <p>{{ item.projectKey }}</p>
+          </div>
+          <time>{{ new Date(item.createdAt).toLocaleString('zh-CN') }}</time>
+          <div class="inbox-actions">
+            <RouterLink :to="projectTarget(item)"><ElButton text>查看申请</ElButton></RouterLink
+            ><ElButton v-if="!item.readAt" :loading="acting === item.id" @click="readProject(item.id)"
+              >标记已读</ElButton
+            >
+          </div>
+        </article>
+      </div>
+      <ElPagination
+        v-if="projectTotal > 20"
+        v-model:current-page="notificationPage"
+        :page-size="20"
+        :total="projectTotal"
+        layout="prev,pager,next"
         @current-change="changePage"
       />
     </template>

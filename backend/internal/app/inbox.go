@@ -12,6 +12,8 @@ func (r *Request) inboxScope(kind string) (string, []any, string, []string) {
 		}
 		q := " FROM " + table + " " + alias + " JOIN ts_document d ON d.id=" + alias + ".document_id AND d.project_id=" + alias + ".project_id JOIN ts_project p ON p.id=" + alias + ".project_id JOIN ts_document_version v ON v.id=" + alias + ".version_id AND v.document_id=d.id JOIN ts_project_member pm ON pm.project_id=d.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=d.project_id AND s.id=d.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=d.project_id AND sm.subsystem_id=d.subsystem_id AND sm.user_id=? WHERE " + alias + ".user_id=? AND (d.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)"
 		return q, []any{user, user, user}, alias + ".*,p.project_key,v.title AS document_title,v.version_label", fields
+	case "project-notifications":
+		return " FROM ts_project_join_notification n JOIN ts_project_join_request j ON j.id=n.request_id AND j.project_id=n.project_id JOIN ts_project p ON p.id=n.project_id LEFT JOIN ts_project_member pm ON pm.project_id=n.project_id AND pm.user_id=? WHERE n.user_id=? AND (j.user_id=? OR (pm.user_id IS NOT NULL AND " + r.managerRolePredicate("n.project_id", "pm.user_id") + "))", []any{user, user, user}, "n.*,p.project_key,p.name AS project_name,j.status AS request_status", []string{"id", "request_id", "project_id", "project_key", "project_name", "request_status", "event_type", "created_at", "read_at"}
 	case "work-notifications":
 		return ` FROM ts_work_notification n JOIN ts_work_item w ON w.id=n.item_id AND w.project_id=n.project_id JOIN ts_project p ON p.id=n.project_id JOIN ts_project_member pm ON pm.project_id=w.project_id AND pm.user_id=? LEFT JOIN ts_subsystem s ON s.project_id=w.project_id AND s.id=w.subsystem_id LEFT JOIN ts_subsystem_member sm ON sm.project_id=w.project_id AND sm.subsystem_id=w.subsystem_id AND sm.user_id=? WHERE n.user_id=? AND (w.subsystem_id IS NULL OR s.restricted=FALSE OR sm.user_id IS NOT NULL)`, []any{user, user, user}, "n.*,p.project_key,w.item_key,w.work_number,w.title AS item_title,w.type AS item_type", []string{"id", "project_id", "project_key", "item_id", "item_key", "work_number", "item_title", "item_type", "event_type", "created_at", "read_at"}
 	default:
@@ -43,9 +45,9 @@ func (r *Request) workNotification(user, project, item, event, source string) {
 }
 func (a *App) inboxRoutes() {
 	a.route("GET", "/api/v1/inbox/counts", false, func(r *Request) any {
-		return Object{"unreadNotifications": r.inboxCount("notifications", " AND n.read_at IS NULL"), "openTodos": r.inboxCount("todos", " AND t.status='OPEN'"), "unreadWorkNotifications": r.inboxCount("work-notifications", " AND n.read_at IS NULL"), "unreadScheduleNotifications": r.inboxCount("schedule-notifications", " AND n.read_at IS NULL")}
+		return Object{"unreadNotifications": r.inboxCount("notifications", " AND n.read_at IS NULL"), "openTodos": r.inboxCount("todos", " AND t.status='OPEN'"), "unreadWorkNotifications": r.inboxCount("work-notifications", " AND n.read_at IS NULL"), "unreadScheduleNotifications": r.inboxCount("schedule-notifications", " AND n.read_at IS NULL"), "unreadProjectNotifications": r.inboxCount("project-notifications", " AND n.read_at IS NULL")}
 	})
-	for _, kind := range []string{"notifications", "todos", "work-notifications", "schedule-notifications"} {
+	for _, kind := range []string{"notifications", "todos", "work-notifications", "schedule-notifications", "project-notifications"} {
 		k := kind
 		a.route("GET", "/api/v1/inbox/"+k, false, func(r *Request) any {
 			q, args, selectFields, fields := r.inboxScope(k)
@@ -89,7 +91,9 @@ func (a *App) inboxRoutes() {
 				}
 			}
 			if project := r.HTTP.URL.Query().Get("projectId"); project != "" {
-				r.project(project)
+				if k != "project-notifications" {
+					r.project(project)
+				}
 				q += " AND " + alias + ".project_id=?"
 				args = append(args, project)
 			}
@@ -120,6 +124,8 @@ func (a *App) inboxRoutes() {
 					table = "ts_work_notification"
 				} else if k == "schedule-notifications" {
 					table = "ts_schedule_notification"
+				} else if k == "project-notifications" {
+					table = "ts_project_join_notification"
 				}
 				changed := int64(0)
 				for _, notificationID := range ids {
@@ -142,6 +148,8 @@ func (a *App) inboxRoutes() {
 				table = "ts_work_notification"
 			case "schedule-notifications":
 				table = "ts_schedule_notification"
+			case "project-notifications":
+				table = "ts_project_join_notification"
 			}
 			args = append(args, r.Params["id"])
 			if r.one("SELECT "+alias+".id"+q+" AND "+alias+".id=?", args...) == nil {

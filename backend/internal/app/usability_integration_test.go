@@ -154,7 +154,7 @@ func testUsabilityCorrections(t *testing.T, admin, outsideAdmin *apiClient, clie
 		base := "/api/v1/projects/" + pid
 		sub := object(admin.call("POST", base+"/subsystems", Object{"name": "仅管理员可读", "restricted": true, "memberIds": []string{adminID}}).expect(t, 201).O()["subsystem"])
 		bugInput := func(sid string) Object {
-			return Object{"type": "BUG", "title": "指定经理的回归", "status": "VERIFYING", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "打开页面", "expectedResult": "正确", "actualResult": "异常", "ownerId": users["DEVELOPMENT"], "reviewerId": users["MANAGER"], "targetVersion": "v1", "subsystemId": nullable(sid)}
+			return Object{"type": "BUG", "title": "指定经理的回归", "status": "VERIFYING", "fixSummary": "修复说明", "fixVersion": "v1", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "打开页面", "expectedResult": "正确", "actualResult": "异常", "ownerId": users["DEVELOPMENT"], "reviewerId": users["MANAGER"], "targetVersion": "v1", "subsystemId": nullable(sid)}
 		}
 		bug := object(admin.call("POST", base+"/work-items", bugInput("")).expect(t, 201).O()["item"])
 		private := bugInput(sub.String("id"))

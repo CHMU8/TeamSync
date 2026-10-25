@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import SegmentedControl from '../../shared/SegmentedControl.vue'
 import { listProjectTree } from '../projects/api'
 import type { Project } from '../projects/api'
@@ -28,13 +28,15 @@ const router = useRouter()
 
 const projects = ref<Project[]>([])
 const filters = reactive({ mode: 'all', state: 'active', projectId: '', type: '', risk: '', q: '' })
-const modes = [
+const canTriage = ref(false)
+const modes = computed(() => [
   { value: 'all', label: '需要我跟进' },
   { value: 'owned', label: '我负责' },
   { value: 'review', label: '待我评审或验收' },
   { value: 'delegated', label: '可代办' },
   { value: 'created', label: '我创建' },
-]
+  ...(canTriage.value ? [{ value: 'unassigned', label: '待分派' }] : []),
+])
 onMounted(async () => {
   try {
     projects.value = await listProjectTree()
@@ -59,6 +61,7 @@ async function load() {
   try {
     const result = await listMine(page.value, filters)
     if (current === requestId) {
+      canTriage.value = !!result.canTriage
       items.value = result.items
       total.value = result.total
       emit('count', result.total)
@@ -107,6 +110,9 @@ function changePage(value: number) {
     />
     <p v-if="filters.mode === 'delegated'" class="field-help">
       这些工作由其他成员负责，你可以按当前角色代办。处理前请核对指定责任人；操作历史会记录代办身份。
+    </p>
+    <p v-if="filters.mode === 'unassigned'" class="field-help">
+      这里只显示你作为项目经理可分派的未结束工作；指派或接单后自动移出，报告人会收到负责人变更通知。
     </p>
     <form class="search-toolbar my-work-filters" @submit.prevent="filterChanged">
       <ElSelect
@@ -157,7 +163,7 @@ function changePage(value: number) {
     </div>
     <ElSkeleton v-else-if="busy" :rows="6" animated class="state-card" />
     <div v-else-if="!items.length" class="state-card empty-card">
-      <ElEmpty description="暂无需要我跟进的工作项"
+      <ElEmpty :description="filters.mode === 'unassigned' ? '暂无待分派工作' : '暂无需要我跟进的工作项'"
         ><RouterLink to="/projects"><ElButton type="primary">查看参与的项目</ElButton></RouterLink></ElEmpty
       >
     </div>

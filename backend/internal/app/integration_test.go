@@ -338,7 +338,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 			t.Fatal("UI role retained product review queue")
 		}
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "TEST"}).expect(t, 200)
-		bug := object(admin.call("POST", roleBase+"/work-items", Object{"type": "BUG", "status": "VERIFYING", "title": "管理员测试缺陷", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "操作步骤", "expectedResult": "正常", "actualResult": "异常", "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
+		bug := object(admin.call("POST", roleBase+"/work-items", Object{"type": "BUG", "status": "VERIFYING", "fixSummary": "历史修复", "fixVersion": "v1", "title": "管理员测试缺陷", "priority": 1, "severity": "MAJOR", "environment": "隔离环境", "stepsToReproduce": "操作步骤", "expectedResult": "正常", "actualResult": "异常", "ownerId": users["DEVELOPMENT"]}).expect(t, 201).O()["item"])
 		admin.call("POST", roleBase+"/work-items/"+bug.String("id")+"/transition", Object{"toStatus": "READY_TO_DEPLOY", "revision": bug["revision"], "verificationNote": "测试角色回归通过"}).expect(t, 200)
 		admin.call("POST", "/api/v1/auth/role", Object{"role": "MANAGER"}).expect(t, 200)
 		admin.call("GET", roleBase+"/schedule/capacity?weekStart=2026-10-05", nil).expect(t, 200)
@@ -779,6 +779,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	testWorkBatch(t, store, admin, clients, users, adminID)
 	testTreeAndReports(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testUsabilityCorrections(t, admin, outsideAdmin, clients, users, adminID)
+	testCollaborationIntake(t, store, admin, clients, users, adminID)
 	testAIConnections(t, c, store, admin)
 	testWorkNumbers(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testSkillLibrary(t, c, store, admin)

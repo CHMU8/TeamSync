@@ -20,9 +20,11 @@ func (r *Request) myWorkReviewPredicate() string {
 func (r *Request) myWorkQuery() (string, []any) {
 	values := r.HTTP.URL.Query()
 	review := "((w.reviewer_id=pm.user_id AND w.status IN ('IN_REVIEW','IN_ACCEPTANCE','VERIFYING')) OR (" + r.myWorkReviewPredicate() + " AND ((w.type='REQUIREMENT' AND w.status='IN_REVIEW') OR (w.reviewer_id IS NULL AND w.status IN ('IN_ACCEPTANCE','VERIFYING')))))"
-	predicate := "(w.owner_id=pm.user_id OR " + review + ")"
+	predicate := "(w.owner_id=pm.user_id OR " + review + " OR " + r.unassignedWorkPredicate() + ")"
 	switch values.Get("mode") {
 	case "", "all":
+	case "unassigned":
+		predicate = r.unassignedWorkPredicate()
 	case "owned":
 		predicate = "w.owner_id=pm.user_id"
 	case "review":
@@ -55,6 +57,9 @@ func (r *Request) myWorkQuery() (string, []any) {
 
 func (r *Request) workResponsibilities(w Object) []string {
 	out := []string{}
+	if w.String("owner_id") == "" && !contains(terminal, w.String("status")) && contains(r.roles(w.String("project_id"), r.actor()), "MANAGER") {
+		out = append(out, "待分派")
+	}
 	if w.String("owner_id") == r.actor() {
 		out = append(out, "我负责")
 	}

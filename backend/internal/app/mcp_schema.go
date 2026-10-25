@@ -77,7 +77,7 @@ func aiEditableFields() Object {
 
 func mcpToolDefinitions() []mcpToolDefinition {
 	projectList := aiPageSchema()
-	myWork := aiWorkFilters(Object{"projectId": aiUUID("可选，仅看此项目"), "mode": aiEnum("all 包含本人负责和待本人处理；created 为本人创建", "all", "owned", "review", "created"), "todoPage": aiNumber("资料待办的独立页码，默认 1", 1, 100000)})
+	myWork := aiWorkFilters(Object{"projectId": aiUUID("可选，仅看此项目"), "mode": aiEnum("all 包含本人负责和待本人处理；created 为本人创建", "all", "owned", "review", "created", "delegated", "unassigned"), "todoPage": aiNumber("资料待办的独立页码，默认 1", 1, 100000)})
 	search := aiPageSchema()
 	search["q"], search["kind"], search["projectId"], search["subsystemId"] = aiString("搜索关键词，必填", 120), aiEnum("搜索对象类型", "ALL", "PROJECT", "WORK", "DOCUMENT", "RELEASE"), aiUUID("可选项目 ID"), aiOptionalUUID("可选子系统，使用时需 projectId")
 	work := aiWorkSchema()
@@ -95,6 +95,8 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	}
 	create["type"], create["parentId"] = aiEnum("新建的工作项类型", "TASK", "REQUIREMENT", "BUG"), aiOptionalUUID("任务的父需求或父任务 ID，须属于同项目同子系统")
 	create["priority"].(Object)["default"] = 2
+	create["status"] = aiEnum("BUG 初始状态；历史阶段须提供真实修复及回归证据", bugStatuses...)
+	create["fixSummary"], create["fixVersion"], create["verificationNote"] = aiString("历史修复说明", 10000), aiString("历史修复版本", 64), aiString("历史回归记录", 10000)
 	create["skillVersionId"] = aiUUID("可选固定 Skill 版本；项目必需规范同时强制校验")
 	update := aiWorkSchema()
 	changes := aiSchema(aiEditableFields())
@@ -106,6 +108,8 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	for _, field := range []string{"note", "fixSummary", "verificationNote", "dispositionReason"} {
 		transition[field] = aiString("真实的流转、修复或验证说明，不得编造已执行的测试", 10000)
 	}
+	transition["acceptanceToken"] = aiString("需求验收前从详情 acceptancePreview.previewToken 读取", 64)
+	transition["acceptanceExceptionReason"] = aiString("仍有未完成子项时的例外验收原因", 2000)
 	transition["fixVersion"], transition["dispositionType"], transition["duplicateOf"] = aiString("可验证的修复版本", 100), aiString("处置类型", 30), aiOptionalUUID("重复 BUG 指向的工作项 ID")
 	comment := aiWorkSchema()
 	comment["body"], comment["parentId"] = aiString("评论正文，支持 Markdown，不能为空", 10000), aiOptionalUUID("回复的首层评论 ID")

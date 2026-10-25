@@ -172,13 +172,15 @@ func (r *Request) workDetail(w Object) Object {
 	var parent any
 	if w.String("parent_id") != "" {
 		p := r.one("SELECT * FROM ts_work_item WHERE project_id=? AND id=?", project, w["parent_id"])
-		if p != nil {
+		if p != nil && (p.String("subsystem_id") == "" || r.subsystemFor(project, p.String("subsystem_id"), r.actor()) != nil) {
 			parent = workSummary(p)
 		}
 	}
 	children, history, docs, attachments := Rows{}, Rows{}, Rows{}, Rows{}
 	for _, c := range r.query("SELECT * FROM ts_work_item WHERE project_id=? AND parent_id=? ORDER BY serial_no", project, item) {
-		children = append(children, workSummary(c))
+		if c.String("subsystem_id") == "" || r.subsystemFor(project, c.String("subsystem_id"), r.actor()) != nil {
+			children = append(children, workSummary(c))
+		}
 	}
 	for _, e := range r.query("SELECT e.*,u.display_name AS actor_name FROM ts_work_event e JOIN ts_user u ON u.id=e.actor_id WHERE e.item_id=? ORDER BY e.created_at ASC,e.id ASC", item) {
 		history = append(history, selected(e, "id", "actor_id", "actor_name", "action", "from_status", "to_status", "note", "created_at"))
@@ -191,7 +193,22 @@ func (r *Request) workDetail(w Object) Object {
 	for _, f := range r.query("SELECT * FROM ts_work_attachment WHERE item_id=? ORDER BY created_at,id", item) {
 		attachments = append(attachments, attachmentView(f))
 	}
-	return Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "delegation": r.workDelegation(w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles), "canManageBlock": activeProject && canManageWorkBlock(r.actor(), w, roles)}
+	detail := Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "delegation": r.workDelegation(w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles), "canManageBlock": activeProject && canManageWorkBlock(r.actor(), w, roles)}
+	detail["canClaim"] = activeProject && r.canClaimWork(w)
+	if activeProject && w.String("owner_id") == "" && !contains(terminal, w.String("status")) {
+		managers := []string{}
+		for _, member := range r.scopeMembers(project, w.String("subsystem_id")) {
+			if contains(member.Strings("roles"), "MANAGER") {
+				managers = append(managers, member.String("displayName"))
+			}
+		}
+		detail["assignmentManagers"] = managers
+	}
+	detail["canSupplementEvidence"] = r.canSupplementBugEvidence(w)
+	if w.String("type") == "REQUIREMENT" && w.String("status") == "IN_ACCEPTANCE" {
+		detail["acceptancePreview"] = r.requirementAcceptance(w)
+	}
+	return detail
 }
 func (r *Request) normalizeWork(project string, b Object, current Object) Object {
 	kind := b.Text("type")
@@ -388,6 +405,9 @@ func (r *Request) createWork(project string, b Object) Object {
 		invalid("STATUS_INVALID", "需求和任务使用默认初始状态")
 	}
 	w["id"], w["project_id"], w["subsystem_id"], w["serial_no"], w["item_key"], w["type"], w["status"], w["reporter_id"] = id(), project, nullable(b.Text("subsystemId")), serial, p.String("project_key")+"-"+strconv.FormatInt(serial, 10), kind, status, r.actor()
+	if kind == "BUG" {
+		initialBugEvidence(w, b, status)
+	}
 	w["work_number"] = r.nextWorkNumber()
 	w["blocked"], w["block_reason"], w["revision"], w["created_at"], w["updated_at"], w["status_changed_at"] = false, "", int64(0), now(), now(), now()
 	columns := append([]string{}, workFields...)
@@ -396,6 +416,7 @@ func (r *Request) createWork(project string, b Object) Object {
 	r.replaceCollaborators(w.String("id"), w.Strings("collaborators"))
 	event := r.workEvent(w, "CREATED", "", status, "")
 	r.notifyWork(w, w.String("owner_id"), "ASSIGNED", event)
+	r.notifyUnassigned(w, event)
 	if status == "VERIFYING" {
 		r.notifyTransition(w, status, event)
 	}
@@ -450,9 +471,7 @@ func (r *Request) writeWorkUpdate(w, n Object) Object {
 	r.replaceCollaborators(item, n.Strings("collaborators"))
 	updated := r.workRow(project, item, false)
 	event := r.workEvent(w, "UPDATED", w.String("status"), w.String("status"), "")
-	if n.String("owner_id") != "" && n.String("owner_id") != w.String("owner_id") {
-		r.notifyWork(updated, n.String("owner_id"), "ASSIGNED", event)
-	}
+	r.notifyOwnerChange(w, updated, event)
 	if n.String("reviewer_id") != w.String("reviewer_id") && contains([]string{"IN_REVIEW", "IN_ACCEPTANCE", "VERIFYING"}, w.String("status")) {
 		r.notifyTransition(updated, w.String("status"), event)
 	}
@@ -477,6 +496,7 @@ func (r *Request) transitionWork() any {
 		invalid("REVIEWER_REQUIRED", "当前范围内没有可接手的验收人，请先编辑工作项指定验收人或补充相应成员授权")
 	}
 	note := trim(b.Text("note"), 2000)
+	note = r.checkRequirementAcceptance(w, b, note)
 	if ((contains([]string{"DRAFT", "IN_PROGRESS", "REOPENED", "CANCELLED"}, to) && !contains([]string{"DRAFT", "TODO", "CONFIRMED", "TRIAGE"}, w.String("status"))) || to == "CANCELLED") && note == "" {
 		invalid("REASON_REQUIRED", "退回、重开或取消须填写原因")
 	}
@@ -523,6 +543,10 @@ func (r *Request) transitionWork() any {
 	}
 	event := r.workEvent(w, "STATUS_CHANGED", w.String("status"), to, note)
 	r.notifyTransition(w, to, event)
+	if w.String("owner_id") == "" && !contains(terminal, to) {
+		updated := r.workRow(w.String("project_id"), w.String("id"), false)
+		r.notifyUnassigned(updated, event)
+	}
 	return r.workDetail(r.workRow(w.String("project_id"), w.String("id"), false))
 }
 func (a *App) workRoutes() {
@@ -566,10 +590,13 @@ func (a *App) workRoutes() {
 			view := workSummary(w)
 			view["projectName"] = w["project_name"]
 			view["responsibilityReasons"] = r.workResponsibilities(w)
+			view["canEdit"] = r.project(w.String("project_id")).String("status") != "ARCHIVED" && !contains(terminal, w.String("status")) && canEditWork(r.actor(), w, r.roles(w.String("project_id"), r.actor()))
 			view["allowedTransitions"] = allowedTransitions(r.actor(), w, r.roles(w.String("project_id"), r.actor()))
 			out = append(out, view)
 		}
-		return paged(out, total, page, size)
+		result := paged(out, total, page, size)
+		result["canTriage"] = r.count("SELECT COUNT(*) FROM ts_project_member pm JOIN ts_project p ON p.id=pm.project_id WHERE pm.user_id=? AND p.status<>'ARCHIVED' AND "+r.managerRolePredicate("p.id", "pm.user_id"), r.actor()) > 0
+		return result
 	})
 	a.route("GET", "/api/v1/work-items/{reference}", false, func(r *Request) any { return r.workDetail(r.workByReference(r.Params["reference"])) })
 	a.route("GET", base+"/eligible-members", false, func(r *Request) any {
@@ -588,6 +615,11 @@ func (a *App) workRoutes() {
 		return r.workDetail(r.updateWork(r.Params["projectId"], r.Params["itemId"], r.body()))
 	})
 	a.route("POST", base+"/{itemId}/transition", false, func(r *Request) any { return r.transitionWork() })
+	a.route("POST", base+"/{itemId}/claim", false, func(r *Request) any { return r.claimWork() })
+	a.route("PUT", base+"/{itemId}/bug-evidence", false, func(r *Request) any { return r.supplementBugEvidence() })
+	a.route("GET", base+"/{itemId}/acceptance-preview", false, func(r *Request) any {
+		return r.requirementAcceptance(r.workRow(r.Params["projectId"], r.Params["itemId"], false))
+	})
 	a.route("PUT", base+"/{itemId}/blocked", false, func(r *Request) any {
 		w := r.workRow(r.Params["projectId"], r.Params["itemId"], true)
 		b := r.body()

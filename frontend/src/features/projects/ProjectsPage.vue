@@ -65,6 +65,7 @@ onMounted(load)
         <p class="muted">先处理待办工作，或选择项目查看任务、资料和排期。左侧目录保留完整项目层级。</p>
       </div>
       <div class="heading-actions">
+        <RouterLink to="/join"><ElButton>申请加入 / 我的申请</ElButton></RouterLink>
         <RouterLink to="/my-work?tab=work"
           ><ElButton type="primary"><AppIcon name="tasks" />处理我的工作</ElButton></RouterLink
         >
@@ -80,10 +81,11 @@ onMounted(load)
         :description="
           auth.user?.platformAdmin
             ? '还没有项目，请从项目目录的“＋ 顶层”创建第一个项目'
-            : '你还未加入项目，请联系项目经理将你加入项目并分配角色'
+            : '你还未加入项目，可使用经理提供的链接申请加入'
         "
       />
       <p class="muted">加入项目后，就能查看资料、接收任务并参与协作。</p>
+      <RouterLink to="/join"><ElButton type="primary">申请加入项目 / 查看进度</ElButton></RouterLink>
     </div>
     <template v-else>
       <div class="filter-toolbar section-panel project-search">

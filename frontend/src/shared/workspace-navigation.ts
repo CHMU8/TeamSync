@@ -1,6 +1,6 @@
 export type PlanView = 'timeline' | 'workload'
 export type PersonalView = 'work' | 'todos' | 'updates'
-export type NotificationChannel = 'notifications' | 'work' | 'schedule'
+export type NotificationChannel = 'notifications' | 'work' | 'schedule' | 'project'
 type Query = Record<string, unknown>
 
 export const projectPlanPath = (projectId: string, view: PlanView = 'timeline') =>
@@ -8,7 +8,7 @@ export const projectPlanPath = (projectId: string, view: PlanView = 'timeline') 
 export const personalView = (value: unknown): PersonalView =>
   value === 'todos' || value === 'updates' ? value : 'work'
 export const notificationChannel = (value: unknown): NotificationChannel =>
-  value === 'work' || value === 'schedule' ? value : 'notifications'
+  value === 'work' || value === 'schedule' || value === 'project' ? value : 'notifications'
 export const workspacePage = (value: unknown): number => {
   const page = typeof value === 'string' ? Number(value) : 1
   return Number.isSafeInteger(page) && page > 0 && page <= 1_000_000 ? page : 1

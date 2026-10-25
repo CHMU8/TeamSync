@@ -30,6 +30,7 @@ export interface Todo {
   completedAt: string | null
 }
 export interface InboxCounts {
+  unreadProjectNotifications?: number
   unreadNotifications: number
   openTodos: number
   unreadWorkNotifications: number
@@ -39,7 +40,8 @@ export const inboxPendingCount = (counts: InboxCounts) =>
   counts.openTodos +
   counts.unreadNotifications +
   counts.unreadWorkNotifications +
-  counts.unreadScheduleNotifications
+  counts.unreadScheduleNotifications +
+  (counts.unreadProjectNotifications || 0)
 export function announceInboxChange() {
   globalThis.dispatchEvent(new Event('teamsync:inbox-changed'))
 }
@@ -60,7 +62,7 @@ export interface WorkNotification {
   itemKey: string
   itemTitle: string
   itemType: string
-  eventType: 'ASSIGNED' | 'VERIFY' | 'COMMENT' | 'MENTION' | 'STATUS'
+  eventType: 'ASSIGNED' | 'VERIFY' | 'COMMENT' | 'MENTION' | 'STATUS' | 'NEEDS_ASSIGNMENT' | 'OWNER_CHANGED'
   createdAt: string
   readAt: string | null
 }
@@ -102,6 +104,23 @@ export const markNotificationsRead = (channel: NotificationChannel, ids: string[
     notifications: 'notifications',
     work: 'work-notifications',
     schedule: 'schedule-notifications',
+    project: 'project-notifications',
   }[channel]
   return post<{ updated: number }>(`/inbox/${kind}/read-batch`, { ids })
 }
+
+export interface ProjectNotification {
+  id: string
+  projectId: string
+  projectKey: string
+  projectName: string
+  requestId: string
+  requestStatus: string
+  eventType: string
+  createdAt: string
+  readAt: string | null
+}
+export const listProjectNotifications = (page = 1, filters: NotificationFilters = {}) =>
+  get<Page<ProjectNotification>>(`/inbox/project-notifications?${noticeQuery(page, filters)}`)
+export const markProjectNotificationRead = (id: string) =>
+  post<void>(`/inbox/project-notifications/${encodeURIComponent(id)}/read`)

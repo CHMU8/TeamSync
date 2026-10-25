@@ -1,5 +1,9 @@
 # 数据库初始化与权限
 
+## V20：协作交接与加入申请
+
+V20 新增 `ts_project_join_link`、`ts_project_join_request`、`ts_project_join_event`、`ts_project_join_notification`，并扩展工作项通知类型。申请链接只保存哈希；批准加入仍由项目经理明确指定角色，不自动授权受限子系统或平台管理员权限。申请处理历史只追加，运行账号对 `ts_project_join_event` 仅授予 SELECT、INSERT，其余新表使用常规业务读写权限。MySQL 新表显式沿用 `utf8mb4_bin`，避免旧库默认排序规则不同造成外键不兼容。迁移、使用流程及接口见[协作交接与成员加入](协作交接与成员加入-2026-10-25.md)。
+
 ## 部署选择
 
 `SPRING_PROFILES_ACTIVE` 选择 `postgresql` 或 `mysql`，显式提供运行账号和迁移账号。这里的版本与地址均为示例，不绑定任何团队的服务器，也不代表所有历史版本已通过测试。

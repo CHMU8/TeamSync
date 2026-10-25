@@ -54,6 +54,7 @@ async function render() {
         plugins: [router],
         stubs: {
           ProjectNavigation: true,
+          ProjectJoinPanel: true,
           ProjectSummaryPanel: true,
           ProjectLifecycle: true,
           RichTextEditor: true,

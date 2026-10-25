@@ -398,6 +398,7 @@ func New(c config.Config, s *Store) *App {
 	a.identityRoutes()
 	a.aiTokenRoutes()
 	a.projectRoutes()
+	a.projectJoinRoutes()
 	a.projectSummaryRoutes()
 	a.documentRoutes()
 	a.workRoutes()

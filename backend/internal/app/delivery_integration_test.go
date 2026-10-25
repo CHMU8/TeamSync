@@ -181,7 +181,8 @@ func testDeliveryAndRollups(t *testing.T, store *Store, admin, outsider *apiClie
 		re := object(detail["release"])
 		path := base + "/releases/" + re.String("id")
 		work := makeTask(t, pid, "未完成交付任务", "exception-1", "", "")
-		bug := object(admin.call("POST", base+"/work-items", Object{"type": "BUG", "status": "READY_TO_DEPLOY", "title": "历史待部署但没有回归记录", "targetVersion": "exception-1", "priority": 1, "severity": "MAJOR", "environment": "未知", "stepsToReproduce": "未知", "expectedResult": "未知", "actualResult": "未知"}).expect(t, 201).O()["item"])
+		bug := object(admin.call("POST", base+"/work-items", Object{"type": "BUG", "status": "READY_TO_DEPLOY", "fixSummary": "历史修复", "fixVersion": "v1", "verificationNote": "历史回归", "title": "历史待部署但没有回归记录", "targetVersion": "exception-1", "priority": 1, "severity": "MAJOR", "environment": "未知", "stepsToReproduce": "未知", "expectedResult": "未知", "actualResult": "未知"}).expect(t, 201).O()["item"])
+		store.Exec(context.Background(), store.DB, "UPDATE ts_work_item SET verification_note=NULL WHERE id=?", bug["id"])
 		input := Object{"revision": 0, "releaseNotes": "灰度交付说明", "requestKey": id()}
 		clients["DEVELOPMENT"].call("POST", path+"/publish", input).expect(t, 403)
 		clients["MANAGER"].call("POST", path+"/publish", input).expect(t, 400)

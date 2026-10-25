@@ -146,7 +146,7 @@ func testTreeAndReports(t *testing.T, c config.Config, store *Store, admin, outs
 		bug = transition(t, bug, "CLOSED", nil)
 		bug = transition(t, bug, "NEW", nil)
 		other = transition(t, other, "CANCELLED", nil)
-		makeWork(t, "BUG", "导入的初始关闭状态", "", "", adminID, "", Object{"status": "CLOSED"})
+		makeWork(t, "BUG", "导入的初始关闭状态", "", "", adminID, "", Object{"status": "CLOSED", "fixSummary": "历史修复", "fixVersion": "v1", "verificationNote": "历史回归通过"})
 		dev.call("POST", workBase+"/"+req.String("id")+"/comments", Object{"body": "本人参与的反馈", "requestKey": id()}).expect(t, 201)
 		publicDoc, publicVersion := document(t, "固定资料首版", "")
 		privateDoc, privateVersion := document(t, "保密草稿资料", scope.String("id"))

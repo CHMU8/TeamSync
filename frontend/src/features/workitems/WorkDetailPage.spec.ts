@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessageBox } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkDetailPage from './WorkDetailPage.vue'
-import { createWorkComment, getWork, listWorkComments, transitionWork } from './api'
+import { createWorkComment, getWork, getAcceptancePreview, listWorkComments, transitionWork } from './api'
 import CodeReferenceInput from '../code/CodeReferenceInput.vue'
 import { linkWorkCode } from '../code/api'
 import type { CodeScope } from '../code/api'
@@ -27,6 +27,7 @@ vi.mock('../projects/api', async () => ({
 vi.mock('./api', async () => ({
   ...(await vi.importActual('./api')),
   getWork: vi.fn(),
+  getAcceptancePreview: vi.fn(),
   eligibleWorkMembers: vi.fn().mockResolvedValue([]),
   listWorkComments: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, size: 50 }),
   createWorkComment: vi.fn().mockResolvedValue({}),
@@ -120,6 +121,39 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await flushPromises()
 }
 describe('工作项反馈与流转上下文', () => {
+  it('需求验收必须加载子项并填写例外原因，提交包含本次预览令牌', async () => {
+    const normal = await getWork('p', 'a')
+    vi.mocked(getWork).mockResolvedValue({
+      ...normal,
+      item: { ...normal.item, type: 'REQUIREMENT', status: 'IN_ACCEPTANCE' },
+      allowedTransitions: ['DONE'],
+    })
+    vi.mocked(getAcceptancePreview).mockResolvedValue({
+      unfinishedItems: 1,
+      openBugs: 0,
+      blockedItems: 0,
+      items: [],
+      partialAccess: false,
+      requiresException: true,
+      previewToken: 'review-token',
+    })
+    const { wrapper } = await render()
+    await click(wrapper, '验收通过')
+    expect(getAcceptancePreview).toHaveBeenCalledWith('p', 'a')
+    await click(wrapper, '确认流转')
+    expect(transitionWork).not.toHaveBeenCalled()
+    await wrapper.get('textarea[aria-label="例外验收原因"]').setValue('子任务下阶段交付')
+    await click(wrapper, '确认流转')
+    expect(transitionWork).toHaveBeenCalledWith(
+      'p',
+      'a',
+      expect.objectContaining({
+        acceptanceToken: 'review-token',
+        acceptanceExceptionReason: '子任务下阶段交付',
+      }),
+    )
+  })
+
   it('已结束但仍阻塞的任务可按服务端授权解除，不能重新编辑内容', async () => {
     const normal = await getWork('p', 'a')
     vi.mocked(getWork).mockResolvedValue({

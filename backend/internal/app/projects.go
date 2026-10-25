@@ -412,6 +412,9 @@ func (a *App) projectRoutes() {
 				action = "PROJECT_MEMBER_ADDED"
 			}
 			r.audit(pid, action, user)
+			if add {
+				r.completeJoinRequestOnMembership(pid, user, roles)
+			}
 			for _, member := range r.members(pid) {
 				if member.String("id") == user {
 					return member

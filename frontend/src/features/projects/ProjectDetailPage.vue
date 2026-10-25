@@ -4,6 +4,7 @@ import AppIcon from '../../shared/AppIcon.vue'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectSummaryPanel from './ProjectSummaryPanel.vue'
 import ProjectLifecycle from './ProjectLifecycle.vue'
+import ProjectJoinPanel from './ProjectJoinPanel.vue'
 import StatusBadge from '../../shared/StatusBadge.vue'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -511,6 +512,7 @@ watch(() => route.params.id, load, { immediate: true })
         </div>
       </div>
       <ProjectNavigation :project-id="projectId()" />
+      <ProjectJoinPanel v-if="isManager" :project-id="projectId()" :archived="archived" @changed="load" />
       <ProjectLifecycle
         :project="detail.project"
         :can-change="isManager"

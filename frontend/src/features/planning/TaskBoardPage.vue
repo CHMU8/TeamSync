@@ -1,13 +1,25 @@
 <script setup lang="ts">
 import StatusBadge from '../../shared/StatusBadge.vue'
+import RequirementAcceptanceReview from '../workitems/RequirementAcceptanceReview.vue'
+import { useAcceptanceReview } from '../workitems/useAcceptanceReview'
 import ProjectNavigation from '../../shared/ProjectNavigation.vue'
 import ProjectScopeSelector from '../../shared/ProjectScopeSelector.vue'
 import { workIsOverdue } from '../../shared/status-presentation'
 import { projectScope, inScope } from '../../shared/project-scope'
 import { useVisibleErrors } from '../../shared/useVisibleErrors'
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElDialog, ElInput, ElOption, ElSelect, ElSkeleton } from 'element-plus'
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { registerContextLeaveCheck } from '../../shared/navigation-guards'
+import {
+  ElAlert,
+  ElButton,
+  ElDialog,
+  ElInput,
+  ElOption,
+  ElSelect,
+  ElSkeleton,
+  ElMessageBox,
+} from 'element-plus'
 import { errorMessage } from '../../shared/http'
 import { getProject, listMembers, listSubsystems } from '../projects/api'
 import type { ProjectDetail, ProjectMember, Subsystem } from '../projects/api'
@@ -42,6 +54,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const error = ref('')
 const dialogError = ref('')
 useVisibleErrors(error, dialogError)
+const acceptance = useAcceptanceReview()
 const transitionDialog = ref(false)
 const selectedCard = ref<BoardCard | null>(null)
 const draggedCard = ref<BoardCard | null>(null)
@@ -59,6 +72,53 @@ const transitionForm = reactive<TransitionInput>({
   dispositionType: '',
   dispositionReason: '',
   duplicateOf: null,
+})
+const transitionDirty = computed(
+  () =>
+    transitionDialog.value &&
+    [
+      transitionForm.note,
+      transitionForm.fixSummary,
+      transitionForm.fixVersion,
+      transitionForm.verificationNote,
+      transitionForm.dispositionReason,
+      acceptance.state.exceptionReason,
+    ].some((value) => value.trim()),
+)
+async function leaveTransition() {
+  if (saving.value || uploading.value) return false
+  if (!transitionDirty.value) return true
+  try {
+    await ElMessageBox.confirm('本次流转说明尚未保存，是否放弃输入？', '流转尚未提交', {
+      confirmButtonText: '放弃输入',
+      cancelButtonText: '继续填写',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+async function closeTransition(done: () => void) {
+  if (await leaveTransition()) done()
+}
+onBeforeRouteLeave(leaveTransition)
+onBeforeRouteUpdate(async () => {
+  if (!(await leaveTransition())) return false
+  transitionDialog.value = false
+  acceptance.reset()
+})
+const unregisterTransition = registerContextLeaveCheck(leaveTransition)
+function unload(event: BeforeUnloadEvent) {
+  if (transitionDirty.value || saving.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+globalThis.addEventListener('beforeunload', unload)
+onBeforeUnmount(() => {
+  unregisterTransition()
+  acceptance.reset()
+  globalThis.removeEventListener('beforeunload', unload)
 })
 const columns = [
   { code: 'BACKLOG', label: '待处理', note: '待评审、待分派及尚未开始' },
@@ -195,7 +255,20 @@ function filterChanged() {
   })
 }
 
+watch(
+  () => [transitionDialog.value, transitionForm.toStatus, selectedCard.value?.id],
+  () => {
+    if (
+      transitionDialog.value &&
+      transitionForm.toStatus === 'DONE' &&
+      selectedCard.value?.type === 'REQUIREMENT'
+    )
+      void acceptance.load(projectId(), selectedCard.value.id)
+    else acceptance.reset()
+  },
+)
 function openTransition(card: BoardCard, nextStatus = '') {
+  acceptance.reset()
   if (!card.allowedTransitions.length) return
   selectedCard.value = card
   Object.assign(transitionForm, {
@@ -218,7 +291,12 @@ async function applyTransition() {
   saving.value = true
   dialogError.value = ''
   try {
-    await transitionWork(projectId(), selectedCard.value.id, { ...transitionForm })
+    await transitionWork(projectId(), selectedCard.value.id, {
+      ...transitionForm,
+      ...(selectedCard.value.type === 'REQUIREMENT' && transitionForm.toStatus === 'DONE'
+        ? acceptance.payload()
+        : {}),
+    })
     transitionDialog.value = false
     selectedCard.value = null
     await load()
@@ -484,6 +562,8 @@ function changeDisposition(value: string) {
       v-model="transitionDialog"
       :title="`${selectedCard?.itemKey || ''} · 状态流转`"
       width="min(570px, 94vw)"
+      :before-close="closeTransition"
+      :show-close="!saving && !uploading"
       :close-on-click-modal="!saving && !uploading"
     >
       <ElAlert
@@ -493,6 +573,14 @@ function changeDisposition(value: string) {
         :closable="false"
         show-icon
         class="form-alert"
+      />
+      <RequirementAcceptanceReview
+        v-if="selectedCard?.type === 'REQUIREMENT' && transitionForm.toStatus === 'DONE'"
+        v-model="acceptance.state.exceptionReason"
+        :preview="acceptance.state.preview"
+        :busy="acceptance.state.busy"
+        :error="acceptance.state.error"
+        @retry="selectedCard && acceptance.load(projectId(), selectedCard.id)"
       />
       <p>目标状态</p>
       <ElSelect v-model="transitionForm.toStatus" :disabled="saving">
@@ -585,7 +673,9 @@ function changeDisposition(value: string) {
         <p v-if="uploadedFiles.length" class="field-help">已保存：{{ uploadedFiles.join('、') }}</p>
       </div>
       <template #footer>
-        <ElButton :disabled="saving || !!uploading" @click="transitionDialog = false">取消</ElButton>
+        <ElButton :disabled="saving || !!uploading" @click="closeTransition(() => (transitionDialog = false))"
+          >取消</ElButton
+        >
         <ElButton type="primary" :loading="saving" :disabled="!!uploading" @click="applyTransition"
           >确认流转</ElButton
         >

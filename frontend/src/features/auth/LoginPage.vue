@@ -17,7 +17,7 @@ const error = ref(route.query.unavailable ? '暂时无法连接服务，请稍�
 useVisibleErrors(error)
 const notice = ref(
   route.query.registered
-    ? '注册成功，请登录。加入项目后即可开始协作。'
+    ? '注册成功，请登录；可使用经理提供的申请链接加入项目。'
     : route.query.passwordChanged
       ? '密码已更新，请使用新密码登录。'
       : '',

@@ -62,7 +62,7 @@ async function submit() {
       <div class="login-card register-card">
         <span class="eyebrow">加入合拍</span>
         <h2>创建你的账号</h2>
-        <p class="muted">注册后可以登录，项目管理员会为你分配项目和角色。</p>
+        <p class="muted">注册后可通过经理提供的申请链接申请加入项目，由经理确认项目角色。</p>
         <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon class="form-alert" />
         <ElForm label-position="top" @submit.prevent="submit">
           <ElFormItem label="用户名">

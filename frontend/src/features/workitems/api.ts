@@ -98,8 +98,24 @@ export interface WorkDetail {
   canEdit: boolean
   canCoordinate: boolean
   canManageBlock?: boolean
+  canClaim?: boolean
+  assignmentManagers?: string[]
+  canSupplementEvidence?: boolean
+  acceptancePreview?: AcceptancePreview
+}
+export interface AcceptancePreview {
+  unfinishedItems: number
+  openBugs: number
+  blockedItems: number
+  items: WorkSummary[]
+  partialAccess: boolean
+  requiresException: boolean
+  previewToken: string
 }
 export interface WorkInput {
+  fixSummary?: string
+  fixVersion?: string
+  verificationNote?: string
   type: WorkType
   status?: string
   subsystemId: string | null
@@ -152,6 +168,8 @@ export const emptyWorkInput = (
   revision: null,
 })
 export interface TransitionInput {
+  acceptanceToken?: string
+  acceptanceExceptionReason?: string
   toStatus: string
   revision: number
   note: string
@@ -291,7 +309,7 @@ export const listWorkTree = (projectId: string, filters: Parameters<typeof listW
 export const listMine = (page = 1, filters: Record<string, string> = {}) => {
   const query = new URLSearchParams({ page: String(page), size: '20' })
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value)
-  return get<Page<WorkSummary>>(`/work-items/mine?${query}`)
+  return get<Page<WorkSummary> & { canTriage?: boolean }>(`/work-items/mine?${query}`)
 }
 export const eligibleWorkMembers = (projectId: string, subsystemId: string | null) =>
   get<AccountOption[]>(
@@ -399,3 +417,19 @@ export const workLocation = (
 ) => ({ path: workUrl(projectId, itemId, workNumber), state: from ? { workReturn: from } : {} })
 export const workLabel = (item: Pick<WorkSummary, 'workNumber' | 'itemKey'>) =>
   item.workNumber ? `#${item.workNumber} · ${item.itemKey}` : item.itemKey
+
+export const claimWork = (projectId: string, itemId: string, revision: number) =>
+  post<WorkDetail>(`${path(projectId, itemId)}/claim`, { revision })
+export const getAcceptancePreview = (projectId: string, itemId: string) =>
+  get<AcceptancePreview>(`${path(projectId, itemId)}/acceptance-preview`)
+export const supplementBugEvidence = (
+  projectId: string,
+  itemId: string,
+  input: {
+    revision: number
+    fixSummary: string
+    fixVersion: string
+    verificationNote: string
+    evidenceSource: string
+  },
+) => put<WorkDetail>(`${path(projectId, itemId)}/bug-evidence`, input)

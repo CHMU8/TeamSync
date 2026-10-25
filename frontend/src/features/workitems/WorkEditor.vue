@@ -44,7 +44,19 @@ const emit = defineEmits<{
   scopeChanged: [subsystemId: string | null]
   cancel: []
 }>()
-const form = reactive<WorkInput>({ ...props.initial, collaboratorIds: [...props.initial.collaboratorIds] })
+const form = reactive({
+  fixSummary: '',
+  fixVersion: '',
+  verificationNote: '',
+  ...props.initial,
+  collaboratorIds: [...props.initial.collaboratorIds],
+})
+const historicalFix = computed(
+  () => form.type === 'BUG' && ['VERIFYING', 'READY_TO_DEPLOY', 'CLOSED'].includes(form.status || ''),
+)
+const historicalVerification = computed(
+  () => form.type === 'BUG' && ['READY_TO_DEPLOY', 'CLOSED'].includes(form.status || ''),
+)
 if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
   form.reviewerId = props.currentUserId || null
 const hasExtraValues = (value: WorkInput) =>
@@ -183,7 +195,13 @@ watch(
   () => props.initial,
   (value) => {
     clearPending()
-    Object.assign(form, { ...value, collaboratorIds: [...value.collaboratorIds] })
+    Object.assign(form, {
+      fixSummary: '',
+      fixVersion: '',
+      verificationNote: '',
+      ...value,
+      collaboratorIds: [...value.collaboratorIds],
+    })
     if (props.mode === 'create' && form.type === 'BUG' && !form.reviewerId)
       form.reviewerId = props.currentUserId || null
     showExtra.value = props.mode === 'edit' || hasExtraValues(value)
@@ -236,6 +254,18 @@ function submit() {
       !form.actualResult.trim())
   ) {
     error.value = 'BUG 须填写环境、复现步骤、预期和实际结果；未知请明确写“未知”'
+    return
+  }
+  if (
+    props.mode === 'create' &&
+    historicalFix.value &&
+    (!form.fixSummary.trim() || !form.fixVersion.trim())
+  ) {
+    error.value = '历史阶段需要真实修复说明和可核验的修复版本'
+    return
+  }
+  if (props.mode === 'create' && historicalVerification.value && !form.verificationNote.trim()) {
+    error.value = '待部署或已关闭 BUG 必须填写真实回归记录'
     return
   }
   const hoursText = form.type === 'BUG' ? '' : String(estimateText.value).trim()
@@ -350,6 +380,31 @@ function submit() {
               label="主要" /><ElOption value="MINOR" label="轻微" /></ElSelect
         ></ElFormItem>
       </div>
+      <template v-if="mode === 'create' && historicalFix">
+        <ElAlert
+          title="正在录入历史阶段，请填写已有的真实证据；不会替你执行修复、测试或部署。"
+          type="info"
+          :closable="false"
+        />
+        <ElFormItem label="历史修复说明" required
+          ><ElInput v-model="form.fixSummary" type="textarea" :rows="3" maxlength="10000" :disabled="busy"
+        /></ElFormItem>
+        <ElFormItem label="历史修复版本" required
+          ><ElInput
+            v-model="form.fixVersion"
+            maxlength="64"
+            :disabled="busy"
+            placeholder="可核验的构建或版本"
+        /></ElFormItem>
+        <ElFormItem v-if="historicalVerification" label="历史测试回归记录" required
+          ><ElInput
+            v-model="form.verificationNote"
+            type="textarea"
+            :rows="3"
+            maxlength="10000"
+            :disabled="busy"
+        /></ElFormItem>
+      </template>
       <div class="work-form-grid">
         <ElFormItem label="主负责人"
           ><ElSelect
