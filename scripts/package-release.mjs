@@ -91,6 +91,7 @@ try {
     'skills.md',
     'git-code-links.md',
     'database.md',
+    '协作交接与成员加入-2026-10-25.md',
   ]) {
     if (existsSync(path.join(root, 'docs', name)))
       cpSync(path.join(root, 'docs', name), path.join(output, 'docs', name))

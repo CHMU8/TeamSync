@@ -112,7 +112,8 @@ def grants(config, backup_config):
     vendor = backup_config['vendor']
     immutable = {'ts_document_version', 'ts_schedule_version', 'ts_schedule_allocation',
                  'ts_audit_event', 'ts_account_audit', 'ts_work_event', 'ts_release_publication',
-                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt', 'ts_code_link_event'}
+                 'ts_ai_mutation', 'ts_ai_audit_event', 'ts_skill_work_receipt', 'ts_code_link_event',
+                 'ts_project_join_event'}
     with ops.Database(backup_config) as database:
         if vendor == 'postgresql':
             role = ops.identifier(user, vendor)
