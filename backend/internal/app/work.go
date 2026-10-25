@@ -71,6 +71,9 @@ func canCoordinate(actor string, w Object, roles []string) bool {
 func canEditWork(actor string, w Object, roles []string) bool {
 	return canCoordinate(actor, w, roles) || (contains([]string{"TASK", "BUG"}, w.String("type")) && actor == w.String("reporter_id"))
 }
+func canManageWorkBlock(actor string, w Object, roles []string) bool {
+	return (actor == w.String("owner_id") || contains(roles, "MANAGER")) && (!contains(terminal, w.String("status")) || w.Bool("blocked"))
+}
 func canAssign(roles []string, kind string) bool {
 	return contains(roles, "MANAGER") || (kind == "REQUIREMENT" && contains(roles, "PRODUCT")) || (kind == "TASK" && len(roles) > 0) || (kind == "BUG" && has(roles, "TEST", "DEVELOPMENT"))
 }
@@ -164,7 +167,8 @@ func (r *Request) workRow(project, item string, writable bool) Object {
 func (r *Request) workDetail(w Object) Object {
 	project, item := w.String("project_id"), w.String("id")
 	roles := r.roles(project, r.actor())
-	writable := r.project(project).String("status") != "ARCHIVED" && !contains(terminal, w.String("status"))
+	activeProject := r.project(project).String("status") != "ARCHIVED"
+	writable := activeProject && !contains(terminal, w.String("status"))
 	var parent any
 	if w.String("parent_id") != "" {
 		p := r.one("SELECT * FROM ts_work_item WHERE project_id=? AND id=?", project, w["parent_id"])
@@ -187,7 +191,7 @@ func (r *Request) workDetail(w Object) Object {
 	for _, f := range r.query("SELECT * FROM ts_work_attachment WHERE item_id=? ORDER BY created_at,id", item) {
 		attachments = append(attachments, attachmentView(f))
 	}
-	return Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "delegation": r.workDelegation(w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles)}
+	return Object{"item": selected(w, workFields...), "parent": parent, "children": children, "collaboratorIds": r.strings("SELECT user_id FROM ts_work_collaborator WHERE item_id=? ORDER BY user_id", item), "history": history, "documents": docs, "predecessorIds": r.strings("SELECT predecessor_id FROM ts_work_dependency WHERE successor_id=?", item), "dependentIds": r.strings("SELECT successor_id FROM ts_work_dependency WHERE predecessor_id=? ORDER BY successor_id", item), "attachments": attachments, "allowedTransitions": allowedTransitions(r.actor(), w, roles), "delegation": r.workDelegation(w, roles), "canEdit": writable && canEditWork(r.actor(), w, roles), "canCoordinate": writable && canCoordinate(r.actor(), w, roles), "canManageBlock": activeProject && canManageWorkBlock(r.actor(), w, roles)}
 }
 func (r *Request) normalizeWork(project string, b Object, current Object) Object {
 	kind := b.Text("type")
@@ -595,13 +599,13 @@ func (a *App) workRoutes() {
 		if r.actor() != w.String("owner_id") && !contains(r.roles(w.String("project_id"), r.actor()), "MANAGER") {
 			workDenied("只有负责人或项目经理可以标记阻塞")
 		}
-		if contains(terminal, w.String("status")) {
-			workConflict("已结束的工作项不能标记阻塞")
-		}
 		if b["blocked"] == nil {
 			invalid("BLOCK_INVALID", "阻塞标记不正确")
 		}
 		blocked := b.Boolean("blocked")
+		if contains(terminal, w.String("status")) && (blocked || !w.Bool("blocked")) {
+			workConflict("已结束的工作项只能解除已有阻塞，不能新增阻塞")
+		}
 		reason := ""
 		action := "UNBLOCKED"
 		if blocked {

@@ -99,6 +99,11 @@ describe('树形视图入口', () => {
       roles: [role],
     } as never)
     const { wrapper } = await render('/projects/project/work-items')
+    const emptyAction = wrapper.get('.empty-card button')
+    expect(emptyAction.text()).toBe(label)
+    await emptyAction.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.creation-type').text()).toContain(type)
     const action = wrapper.findAll('button').find((button) => button.text() === label)!
     await action.trigger('click')
     await flushPromises()

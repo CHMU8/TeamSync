@@ -21,7 +21,7 @@ import { errorMessage } from '../../shared/http'
 import type { WorkInput, WorkSummary, WorkType } from './api'
 import { workStatusLabel, workTypeLabel } from './api'
 import type { PendingWorkFile } from './pending'
-import { canAssignMember, workStatuses } from './workflow'
+import { canAssignMember, canAssignWork, workStatuses } from './workflow'
 import { flushPendingInputs } from '../../shared/navigation-guards'
 
 const props = defineProps<{
@@ -31,6 +31,7 @@ const props = defineProps<{
   subsystems: Subsystem[]
   parents: WorkSummary[]
   projectMembers: ProjectMember[]
+  roles?: string[]
   allowedTypes: WorkType[]
   busy: boolean
   mode: 'create' | 'edit'
@@ -60,6 +61,12 @@ const compactExtras = computed(
   () => !showExtra.value && (form.type === 'BUG' || (form.type === 'TASK' && props.mode === 'create')),
 )
 const taskBasic = computed(() => form.type === 'TASK' && props.mode === 'create' && !showExtra.value)
+const canAssign = computed(() =>
+  canAssignWork(
+    form.type,
+    props.roles ?? props.projectMembers.find((member) => member.id === props.currentUserId)?.roles ?? [],
+  ),
+)
 const peopleFor = (purpose: 'owner' | 'reviewer') =>
   props.members.filter((person) => {
     const member = props.projectMembers.find((entry) => entry.id === person.id)
@@ -345,7 +352,12 @@ function submit() {
       </div>
       <div class="work-form-grid">
         <ElFormItem label="主负责人"
-          ><ElSelect v-model="form.ownerId" filterable clearable :disabled="busy" placeholder="搜索姓名或账号"
+          ><ElSelect
+            v-model="form.ownerId"
+            filterable
+            clearable
+            :disabled="busy || !canAssign"
+            placeholder="搜索姓名或账号"
             ><ElOption
               v-for="member in ownerOptions"
               :key="member.id"
@@ -356,7 +368,7 @@ function submit() {
             v-model="form.reviewerId"
             filterable
             clearable
-            :disabled="busy"
+            :disabled="busy || !canAssign"
             placeholder="搜索姓名或账号"
             ><ElOption
               v-for="member in reviewerOptions"
@@ -365,7 +377,7 @@ function submit() {
               :label="`${member.displayName} (${member.username})`" /></ElSelect
         ></ElFormItem>
       </div>
-      <p class="field-help">
+      <p v-if="form.type !== 'BUG' || canAssign" class="field-help">
         {{
           form.type === 'TASK'
             ? '未指定验收人时，由项目经理验收。'
@@ -373,6 +385,9 @@ function submit() {
               ? '回归验证人默认本人，也可指定测试或经理；修复负责人为研发或经理。'
               : '需求由产品或项目经理负责、评审和验收。'
         }}
+      </p>
+      <p v-if="!canAssign && form.type === 'BUG'" class="field-help" role="status">
+        当前角色可报告 BUG，修复负责人和回归验证人的调整由研发、测试或项目经理处理；新建时默认由你回归验证。
       </p>
       <ElButton
         v-if="form.type === 'BUG' || (form.type === 'TASK' && mode === 'create')"

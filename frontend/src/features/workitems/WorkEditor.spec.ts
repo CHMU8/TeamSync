@@ -58,6 +58,46 @@ describe('工作项创建流程', () => {
       'manager',
     ])
   })
+  it.each(['PRODUCT', 'DESIGN'])('让 %s 报告 BUG 时提前说明分派权限，保留本人回归', async (role) => {
+    const actor = member('reporter', role)
+    const initial = {
+      ...emptyWorkInput('BUG'),
+      title: '报告发现的问题',
+      environment: '浏览器',
+      stepsToReproduce: '提交表单',
+      expectedResult: '保存成功',
+      actualResult: '出现错误',
+    }
+    const wrapper = mount(WorkEditor, {
+      props: {
+        ...props(),
+        initial,
+        currentUserId: actor.id,
+        roles: [role],
+        members: [...people, actor],
+        projectMembers: [...people, actor],
+      },
+    })
+    wrappers.push(wrapper)
+    const fields = wrapper.findAllComponents(ElFormItem)
+    for (const label of ['主负责人', '回归验证人'])
+      expect(
+        fields
+          .find((field) => field.props('label') === label)!
+          .getComponent(ElSelect)
+          .props('disabled'),
+      ).toBe(true)
+    expect(wrapper.text()).toContain('当前角色可报告 BUG')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toMatchObject({ ownerId: null, reviewerId: actor.id })
+    await wrapper.setProps({ roles: ['MANAGER'] })
+    expect(
+      fields
+        .find((field) => field.props('label') === '主负责人')!
+        .getComponent(ElSelect)
+        .props('disabled'),
+    ).toBe(false)
+  })
   it('受限子系统拆分任务在重新带入表单后仍保存正确归属和父项', async () => {
     const parent: WorkSummary = {
       id: 'parent',

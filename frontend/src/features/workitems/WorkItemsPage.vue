@@ -475,13 +475,19 @@ function changePage(value: number) {
     </div>
     <ElSkeleton v-else-if="busy" :rows="6" animated class="state-card" />
     <div v-else-if="!items.length" class="state-card empty-card">
-      <ElEmpty :description="hasFilters ? '没有符合筛选条件的工作项' : '还没有工作项，从一项具体任务开始'">
+      <ElEmpty
+        :description="
+          hasFilters
+            ? '没有符合筛选条件的工作项'
+            : `还没有工作项，点击“${creationLabel(primaryCreation)}”开始`
+        "
+      >
         <ElButton v-if="hasFilters" @click="clearFilters">清除筛选</ElButton>
         <ElButton
           v-else-if="project && project.project.status !== 'ARCHIVED'"
           type="primary"
-          @click="openCreate('TASK')"
-          >新建任务</ElButton
+          @click="openCreate(primaryCreation)"
+          >{{ creationLabel(primaryCreation) }}</ElButton
         >
       </ElEmpty>
     </div>
@@ -571,6 +577,7 @@ function changePage(value: number) {
         :subsystems="subsystems"
         :parents="parents"
         :project-members="projectMembers"
+        :roles="project?.roles || []"
         :allowed-types="availableTypes"
         :current-user-id="auth.user?.id"
         :fixed-subsystem-id="subsystemId"

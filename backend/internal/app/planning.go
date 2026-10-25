@@ -105,8 +105,14 @@ func (r *Request) week(project string, from time.Time) Object {
 	return Object{"weekStart": from.Format("2006-01-02"), "draftRevision": rev, "publishedVersion": p.Int("published_version"), "canManage": manager, "canEdit": canEdit, "draft": draft, "published": r.visibleAllocations(project, from, true), "history": history}
 }
 func (r *Request) validateAllocation(project string, w Object, user string) {
-	if !contains([]string{"TASK", "BUG"}, w.String("type")) || contains(terminal, w.String("status")) {
+	r.validateAllocationTarget(project, w, user, false)
+}
+func (r *Request) validateAllocationTarget(project string, w Object, user string, retained bool) {
+	if !contains([]string{"TASK", "BUG"}, w.String("type")) {
 		invalid("SCHEDULE_ITEM_INVALID", "只允许为未结束的任务或 BUG 排期")
+	}
+	if contains(terminal, w.String("status")) && !retained {
+		invalid("SCHEDULE_ITEM_INVALID", "工作项 "+w.String("item_key")+"（"+w.String("title")+"）已结束，不能新增或修改排期；请移除尚未发布的草案安排")
 	}
 	if r.count("SELECT COUNT(*) FROM ts_work_item WHERE project_id=? AND parent_id=? AND status NOT IN ('DONE','CLOSED','CANCELLED','WONT_FIX')", project, w["id"]) > 0 {
 		invalid("SCHEDULE_PARENT_INVALID", "父任务由子任务汇总，请为具体子任务排期")
@@ -256,9 +262,7 @@ func (r *Request) publishPlan() any {
 	if allocationFingerprint(draft) == allocationFingerprint(before) {
 		invalid("PLAN_UNCHANGED", "草案与已发布计划相同")
 	}
-	for _, entry := range draft {
-		r.validateAllocation(project, r.workRow(project, entry.String("item_id"), false), entry.String("user_id"))
-	}
+	r.validateScheduleDraft(project, draft, before)
 	conflicts := r.planConflicts(project, draft, settings)
 	if preview := b.Text("previewToken"); preview != "" && preview != schedulePreviewToken(plan, draft, before, conflicts) {
 		conflict("STALE_SCHEDULE_PREVIEW", "草案、已发布版本或人员容量已变化，请重新预览后发布")

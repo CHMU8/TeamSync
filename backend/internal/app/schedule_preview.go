@@ -61,6 +61,32 @@ func allocationChanges(before, draft Rows) Rows {
 	return out
 }
 
+// Completed work may retain its already-published hours. New or changed
+// allocations must still target unfinished work, and every entry keeps the
+// current scope, member and leaf-task checks.
+func (r *Request) validateScheduleDraft(project string, draft, before Rows) map[string]Object {
+	key := func(row Object) string {
+		return row.String("item_id") + ":" + row.String("user_id") + ":" + row.String("work_date")
+	}
+	published := map[string]decimal.Decimal{}
+	work := map[string]Object{}
+	for _, row := range before {
+		published[key(row)] = *row.Decimal("hours")
+	}
+	for _, row := range append(append(Rows{}, before...), draft...) {
+		item := row.String("item_id")
+		if work[item] == nil {
+			work[item] = r.workRow(project, item, false)
+		}
+	}
+	for _, row := range draft {
+		previous, exists := published[key(row)]
+		retained := exists && previous.Equal(*row.Decimal("hours"))
+		r.validateAllocationTarget(project, work[row.String("item_id")], row.String("user_id"), retained)
+	}
+	return work
+}
+
 func (r *Request) schedulePreview(project string) Object {
 	r.planManager(project, false)
 	plan := r.plan(project)
@@ -68,13 +94,9 @@ func (r *Request) schedulePreview(project string) Object {
 		invalid("PLAN_EMPTY", "请先编制项目草案")
 	}
 	draft, before := r.allocations(project, false), r.allocations(project, true)
-	work := map[string]Object{}
+	work := r.validateScheduleDraft(project, draft, before)
 	from, to := "", ""
 	for _, row := range append(append(Rows{}, before...), draft...) {
-		item := row.String("item_id")
-		if work[item] == nil {
-			work[item] = r.workRow(project, item, false)
-		}
 		day := row.String("work_date")
 		if from == "" || day < from {
 			from = day
@@ -82,9 +104,6 @@ func (r *Request) schedulePreview(project string) Object {
 		if to == "" || day > to {
 			to = day
 		}
-	}
-	for _, row := range draft {
-		r.validateAllocation(project, work[row.String("item_id")], row.String("user_id"))
 	}
 	changes := allocationChanges(before, draft)
 	for _, row := range changes {

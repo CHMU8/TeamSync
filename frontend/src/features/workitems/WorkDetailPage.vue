@@ -784,8 +784,9 @@ async function copyWork(value: 'number' | 'link') {
 }
 const canMarkBlocked = computed(
   () =>
-    !!detail.value?.canEdit &&
-    (detail.value.item.ownerId === auth.user?.id || !!project.value?.roles.includes('MANAGER')),
+    detail.value?.canManageBlock ??
+    (!!detail.value?.canEdit &&
+      (detail.value.item.ownerId === auth.user?.id || !!project.value?.roles.includes('MANAGER'))),
 )
 const otherWorkActions = computed<MenuAction[]>(() => {
   const current = detail.value
@@ -890,7 +891,7 @@ watch(
           class="form-alert"
         />
         <div v-if="detail.item.blocked" class="heading-actions block-followup">
-          <ElButton v-if="detail.canCoordinate" type="warning" @click="openBlocked">解除阻塞</ElButton>
+          <ElButton v-if="canMarkBlocked" type="warning" @click="openBlocked">解除阻塞</ElButton>
           <a href="#work-discussion">联系发起人与协作者协调</a>
           <span class="field-help"
             >发起人：{{ nameOf(detail.item.reporterId)
@@ -1323,6 +1324,7 @@ watch(
         :subsystems="subsystems"
         :parents="parents"
         :project-members="members"
+        :roles="project?.roles || []"
         :allowed-types="[editInput.type]"
         :current-user-id="auth.user?.id"
         :bug-reporter-id="detail?.item.reporterId"

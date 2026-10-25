@@ -97,6 +97,7 @@ export interface WorkDetail {
   allowedTransitions: string[]
   canEdit: boolean
   canCoordinate: boolean
+  canManageBlock?: boolean
 }
 export interface WorkInput {
   type: WorkType

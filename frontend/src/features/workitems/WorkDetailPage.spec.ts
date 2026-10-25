@@ -120,6 +120,33 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await flushPromises()
 }
 describe('工作项反馈与流转上下文', () => {
+  it('已结束但仍阻塞的任务可按服务端授权解除，不能重新编辑内容', async () => {
+    const normal = await getWork('p', 'a')
+    vi.mocked(getWork).mockResolvedValue({
+      ...normal,
+      item: { ...normal.item, status: 'DONE', blocked: true, blockReason: '等待联调' },
+      canEdit: false,
+      canCoordinate: false,
+      canManageBlock: true,
+      allowedTransitions: [],
+    })
+    const { wrapper } = await render()
+    expect(wrapper.text()).toContain('当前工作项已结束，但仍有阻塞标记')
+    expect(wrapper.findAll('button').some((button) => button.text() === '编辑')).toBe(false)
+    await click(wrapper, '解除阻塞')
+    expect(wrapper.get('.dialog h2').text()).toBe('解除阻塞')
+  })
+  it('有需求协调权限但无阻塞权限时不显示解除入口', async () => {
+    const normal = await getWork('p', 'a')
+    vi.mocked(getWork).mockResolvedValue({
+      ...normal,
+      item: { ...normal.item, type: 'REQUIREMENT', blocked: true, blockReason: '等待协调' },
+      canCoordinate: true,
+      canManageBlock: false,
+    })
+    const { wrapper } = await render()
+    expect(wrapper.findAll('button').some((button) => button.text() === '解除阻塞')).toBe(false)
+  })
   it('新评论可以直接附带手动引用，保存失败时保留输入且离开会确认', async () => {
     const { wrapper, router } = await render()
     await click(wrapper, '关联代码（可选）')

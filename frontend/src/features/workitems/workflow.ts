@@ -24,6 +24,12 @@ export function preferredCreationType(roles: string[], context = ''): WorkType {
 export const creationLabel = (type: WorkType) =>
   ({ REQUIREMENT: '新建需求', TASK: '新建任务', BUG: '提交 BUG' })[type]
 
+export const canAssignWork = (type: WorkType, roles: string[]) =>
+  roles.includes('MANAGER') ||
+  (type === 'REQUIREMENT' && roles.includes('PRODUCT')) ||
+  (type === 'TASK' && roles.length > 0) ||
+  (type === 'BUG' && roles.some((role) => ['TEST', 'DEVELOPMENT'].includes(role)))
+
 export function canAssignMember(type: WorkType, purpose: 'owner' | 'reviewer', member: ProjectMember) {
   if (!member.enabled) return false
   const roles =
@@ -89,6 +95,12 @@ export const workHistoryLabel = (action: string) =>
   )[action] || action
 
 export function workNextStep(item: WorkSummary, reviewer: string) {
+  if (item.blocked)
+    return ['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status)
+      ? '当前工作项已结束，但仍有阻塞标记；请由负责人或项目经理确认后解除，以免影响交付检查。'
+      : '当前工作受阻，请先沟通阻塞原因，解决后由负责人或项目经理解除阻塞。'
+  if (item.type === 'REQUIREMENT' && item.status === 'DRAFT')
+    return '完善需求内容后提交评审，由产品或项目经理确认需求。'
   if (item.status === 'IN_REVIEW') return '等待产品或项目经理评审需求。'
   if (item.status === 'IN_ACCEPTANCE')
     return `等待${item.reviewerId ? reviewer : item.type === 'REQUIREMENT' ? '产品或项目经理' : '项目经理'}验收；通过后完成，退回后继续处理。`
@@ -97,7 +109,8 @@ export function workNextStep(item: WorkSummary, reviewer: string) {
   if (['DONE', 'CLOSED', 'CANCELLED', 'WONT_FIX'].includes(item.status))
     return '当前工作项已结束，可查看交付内容和操作记录。'
   if (!item.ownerId) return '尚未指派负责人，请由有权限的成员编辑工作项并完成指派。'
-  if (item.blocked) return '当前工作受阻，请先沟通阻塞原因，解决后由负责人或项目经理解除阻塞。'
+  if (item.status === 'CONFIRMED') return '需求已确认，可拆分任务；准备实施时由负责人或项目经理开始处理。'
+  if (item.status === 'TODO') return '负责人确认任务内容后开始处理，完成后提交验收。'
   return item.type === 'BUG'
     ? '负责人修复后提交验证，填写修复说明和可验证版本。'
     : `负责人完成工作后提交验收，由${item.reviewerId ? reviewer : item.type === 'TASK' ? '项目经理' : '产品或项目经理'}确认交付结果。`
