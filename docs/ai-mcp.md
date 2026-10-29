@@ -1,6 +1,6 @@
 # MCP连接
 
-用户在本机 Codex、Claude Code 等支持 MCP 的客户端中，可以查询本人待办、读取任务和资料、粘贴合拍页面链接，以及按本人权限创建需求／任务／BUG、发表评论和推进状态。日常操作无需额外安装 Skill。
+用户在本机 Codex、Claude Code 等支持 MCP 的客户端中，可以按本人权限操作项目、成员、需求／任务／BUG、资料与附件、计划工时、甘特计划、交付版本、通知、Skill、代码仓库、账号与连接令牌。日常操作无需额外安装 Skill。
 
 ## 建立连接
 
@@ -62,9 +62,9 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 
 浏览器检测通过只证明当前实例与令牌可用，客户端还需使用页面公布的 MCP 地址执行一次真实读取。403 的本机 Host 校验失败与 401 的令牌失效分别提示；开发实例应从 `localhost` 或 `127.0.0.1` 访问。自定义本机域名可能被 MCP SDK 的 DNS 重绑定保护拒绝，页面不会为通过检测而关闭这项保护。代理部署需正确配置转发主机与对外地址。
 
-## 一期工具
+## 专用工具与平台操作目录
 
-基础只读工具如下；连同 Skill 与代码关联功能，当前只读连接共 22 个工具：
+基础只读工具如下；连同 Skill、代码关联与平台操作工具，当前只读连接共 31 个工具。
 
 | 工具                  | 用途                                                                       |
 | --------------------- | -------------------------------------------------------------------------- |
@@ -82,7 +82,7 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 | `get_document`        | 当前正式版本或指定固定版本；草稿需显式请求且通过已有权限检查               |
 | `read_url`            | 将当前实例页面链接解析为读取操作                                           |
 
-基础写入工具如下；连同 Skill 批量提交与代码关联操作，当前读写连接共 32 个工具：
+基础写入工具如下；连同 Skill、代码关联与平台操作工具，当前读写连接共 51 个工具。
 
 | 工具                   | 用途与要求                                                               |
 | ---------------------- | ------------------------------------------------------------------------ |
@@ -93,9 +93,43 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 | `set_work_blocked`     | 标记或解除阻塞，要求 `revision`；阻塞时填写原因                          |
 | `complete_todo`        | 用户明确确认后完成本人的资料待办，不改变工作项状态                       |
 
-所有写工具要求 `requestKey`，建议使用新 UUID。仅重试完全相同的操作时复用，新操作必须换新值。同一用户并发重试只产生一次业务变更；成功回执和业务更新同事务保存。相同标识用于不同操作返回 `AI_REQUEST_KEY_REUSED`。回放仍检查当前令牌与对象访问权；对象删除时级联清理相关回执。
+所有写工具要求 `requestKey`，建议使用新 UUID。仅重试完全相同的操作时复用，新操作必须换新值。同一用户并发重试只产生一次业务变更；成功回执和业务更新同事务保存。原有工具保留原响应格式，扩展平台操作的重试返回 `platformReceipt/applied/resultId` 和外层 `replayed=true`，详情需重新读取。令牌密钥、Webhook 密钥、邀请链接和资料草稿等业务快照不写入扩展回执，也不会在重试时再次返回。相同标识用于不同操作返回 `AI_REQUEST_KEY_REUSED`。回放仍检查当前令牌与对象访问权；对象删除时级联清理相关回执。
 
 局部更新不能改变类型、所属项目／子系统、父关系或状态。修订号过期返回冲突，不会自动选择新的修订号覆盖他人修改。创建需求仍限产品或项目经理；需求和任务需要说明；BUG 需要严重程度、环境、复现步骤、预期及实际结果。角色、责任人、归档只读和状态流转规则与网页一致。
+
+## 平台操作与新增直接工具
+
+当前目录覆盖 166 个业务接口，与服务的路由注册保持一致。新增接口必须通过目录参数说明覆盖检查，避免只添加网页功能而遗漏 MCP。所有操作仍以调用者的真实权限为准，目录中的 `availableWithToken` 仅表示读写令牌范围，不能视为目标对象的授权。
+
+| 工具                                                           | 用途                                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `list_platform_operations`                                     | 按中文分类或接口路径搜索、分页列出业务操作                                     |
+| `get_platform_operation`                                       | 读取真实路径参数、请求说明、传输格式和权限边界                                 |
+| `read_platform`                                                | 执行只读 GET 或只读 POST 校验，支持附件分片下载                                |
+| `write_platform`                                               | 执行平台写操作，包括项目、成员、账号、资料、甘特、交付、通知、Skill 和代码配置 |
+| `list_tokens` / `create_token` / `revoke_token`                | 查询、创建和撤销本人连接令牌                                                   |
+| `create_document` / `save_document_draft` / `publish_document` | 创建草稿、整体保存草稿、发布固定版本                                           |
+| `upload_document_attachment` / `upload_work_attachment`        | 将客户端文件上传到资料草稿或工作项                                             |
+| `download_document_attachment` / `download_work_attachment`    | 按当前权限下载附件分片                                                         |
+| `get_schedule` / `set_schedule_hours`                          | 读取周计划、填写或清除某日计划工时草稿                                         |
+| `preview_schedule_publish` / `publish_schedule`                | 预览变化和冲突，按经理权限发布正式工时分配                                     |
+| `get_capacity`                                                 | 项目经理读取人员容量与负荷                                                     |
+
+通用调用先搜索操作，再查看说明，最后调用对应读写工具。`operationId` 必须原样使用目录返回的 `METHOD /api/v1/.../{id}`，真实编号填到 `pathParams`，筛选填到 `query`，业务字段填到 `body`。不接受任意网址、请求头或服务器文件路径。路径参数不能改变实际命中的业务路由。
+
+例如填写计划工时，可先使用 `get_schedule(projectId, weekStart)` 取得 `draftRevision`，再提交 `set_schedule_hours(projectId, revision, itemId, userId, workDate, hours, requestKey)`。小时数为 0 至 24，最多两位小数，0 清除该日分配；成员可编辑草稿，正式发布仍需项目经理。当前平台记录的是计划工时，不是实际工时填报。
+
+上传时先读取资料草稿或工作项的 `revision`，由客户端读取本地文件并传入标准 Base64。资料支持 PNG、JPEG、WebP、PDF，工作项另支持 MP4、TXT、LOG。单次附件总大小最多 20 MiB，MCP 请求上限包含 Base64 编码开销；后端继续核验文件内容、权限和版本。同一 `requestKey` 重试不会重复上传，即使直接 Bearer multipart 请求使用了不同的 boundary。失败会回滚数据库和临时文件。既有文件格式限制与网页一致。
+
+通用 multipart 操作使用 `files` 数组和可选 `fields` 字符串对象，不能同时传 `body`。组合创建/编辑工作项附件使用 `fields.payload` 和 `field=files`；具体格式由操作说明返回。普通写操作的业务 `requestKey` 自动沿用工具顶层值，显式提供不同值会报错。
+
+下载返回 `fileName/mimeType/byteSize/sha256/contentBase64/offset/complete`。每次最多 256 KiB，未完成时用 `nextOffset` 继续；每次分片都重新鉴权，客户端合并后检查完整文件 SHA-256。固定资料 Markdown、OpenAPI 契约和 Skill ZIP 下载也可经 `read_platform` 读取。
+
+删除项目和子系统仍须先读取 `deletion-preview`，确认影响范围后提供 `confirmName/confirmationToken`。MCP 删除预览绑定当前个人令牌及对象快照，不能借用其他连接或浏览器会话的确认令牌。
+
+此次扩展复用现有表结构，无新增数据库迁移。客户端如缓存旧工具列表，需要重新连接 MCP 才能发现新增工具。
+
+部署时同时更新 `/mcp` 的反向代理请求上限。仓库 Nginx 配置已由 1 MiB 调整为 28 MiB，用于容纳 20 MiB 文件的 Base64 和 JSON 开销；仅更新后端仍会被旧代理配置拦截。
 
 ## 链接和数据
 
@@ -109,11 +143,12 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 
 ## 认证、重试和审计
 
-- 当前采用个人访问令牌（PAT）和 Bearer 请求头，尚未实现 OAuth。`/mcp` 不接受浏览器 Cookie 认证；令牌管理页面仍使用会话和 CSRF。
+- 当前采用个人访问令牌（PAT）和 Bearer 请求头，尚未实现 OAuth。`/mcp` 不接受浏览器 Cookie 认证；令牌管理页面仍使用会话和 CSRF；MCP 和 Bearer API 可查询本人令牌，读写令牌还可创建和撤销。
 - 密钥由加密安全随机源产生，数据库仅保存 SHA-256 摘要与前缀。认证失败不会退回 Cookie 身份。
 - 每次请求核对账号状态、密码版本、到期及撤销状态。成员／子系统撤权实时生效。管理员令牌保留创建时的角色视图，不能通过 MCP 切换角色。
-- 程序访问使用显式业务路由白名单，不开放账号管理、创建更多令牌、项目删除、资料正式发布或排期发布。
-- 只读限制在后端执行，工具 annotations 和模型提示不作为授权依据。Cookie 写入保留 CSRF，验证通过且命中白名单的 Bearer 写入使用令牌认证。
+- 平台操作目录复用服务实际注册的业务路由。账号管理、项目删除、资料正式发布和排期发布均执行与网页相同的业务权限及确认要求。网页登录、注册、登出、CSRF 和会话角色切换保留专用入口；GitLab Webhook 保留自身认证方式。
+- 令牌只能管理本人连接。新令牌继承当前固定角色，到期时间不超过调用令牌。只读令牌不能创建或撤销连接。完整密钥只在创建的首次响应中返回，数据库和幂等回执不保存明文。
+- 只读限制在后端执行，工具 annotations 和模型提示不作为授权依据。Cookie 写入保留 CSRF，通过范围和业务权限检查的 Bearer 写入使用令牌认证。
 - 每令牌平均每秒 2 次外部请求，突发 30 次；超限返回 HTTP 429 与 `Retry-After`。单次 MCP 调用内部组合的 API 不重复计数，限流状态按应用进程维护。
 - 业务审计保留真实操作者。AI 审计另外记录令牌 ID、请求 ID、客户端声明名称、操作、路径和状态，不保存密钥、工具参数或响应正文。客户端声明名称只用于追踪，不是可信身份。
 
@@ -140,14 +175,14 @@ codex mcp add teamsync --url https://teamsync.example.internal/mcp --bearer-toke
 
 ## 程序 API
 
-| 方法   | 路径                          | 说明                                                                     |
-| ------ | ----------------------------- | ------------------------------------------------------------------------ |
-| GET    | `/api/v1/ai/tokens`           | 本人令牌的安全元数据、MCP 路径和规范站点；有效连接优先，最多 100 条      |
-| POST   | `/api/v1/ai/tokens`           | 网页会话创建，参数为 `name/accessMode/expiresInDays`；密钥仅在此响应返回 |
-| DELETE | `/api/v1/ai/tokens/{tokenId}` | 撤销本人的令牌，不物理删除历史                                           |
-| POST   | `/mcp`                        | 官方 Go SDK 提供的无会话 Streamable HTTP 入口                            |
+| 方法   | 路径                          | 说明                                                                               |
+| ------ | ----------------------------- | ---------------------------------------------------------------------------------- |
+| GET    | `/api/v1/ai/tokens`           | 本人令牌的安全元数据、MCP 路径和规范站点；有效连接优先，最多 100 条                |
+| POST   | `/api/v1/ai/tokens`           | 网页会话或读写令牌创建，参数为 `name/accessMode/expiresInDays`；密钥仅在此响应返回 |
+| DELETE | `/api/v1/ai/tokens/{tokenId}` | 撤销本人的令牌，不物理删除历史                                                     |
+| POST   | `/mcp`                        | 官方 Go SDK 提供的无会话 Streamable HTTP 入口                                      |
 
-白名单中的既有业务 API 也接受个人令牌。程序写请求必须提供 `Idempotency-Key` 请求头；普通网页行为保持不变。固定版本 `/api/v1/projects/{p}/documents/{d}/versions/{v}/content` 继续输出鉴权后的 Markdown，`/openapi` 输出已保存的 JSON 契约。
+平台操作目录中的业务 API 也接受个人令牌。程序写请求必须提供 `Idempotency-Key` 请求头；普通网页行为保持不变。固定版本 `/api/v1/projects/{p}/documents/{d}/versions/{v}/content` 继续输出鉴权后的 Markdown，`/openapi` 输出已保存的 JSON 契约。
 
 ## 迁移与验证
 
@@ -165,7 +200,7 @@ python3 scripts/verify-local-databases.py --database all --recovery
 
 ## Skill 库与候选工作项
 
-新增 5 个读取工具和 1 个批量写入工具。代码关联功能加入后，只读连接共 22 个工具，读写连接共 32 个。`get_project_context` 包含项目固定 Skill 配置；`get_skill` 按真实版本 ID 返回步骤、模板及 Schema。`preview_work_items` 只读校验，用户确认后用 `apply_work_items` 原子提交，沿用当前角色、成员权限及幂等保护。既有单条创建和修改同时执行项目必需规范，不能通过其他写入路径绕过。首期文件格式、使用边界、CLI 和 V14 迁移见 [Skill 库](skills.md)。
+新增 5 个读取工具和 1 个批量写入工具。代码关联功能加入后，只读连接共 31 个工具，读写连接共 51 个。`get_project_context` 包含项目固定 Skill 配置；`get_skill` 按真实版本 ID 返回步骤、模板及 Schema。`preview_work_items` 只读校验，用户确认后用 `apply_work_items` 原子提交，沿用当前角色、成员权限及幂等保护。既有单条创建和修改同时执行项目必需规范，不能通过其他写入路径绕过。首期文件格式、使用边界、CLI 和 V14 迁移见 [Skill 库](skills.md)。
 
 ## 可选代码关联
 

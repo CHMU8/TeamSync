@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +21,7 @@ const mcpInstructions = `合拍是团队工作的真实来源。周报与交付�
 func (a *App) newMCPHandler() http.Handler {
 	servers := map[bool]*mcp.Server{}
 	for _, writable := range []bool{false, true} {
-		server := mcp.NewServer(&mcp.Implementation{Name: "teamsync", Version: "1.0.0"}, &mcp.ServerOptions{Instructions: mcpInstructions})
+		server := mcp.NewServer(&mcp.Implementation{Name: "teamsync", Version: "1.1.0"}, &mcp.ServerOptions{Instructions: mcpInstructions + platformMCPInstructions})
 		for _, definition := range mcpToolDefinitions() {
 			if definition.Write && !writable {
 				continue
@@ -50,6 +52,11 @@ func (a *App) newMCPHandler() http.Handler {
 				copy.Tool = def.Name
 				encoded, marshalErr := json.Marshal(input)
 				must(marshalErr)
+				// The SDK decodes Object numbers as float64. Preserve integer
+				// notation for large offsets/revisions before business validation.
+				decoder := json.NewDecoder(bytes.NewReader(encoded))
+				decoder.UseNumber()
+				must(decoder.Decode(&input))
 				copy.InputHash = secretHash(def.Name + "\n" + string(encoded))
 				if info := req.ClientInfo(); info != nil {
 					copy.Client = info.Name
@@ -72,7 +79,7 @@ func (a *App) newMCPHandler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(h *http.Request) *mcp.Server {
 		writable, _ := h.Context().Value(aiWriteContextKey{}).(bool)
 		return servers[writable]
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxMCPRequest, PropagateRequestCancellation: true})
 }
 
 type aiWriteContextKey struct{}
@@ -166,11 +173,15 @@ func (a *App) aiAPI(ctx context.Context, method, path string, body Object, key s
 	if err != nil {
 		return aiAPIResult{}, err
 	}
-	r, err := http.NewRequestWithContext(ctx, method, a.aiOrigin(ctx)+path, bytes.NewReader(encoded))
+	return a.aiHTTPRequest(ctx, method, path, bytes.NewReader(encoded), "application/json", key)
+}
+
+func (a *App) aiHTTPRequest(ctx context.Context, method, path string, body io.Reader, contentType, key string) (aiAPIResult, error) {
+	r, err := http.NewRequestWithContext(ctx, method, a.aiOrigin(ctx)+path, body)
 	if err != nil {
 		return aiAPIResult{}, err
 	}
-	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Content-Type", contentType)
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
@@ -181,6 +192,10 @@ func (a *App) aiAPI(ctx context.Context, method, path string, body Object, key s
 	a.ServeHTTP(w, r)
 	out := aiAPIResult{Status: w.status, Replayed: w.header.Get("Idempotency-Replayed") == "true", RequestID: w.header.Get("X-Request-ID")}
 	if w.status == 204 {
+		return out, nil
+	}
+	if w.status >= 200 && w.status < 300 && (w.header.Get("Content-Disposition") != "" || !strings.HasPrefix(w.header.Get("Content-Type"), "application/json")) {
+		out.Data = aiDownloadResult(ctx, w)
 		return out, nil
 	}
 	var envelope Object

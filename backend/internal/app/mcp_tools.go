@@ -9,7 +9,12 @@ import (
 )
 
 func (a *App) executeMCPTool(ctx context.Context, name string, input Object) (Object, error) {
+	if shortcut, ok := platformShortcuts()[name]; ok {
+		return a.executePlatformShortcut(ctx, shortcut, input)
+	}
 	switch name {
+	case "list_platform_operations", "get_platform_operation", "read_platform", "write_platform":
+		return a.executePlatformMCP(ctx, name, input)
 	case "get_project_code", "get_work_code", "get_work_comment", "find_work_by_commit", "resolve_code_reference", "link_work_code", "unlink_work_code":
 		return a.executeCodeMCP(ctx, name, input)
 	case "list_skills", "get_skill", "get_project_skills", "validate_work_items", "preview_work_items", "apply_work_items":

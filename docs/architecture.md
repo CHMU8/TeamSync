@@ -28,7 +28,8 @@ backend/
   internal/app/
     core.go               HTTP 路由、事务、SQL 和错误契约
     identity.go           BCrypt、CSRF、数据库会话与账号
-    ai_tokens.go          个人程序凭证、能力白名单、写入回执与调用审计
+    ai_tokens.go          个人程序凭证、读写权限、写入回执与调用审计
+    mcp_platform*.go      平台操作目录、参数说明、文件传输与直接工具
     mcp*.go               MCP 协议适配、业务工具及链接解析
     projects.go           项目树、成员角色与子系统授权
     entity_deletion.go    创建者/管理员删除权限、影响预览与事务级联删除

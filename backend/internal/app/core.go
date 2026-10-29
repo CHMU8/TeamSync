@@ -578,7 +578,12 @@ func (a *App) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	} else if aiContext(h) != nil || len(h.Header.Values("Authorization")) > 0 {
 		r.loadAIToken()
 		r.checkAIEndpoint(route)
-		h.Body = http.MaxBytesReader(w, h.Body, 1<<20)
+		// Match the browser JSON limit; uploads keep the shared file limit.
+		limit := int64(25 * 1024 * 1024)
+		if aiMultipartRoute(route) {
+			limit = maxAttachment + 1024*1024
+		}
+		h.Body = http.MaxBytesReader(w, h.Body, limit)
 		w.Header().Set("Cache-Control", "no-store")
 		if aiContext(h) == nil {
 			r.limitAIRequest()

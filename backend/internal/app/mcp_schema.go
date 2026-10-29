@@ -142,5 +142,5 @@ func mcpToolDefinitions() []mcpToolDefinition {
 		{Name: "set_work_blocked", Description: "标记或解除工作项阻塞；需当前 revision，阻塞时提供具体原因。", Schema: aiSchema(aiWriteSchema(blocked), "projectId", "itemId", "revision", "blocked", "requestKey"), Write: true, Destructive: true},
 		{Name: "complete_todo", Description: "仅在用户明确表示已处理或已确认资料时，完成本人的资料待办；不会改变工作项状态。", Schema: aiSchema(aiWriteSchema(Object{"todoId": aiUUID("get_my_work 返回的资料待办 ID")}), "todoId", "requestKey"), Write: true},
 	}
-	return append(append(definitions, skillMCPDefinitions()...), codeMCPDefinitions()...)
+	return append(append(append(definitions, skillMCPDefinitions()...), codeMCPDefinitions()...), platformMCPDefinitions()...)
 }

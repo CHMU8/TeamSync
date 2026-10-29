@@ -67,7 +67,15 @@ func (a *App) aiTokenRoutes() {
 			invalid("AI_TOKEN_LIMIT", "最多保留 10 个有效连接，请先撤销不再使用的令牌")
 		}
 		secret, tid, created := "ts_pat_"+token(), id(), now()
-		r.exec(`INSERT INTO ts_ai_token(id,user_id,name,token_prefix,token_hash,can_write,active_role,credential_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, tid, r.actor(), name, secret[:15], secretHash(secret), mode == "read-write", r.activeAdminRole(), r.User.Int("credential_revision"), created, created.Add(time.Duration(days)*24*time.Hour))
+		expires := created.Add(time.Duration(days) * 24 * time.Hour)
+		if r.AIToken != nil {
+			parentExpiry, err := time.Parse(time.RFC3339Nano, r.AIToken.String("expires_at"))
+			must(err)
+			if parentExpiry.Before(expires) {
+				expires = parentExpiry
+			}
+		}
+		r.exec(`INSERT INTO ts_ai_token(id,user_id,name,token_prefix,token_hash,can_write,active_role,credential_revision,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, tid, r.actor(), name, secret[:15], secretHash(secret), mode == "read-write", r.activeAdminRole(), r.User.Int("credential_revision"), created, expires)
 		r.accountAudit(r.actor(), "AI_TOKEN_CREATED_"+tid)
 		r.Status = 201
 		r.Headers.Set("Cache-Control", "no-store")
@@ -124,65 +132,10 @@ func (r *Request) loadAIToken() {
 	r.Session = nil
 }
 
-// Adding a web route does not implicitly make it a programmatic capability.
-// In particular tokens cannot mint tokens, switch roles, manage accounts or
-// delete projects. Business handlers remain responsible for object permissions.
-var aiReadRoutes = map[string]bool{
-	"/api/v1/projects/{projectId}/code-settings":                            true,
-	"/api/v1/projects/{projectId}/code":                                     true,
-	"/api/v1/code/search":                                                   true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}/code-references":      true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}/comments/{commentId}": true,
-	"/api/v1/skills":                                                                          true,
-	"/api/v1/skills/{skillId}":                                                                true,
-	"/api/v1/skill-versions/{versionId}":                                                      true,
-	"/api/v1/skill-versions/{versionId}/download":                                             true,
-	"/api/v1/projects/{projectId}/skills":                                                     true,
-	"/api/v1/projects/{projectId}/work-items/tree":                                            true,
-	"/api/v1/reports/weekly":                                                                  true,
-	"/api/v1/projects/{projectId}/releases/{releaseId}/draft-notes":                           true,
-	"/api/v1/auth/me":                                                                         true,
-	"/api/v1/projects":                                                                        true,
-	"/api/v1/projects/tree":                                                                   true,
-	"/api/v1/projects/{projectId}":                                                            true,
-	"/api/v1/projects/{projectId}/summary":                                                    true,
-	"/api/v1/projects/{projectId}/members":                                                    true,
-	"/api/v1/projects/{projectId}/subsystems":                                                 true,
-	"/api/v1/projects/{projectId}/subsystems/{subsystemId}":                                   true,
-	"/api/v1/projects/{projectId}/work-items":                                                 true,
-	"/api/v1/projects/{projectId}/work-items/eligible-members":                                true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}":                                        true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}/comments":                               true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}/attachments/{attachmentId}/download":    true,
-	"/api/v1/projects/{projectId}/work-items/{itemId}/attachments/{attachmentId}/preview":     true,
-	"/api/v1/projects/{projectId}/documents":                                                  true,
-	"/api/v1/projects/{projectId}/documents/{documentId}":                                     true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/versions":                            true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/versions/{versionId}":                true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/versions/{versionId}/content":        true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/versions/{versionId}/openapi":        true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/comments":                            true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/attachments/{attachmentId}/download": true,
-	"/api/v1/projects/{projectId}/documents/{documentId}/attachments/{attachmentId}/preview":  true,
-	"/api/v1/projects/{projectId}/releases":                                                   true,
-	"/api/v1/projects/{projectId}/releases/options":                                           true,
-	"/api/v1/projects/{projectId}/releases/{releaseId}":                                       true,
-	"/api/v1/projects/{projectId}/gantt":                                                      true,
-	"/api/v1/projects/{projectId}/gantt/plans":                                                true,
-	"/api/v1/projects/{projectId}/gantt/plans/{planId}":                                       true,
-	"/api/v1/projects/{projectId}/schedule":                                                   true,
-	"/api/v1/projects/{projectId}/schedule/capacity":                                          true,
-	"/api/v1/search":                       true,
-	"/api/v1/work-items/mine":              true,
-	"/api/v1/work-items/{reference}":       true,
-	"/api/v1/inbox/counts":                 true,
-	"/api/v1/inbox/todos":                  true,
-	"/api/v1/inbox/notifications":          true,
-	"/api/v1/inbox/work-notifications":     true,
-	"/api/v1/inbox/schedule-notifications": true,
-}
-
-var aiWriteRoutes = map[string]bool{
+// Preserve full receipts for the original MCP operations. New platform
+// operations use minimal receipts so secrets and snapshots of changing
+// visibility are never retained for replay.
+var aiFullReplayRoutes = map[string]bool{
 	"POST /api/v1/projects/{projectId}/code/resolve":                                             true,
 	"POST /api/v1/projects/{projectId}/work-items/{itemId}/code-references":                      true,
 	"POST /api/v1/projects/{projectId}/work-items/{itemId}/code-references/{referenceId}/unlink": true,
@@ -201,8 +154,10 @@ var aiWriteRoutes = map[string]bool{
 
 // These POST endpoints inspect supplied content without creating business data.
 var aiReadPostRoutes = map[string]bool{
-	"/api/v1/projects/{projectId}/work-items/validate": true,
-	"/api/v1/projects/{projectId}/work-items/preview":  true,
+	"/api/v1/skill-packages/inspect":                        true,
+	"/api/v1/projects/{projectId}/work-items/batch-preview": true,
+	"/api/v1/projects/{projectId}/work-items/validate":      true,
+	"/api/v1/projects/{projectId}/work-items/preview":       true,
 }
 
 func (r *Request) aiReadPost() bool {
@@ -221,11 +176,7 @@ func (r *Request) checkAIEndpoint(route *Route) {
 	if route == nil {
 		missing()
 	}
-	if r.HTTP.Method == "GET" || r.HTTP.Method == "HEAD" {
-		if aiReadRoutes[route.Pattern] {
-			return
-		}
-	} else if (r.HTTP.Method == "POST" && aiReadPostRoutes[route.Pattern]) || (r.AIToken.Bool("can_write") && aiWriteRoutes[r.HTTP.Method+" "+route.Pattern]) {
+	if aiPlatformRoute(route) && (aiRouteReadOnly(route) || r.AIToken.Bool("can_write")) {
 		return
 	}
 	abort(403, "AI_SCOPE_DENIED", "此 AI 连接没有执行该操作的权限")
@@ -239,8 +190,7 @@ func (r *Request) replayAIMutation() (any, bool) {
 	if !regexp.MustCompile(`^[A-Za-z0-9._:-]{8,64}$`).MatchString(r.AIRequestKey) {
 		invalid("AI_REQUEST_KEY_REQUIRED", "写操作需要 8 至 64 位 Idempotency-Key；仅重试同一操作时复用")
 	}
-	encoded, err := json.Marshal(r.body())
-	must(err)
+	encoded := r.aiMutationInput()
 	r.AIRequestHash = secretHash(r.HTTP.Method + " " + r.HTTP.URL.RequestURI() + "\n" + string(encoded))
 	if invocation := aiContext(r.HTTP); invocation != nil && invocation.InputHash != "" {
 		// MCP partial updates merge current fields before calling the existing
@@ -264,6 +214,9 @@ func (r *Request) replayAIMutation() (any, bool) {
 	d := json.NewDecoder(strings.NewReader(receipt.String("response_json")))
 	d.UseNumber()
 	must(d.Decode(&data))
+	if view := asObject(data); view.Bool("platformReceipt") {
+		r.checkPlatformReplay(receipt, view)
+	}
 	if view := asObject(data); view != nil {
 		r.checkSkillReplay(view)
 		r.checkCodeReplay(view)
@@ -292,6 +245,18 @@ func (r *Request) saveAIMutation(data any) {
 	}
 	if strings.HasPrefix(r.HTTP.URL.Path, "/api/v1/inbox/todos/") {
 		todo = r.Params["id"]
+	}
+	// Extended operations store only an acknowledgement and target IDs. Never
+	// retain newly minted secrets or snapshots of changing visibility (drafts,
+	// schedules, invitations, account lists) in a replay response.
+	if !r.aiLegacyReplayRoute() {
+		data = platformReceipt(data, r.Params)
+	}
+	if project != "" && r.one("SELECT id FROM ts_project WHERE id=?", project) == nil {
+		project = ""
+	}
+	if item != "" && r.one("SELECT id FROM ts_work_item WHERE id=?", item) == nil {
+		item = ""
 	}
 	encoded, err := json.Marshal(data)
 	must(err)
@@ -330,7 +295,11 @@ func (r *Request) aiAudit(ctx context.Context, q runner, status int) {
 	if invocation := aiContext(r.HTTP); invocation != nil {
 		client, operation = invocation.Client, invocation.Tool
 	}
-	r.App.Store.Exec(ctx, q, `INSERT INTO ts_ai_audit_event(id,actor_id,token_id,request_id,client_name,operation,method,path,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, id(), r.actor(), r.AIToken.String("id"), r.RequestID, auditLabel(client, 120), auditLabel(operation, 100), r.HTTP.Method, auditLabel(r.HTTP.URL.Path, 500), status, now())
+	path := r.HTTP.URL.Path
+	if strings.HasPrefix(path, "/api/v1/project-join/invitations/") {
+		path = "/api/v1/project-join/invitations/{code}"
+	}
+	r.App.Store.Exec(ctx, q, `INSERT INTO ts_ai_audit_event(id,actor_id,token_id,request_id,client_name,operation,method,path,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, id(), r.actor(), r.AIToken.String("id"), r.RequestID, auditLabel(client, 120), auditLabel(operation, 100), r.HTTP.Method, auditLabel(path, 500), status, now())
 }
 
 func (r *Request) aiFailureAudit(status int) {

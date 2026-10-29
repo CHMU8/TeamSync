@@ -108,7 +108,16 @@ func (r *Request) deletionScope(project, subsystem string) deletionScope {
 func (r *Request) deletionToken(scope deletionScope) string {
 	data, err := json.Marshal(Object{"kind": scope.Kind, "root": scope.Root, "projects": scope.Projects, "subsystems": scope.Subsystems, "work": scope.Work, "documents": scope.Documents, "attachments": scope.Attachments, "ganttPlans": scope.GanttPlans, "ganttTasks": scope.GanttTasks, "releases": scope.Releases, "releaseDocuments": scope.ReleaseDocuments, "actor": r.actor()})
 	must(err)
-	hash := hmac.New(sha256.New, []byte(r.Session.CSRF))
+	key := ""
+	if r.AIToken != nil {
+		key = r.AIToken.String("token_hash")
+	} else if r.Session != nil {
+		key = r.Session.CSRF
+	}
+	if key == "" {
+		forbidden("需要有效的登录身份")
+	}
+	hash := hmac.New(sha256.New, []byte(key))
 	_, _ = hash.Write(data)
 	return hex.EncodeToString(hash.Sum(nil))
 }

@@ -46,30 +46,21 @@ func TestAITokenViewNeverReturnsSecretOrHash(t *testing.T) {
 	}
 }
 
-func TestAIAllAdvertisedRoutesUseExplicitCapabilityPolicy(t *testing.T) {
+func TestAIPlatformRoutesRespectAuthenticationAndReplayPolicies(t *testing.T) {
 	a := New(config.Config{}, nil)
 	routes := map[string]bool{}
 	for _, route := range a.Routes {
 		routes[route.Method+" "+route.Pattern] = true
 	}
-	for pattern := range aiReadRoutes {
-		if !routes["GET "+pattern] {
-			t.Fatalf("nonexistent read capability: %s", pattern)
-		}
-	}
-	for pattern := range aiWriteRoutes {
+	for pattern := range aiFullReplayRoutes {
 		if !routes[pattern] {
 			t.Fatalf("nonexistent write capability: %s", pattern)
 		}
 	}
-	for _, pattern := range []string{"/api/v1/users", "/api/v1/ai/tokens", "/api/v1/projects/{projectId}/deletion-preview"} {
-		if aiReadRoutes[pattern] {
-			t.Fatal("management endpoint exposed to AI")
-		}
-	}
-	for _, pattern := range []string{"POST /api/v1/auth/role", "DELETE /api/v1/projects/{projectId}", "POST /api/v1/ai/tokens"} {
-		if aiWriteRoutes[pattern] {
-			t.Fatal("management mutation exposed to AI")
+	for _, route := range a.Routes {
+		want := !route.Public && route.Pattern != "/api/v1/auth/role" || route.Pattern == "/api/v1/system/info"
+		if aiPlatformRoute(&route) != want {
+			t.Fatalf("incorrect platform capability: %s %s", route.Method, route.Pattern)
 		}
 	}
 }

@@ -57,7 +57,7 @@ ssh -N -L 127.0.0.1:18088:127.0.0.1:18088 dev-server
 
 发布包中的 `compose.yml` 使用已构建的 Go 可执行文件和静态文件，只构建运行镜像；源码仓库的同名文件则会在镜像内构建源码。两者都要求显式配置数据库和已存在的附件目录。示例配置在 `infra/deploy.env.example`。
 
-前端 Nginx 已将 `/mcp` 转发到后端，并关闭该入口的代理缓冲。经独立 HTTPS 网关访问时，在运行配置中设置 `TEAMSYNC_PUBLIC_URL` 为用户看到的站点根地址；Compose 和原生部署配置都支持此字段。该字段不会自动配置网关、证书或公网监听。MCP 令牌及客户端接入见 [AI 连接与 MCP](ai-mcp.md)。
+前端 Nginx 已将 `/mcp` 转发到后端，并关闭该入口的代理缓冲。MCP 请求上限为 28 MiB，以容纳 20 MiB 附件的 Base64 和 JSON 开销；升级时同步更新旧网关的 1 MiB 限制。经独立 HTTPS 网关访问时，在运行配置中设置 `TEAMSYNC_PUBLIC_URL` 为用户看到的站点根地址；Compose 和原生部署配置都支持此字段。该字段不会自动配置网关、证书或公网监听。MCP 令牌及客户端接入见 [AI 连接与 MCP](ai-mcp.md)。
 
 ```bash
 install -d -m 0700 -o 10001 -g 10001 /srv/teamsync/shared/files
@@ -87,4 +87,4 @@ journalctl -u teamsync -n 100 --no-pager
 
 V16 新增代码关联与持久化同步任务，V17 支持直接填写 Git 远程地址和稍后启用同步。迁移后授予 `ts_code_link_event` SELECT/INSERT 只追加权限。管理员可直接在项目页面添加 HTTPS／SSH 仓库地址；填写访问令牌时自动识别 GitLab 数字 ID，并在 `TEAMSYNC_FILE_DIR/.keys/gitlab-token.key` 生成私有持久密钥。此目录必须可写、持久挂载，并纳入备份。
 
-`TEAMSYNC_GITLAB_BASE_URLS` 可选，用于进一步限制允许的实例；`TEAMSYNC_GITLAB_TOKEN_KEY` 可选，用于沿用已有的 32 字节 Base64 密钥。两项为空不再阻止页面配置。已有密钥不能随意替换；个人 MCP 令牌仍不能管理仓库凭据。部署包包含 [接入说明](git-code-links.md)。
+`TEAMSYNC_GITLAB_BASE_URLS` 可选，用于进一步限制允许的实例；`TEAMSYNC_GITLAB_TOKEN_KEY` 可选，用于沿用已有的 32 字节 Base64 密钥。两项为空不再阻止页面配置。已有密钥不能随意替换；管理员的读写 MCP 连接可按网页相同权限管理仓库配置，新 Webhook 密钥仅在首次响应返回。部署包包含 [接入说明](git-code-links.md)。

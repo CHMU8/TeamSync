@@ -781,6 +781,7 @@ func TestRealDatabaseBusinessFlows(t *testing.T) {
 	testUsabilityCorrections(t, admin, outsideAdmin, clients, users, adminID)
 	testCollaborationIntake(t, store, admin, clients, users, adminID)
 	testAIConnections(t, c, store, admin)
+	testPlatformMCP(t, c, store, admin)
 	testWorkNumbers(t, c, store, admin, outsideAdmin, clients, users, adminID)
 	testSkillLibrary(t, c, store, admin)
 	testManualCodeReferences(t, c, store, admin, adminID)

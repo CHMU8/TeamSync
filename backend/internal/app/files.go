@@ -142,6 +142,9 @@ func (r *Request) storeFile(header *multipart.FileHeader, evidence bool) Object 
 	return Object{"id": id(), "file_name": safeFileName(header.Filename), "mime_type": kind, "byte_size": int64(len(data)), "sha256": hex.EncodeToString(hash[:]), "storage_key": key, "uploaded_by": r.actor(), "created_at": now()}
 }
 func (r *Request) multipart() {
+	if r.HTTP.MultipartForm != nil {
+		return
+	}
 	r.HTTP.Body = http.MaxBytesReader(r.Writer, r.HTTP.Body, maxAttachment+1024*1024)
 	if err := r.HTTP.ParseMultipartForm(1024 * 1024); err != nil {
 		if strings.Contains(err.Error(), "too large") {

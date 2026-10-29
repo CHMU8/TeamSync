@@ -162,6 +162,9 @@ func (r *Request) saveCodeRepository(rid string) Object {
 	}
 	r.codeAdmin()
 	r.manager(project, true)
+	if response, replayed := r.replayAIMutation(); replayed {
+		return asObject(response)
+	}
 	if previous != nil {
 		current := r.codeRepository(rid)
 		revision(current, b.Integer("revision", 0, 1<<62), "CODE_REPOSITORY_CONFLICT", "仓库配置已变化，请刷新")

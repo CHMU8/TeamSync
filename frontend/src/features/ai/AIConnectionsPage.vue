@@ -233,7 +233,9 @@ onUnmounted(() => {
       <div>
         <span class="eyebrow">MCP CONNECTIONS</span>
         <h1>MCP连接</h1>
-        <p class="muted">在 Codex、Claude Code 等工具中查询待办、读取资料，并按授权创建和推进工作。</p>
+        <p class="muted">
+          在 Codex、Claude Code 等工具中管理工作、资料附件、计划工时和连接令牌，按本人权限完成平台操作。
+        </p>
       </div>
       <ElButton
         type="primary"
@@ -386,6 +388,18 @@ codex</code></pre>
         </div>
         <div class="ai-example">
           <AppIcon name="document" />
+          <p>“把这份 PDF 上传到资料草稿，保存后给我链接。”</p>
+        </div>
+        <div class="ai-example">
+          <AppIcon name="tasks" />
+          <p>“给我今天负责的这项任务填写 2.5 小时计划工时，先保存草稿。”</p>
+        </div>
+        <div class="ai-example">
+          <AppIcon name="link" />
+          <p>“查看我的连接令牌，撤销已经不用的那个连接。”</p>
+        </div>
+        <div class="ai-example">
+          <AppIcon name="document" />
           <p>“生成我本周的周报草稿，每项保留合拍编号和来源链接；没有记录的测试结果标为待确认。”</p>
         </div>
         <div class="ai-example">
@@ -393,7 +407,8 @@ codex</code></pre>
           <p>“按这个交付版本链接生成说明草稿，列出已登记内容、未通过检查和固定资料；先给我审阅。”</p>
         </div>
         <p class="muted">
-          查询和操作始终受你的项目、子系统及角色权限约束。需要创建或修改工作项时，选择读写令牌。
+          查询和操作始终受你的项目、子系统及角色权限约束。写入、上传、发布和令牌管理需要读写令牌。 可让 AI
+          查询平台操作目录，查看当前服务支持的功能和参数。
         </p>
       </div>
     </div>

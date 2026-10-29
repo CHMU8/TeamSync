@@ -147,7 +147,7 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 			outside.call("DELETE", "/api/v1/ai/tokens/"+tid, nil).expect(t, 404)
 			dev.send("POST", "/api/v1/ai/tokens", strings.NewReader(`{"name":"no csrf","accessMode":"read","expiresInDays":7}`), "application/json", "").expect(t, 403)
 			aiTestHTTP(t, server.URL, secret, "POST", base+"/work-items", newTask("只读拒绝写入"), id()).expect(t, 403)
-			aiTestHTTP(t, server.URL, secret, "GET", "/api/v1/ai/tokens", nil, "").expect(t, 403)
+			aiTestHTTP(t, server.URL, secret, "GET", "/api/v1/ai/tokens", nil, "").expect(t, 200)
 			aiTestHTTP(t, server.URL, secret, "GET", "/api/v1/users", nil, "").expect(t, 403)
 			aiTestHTTP(t, server.URL, secret, "POST", "/api/v1/auth/role", Object{"role": "ALL"}, id()).expect(t, 403)
 			aiTestHTTP(t, server.URL, secret, "DELETE", base, nil, id()).expect(t, 403)
@@ -161,7 +161,7 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 					t.Fatal("readonly token advertises a write tool")
 				}
 			}
-			if len(tools.Tools) != 22 {
+			if len(tools.Tools) != expectedReadMCPTools() {
 				t.Fatalf("incomplete read tools: %d", len(tools.Tools))
 			}
 			who := aiTestCall(t, session, "get_current_user", Object{}, 200)
@@ -203,7 +203,7 @@ func testAIConnections(t *testing.T, c config.Config, store *Store, existingAdmi
 				}
 				_ = json.NewDecoder(resp.Body).Decode(&rpc)
 				resp.Body.Close()
-				if resp.StatusCode != 200 || len(objects(object(rpc["result"])["tools"])) != 22 {
+				if resp.StatusCode != 200 || len(objects(object(rpc["result"])["tools"])) != expectedReadMCPTools() {
 					t.Fatalf("legacy tool discovery failed for %s", version)
 				}
 			}
